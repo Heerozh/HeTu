@@ -1403,4 +1403,174 @@ namespace HeTu
             }
         }
     }
+
+    /// <summary>
+    ///     会话计时器：按累加的"帧时间"计时的最小堆。Unity 门面每帧调一次
+    ///     <see cref="Advance" />，传 <c>Time.unscaledDeltaTime</c>：不受 timeScale 影响；应用在后台时
+    ///     主循环不跑、不累加；回前台第一帧的长间隔和偶尔的卡顿，每次最多算
+    ///     <see cref="MaxStepSeconds" />。所有会话共用一个队列，不必每个计时器各跑一个逐帧循环。
+    /// </summary>
+    internal sealed class FrameTimerQueue : IHeTuSessionScheduler
+    {
+        internal const double MaxStepSeconds = 1.0;
+
+        // 按 (Due, Seq) 排的二叉堆。Seq 让同一时刻到期的按登记顺序触发
+        private readonly List<Entry> _heap = new();
+
+        // Advance 途中登记的计时器先放这里，这次 Advance 结束才进堆：0 延迟的计时器在下一帧触发
+        // （"下一拍"），也不会有计时器在同一帧里反复登记自己而死循环
+        private readonly List<Entry> _deferred = new();
+        private bool _advancing;
+        private long _seq;
+
+        /// <summary>累加的帧时间（秒）。</summary>
+        public double Now { get; private set; }
+
+        /// <summary>还没触发、也没撤掉的计时器数。</summary>
+        public int PendingCount
+        {
+            get
+            {
+                var n = 0;
+                foreach (var e in _heap)
+                    if (!e.IsDisposed) n++;
+                foreach (var e in _deferred)
+                    if (!e.IsDisposed) n++;
+                return n;
+            }
+        }
+
+        /// <summary>堆里还有条目（含已撤掉、还没到期出堆的）：逐帧驱动据此决定还要不要跑。</summary>
+        public bool HasEntries => _heap.Count > 0 || _deferred.Count > 0;
+
+        /// <summary>每登记一个计时器触发一次：Unity 门面据此按需启动逐帧驱动。</summary>
+        public event Action Scheduled;
+
+        public IDisposable Schedule(TimeSpan delay, Action action)
+        {
+            var seconds = delay.TotalSeconds;
+            if (double.IsNaN(seconds) || seconds < 0)
+                seconds = 0;
+            var entry = new Entry(Now + seconds, _seq++, action);
+            if (_advancing)
+                _deferred.Add(entry);
+            else
+                Push(entry);
+            Scheduled?.Invoke();
+            return entry;
+        }
+
+        /// <summary>
+        ///     推进帧时间并按到期先后触发计时器。<paramref name="seconds" /> 小于 0 或不是数按 0，
+        ///     大于 <see cref="MaxStepSeconds" /> 按它算。
+        /// </summary>
+        public void Advance(double seconds)
+        {
+            if (double.IsNaN(seconds) || seconds < 0)
+                seconds = 0;
+            Now += Math.Min(seconds, MaxStepSeconds);
+            _advancing = true;
+            try
+            {
+                while (_heap.Count > 0 && _heap[0].Due <= Now)
+                {
+                    var entry = Pop();
+                    // 一个计时器抛异常不能挡住同一帧里别的计时器
+                    try
+                    {
+                        entry.Run();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Instance.Error($"session timer threw: {ex}");
+                    }
+                }
+            }
+            finally
+            {
+                _advancing = false;
+                foreach (var entry in _deferred)
+                    Push(entry);
+                _deferred.Clear();
+            }
+        }
+
+        /// <summary>撤掉所有计时器（退出 Play 时调用）。</summary>
+        public void Clear()
+        {
+            foreach (var e in _heap)
+                e.Dispose();
+            foreach (var e in _deferred)
+                e.Dispose();
+            _heap.Clear();
+            _deferred.Clear();
+        }
+
+        private void Push(Entry entry)
+        {
+            _heap.Add(entry);
+            var i = _heap.Count - 1;
+            while (i > 0)
+            {
+                var parent = (i - 1) / 2;
+                if (!Less(_heap[i], _heap[parent]))
+                    break;
+                (_heap[i], _heap[parent]) = (_heap[parent], _heap[i]);
+                i = parent;
+            }
+        }
+
+        private Entry Pop()
+        {
+            var top = _heap[0];
+            var last = _heap.Count - 1;
+            _heap[0] = _heap[last];
+            _heap.RemoveAt(last);
+            var i = 0;
+            while (true)
+            {
+                var left = 2 * i + 1;
+                if (left >= _heap.Count)
+                    break;
+                var right = left + 1;
+                var smallest = right < _heap.Count && Less(_heap[right], _heap[left])
+                    ? right
+                    : left;
+                if (!Less(_heap[smallest], _heap[i]))
+                    break;
+                (_heap[i], _heap[smallest]) = (_heap[smallest], _heap[i]);
+                i = smallest;
+            }
+
+            return top;
+        }
+
+        private static bool Less(Entry a, Entry b) =>
+            a.Due < b.Due || (a.Due == b.Due && a.Seq < b.Seq);
+
+        private sealed class Entry : IDisposable
+        {
+            private Action _action;
+
+            public Entry(double due, long seq, Action action)
+            {
+                Due = due;
+                Seq = seq;
+                _action = action;
+            }
+
+            public double Due { get; }
+            public long Seq { get; }
+            public bool IsDisposed => _action == null;
+
+            public void Run()
+            {
+                var action = _action;
+                _action = null;
+                action?.Invoke();
+            }
+
+            public void Dispose() => _action = null;
+        }
+    }
 }

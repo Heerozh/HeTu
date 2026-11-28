@@ -652,38 +652,60 @@ namespace HeTu
 
     internal sealed class UnityHeTuSessionScheduler : IHeTuSessionScheduler
     {
-        public IDisposable Schedule(TimeSpan delay, Action action)
+        public IDisposable Schedule(TimeSpan delay, Action action) =>
+            UnitySessionTimers.Queue.Schedule(delay, action);
+    }
+
+    // 所有会话共用一个计时队列，由一个逐帧驱动推进：每帧推进 min(unscaledDeltaTime, 1 秒)，不受
+    // timeScale 影响；应用在后台时主循环不跑、不计时。队列空了驱动就停，下次有计时器登记再启动。
+    // 退出 Play（exitCancellationToken）时撤掉所有计时器：Editor 关了 Domain Reload 时这个静态
+    // 队列会跨 Play 留下，上一次 Play 的计时器不能在下一次里触发
+    internal static class UnitySessionTimers
+    {
+        internal static readonly FrameTimerQueue Queue = new();
+        private static bool s_running;
+
+        static UnitySessionTimers() => Queue.Scheduled += EnsureRunning;
+
+        private static void EnsureRunning()
         {
-            var scheduled = new ScheduledAction();
+            if (s_running)
+                return;
+            s_running = true;
 #if UNITY_6000_0_OR_NEWER
-            _ = RunAsync(delay, action, scheduled);
+            _ = Drive();
 #else
-            RunAsync(delay, action, scheduled).Forget();
+            Drive().Forget();
 #endif
-            return scheduled;
         }
 
 #if UNITY_6000_0_OR_NEWER
-        private static async Awaitable RunAsync(
+        private static async Awaitable Drive()
 #else
-        private static async UniTask RunAsync(
+        private static async UniTaskVoid Drive()
 #endif
-            TimeSpan delay, Action action, ScheduledAction scheduled)
         {
+            var exit = Application.exitCancellationToken;
+            try
+            {
+                while (Queue.HasEntries)
+                {
 #if UNITY_6000_0_OR_NEWER
-            await Awaitable.WaitForSecondsAsync((float)delay.TotalSeconds);
+                    await Awaitable.NextFrameAsync(exit);
 #else
-            await UniTask.Delay(delay);
+                    await UniTask.NextFrame(exit);
 #endif
-            if (!scheduled.IsDisposed)
-                action();
-        }
-
-        private sealed class ScheduledAction : IDisposable
-        {
-            public bool IsDisposed { get; private set; }
-
-            public void Dispose() => IsDisposed = true;
+                    Queue.Advance(Time.unscaledDeltaTime);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                Queue.Clear();
+            }
+            finally
+            {
+                s_running = false;
+            }
         }
     }
 }
