@@ -86,7 +86,8 @@ MAX_ANONYMOUS_CONNECTION_BY_IP: 10
 # 自己出错的不算）每条
 # 从它的 IP 扣一次额度，扣完之后这个 IP 的新连接在升级 WebSocket 之前就被拒（HTTP 429，带 Retry-After），
 # 等额度补回来。格式同下面的 CLIENT_SEND_LIMITS（令牌桶），默认最多攒 30 次、每 20 秒补回 1 次；[] 为不限。
-# 只扣短连接：正常玩家的长连接、NAT 后面一群人同时连、大家一起重连都不受影响。localhost / 127.0.0.1 不限。
+# 只扣短连接：正常玩家的长连接、NAT 后面一群人同时连、大家一起重连都不受影响。IPv6 按 /64 前缀算一个 IP，
+# 本机回环地址（127.0.0.1、::1 等）不限。
 # 每个 worker 各算一份（不碰数据库），N 个 worker 时一个 IP 实际是 N 份额度；要全局精确的限制请在网关上做
 SHORT_CONNECTION_LIMITS_BY_IP:
   - [ 30, 600 ]

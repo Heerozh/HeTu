@@ -12,6 +12,7 @@ SHORT_CONNECTION_SECONDS 秒就断开的连接（关服断开的、连接建立�
 Per-IP limit on short-lived connections, kept in worker memory.
 """
 
+import ipaddress
 import logging
 import time
 from collections.abc import Callable, Mapping
@@ -28,6 +29,11 @@ logger = logging.getLogger("HeTu.root")
 # 1011，客户端发一条畸形的消息、给 System 传个类型不对的参数就能要到。连接建立之前服务器自己出错（初始化失败），
 # 由 serve_connection 用 exempt 标明
 EXEMPT_CLOSE_CODES = frozenset({connection.CLOSE_GOING_AWAY})
+# IPv6 按这么长的前缀算一个"IP"：一个用户（家宽、手机、云主机）一般拿到一整个 /64，按完整地址的话，换一个地址
+# 就是一个满的新桶
+IPV6_PREFIX = 64
+# 认不出是 IP 的地址（代理头里 _ 开头的混淆标识之类）按原样当 key，只取前这么多个字符
+MAX_KEY_LENGTH = 64
 # 最多每隔多少秒清理一次补满了的 IP
 PRUNE_INTERVAL = 60.0
 # 最多记多少个 IP
@@ -43,7 +49,8 @@ class ShortConnectionLimiter:
       周期。
     - `retry_after`：这个 IP 的新连接现在能不能进来。能进来返回 0，不能返回还要等多少秒。只看不扣：只给短连接扣
       额度，正常玩家的长连接、NAT 后面一群人同时连、大家一起重连都不受影响。
-    - `localhost`、`127.0.0.1` 不限（同 MAX_ANONYMOUS_CONNECTION_BY_IP）；`limits` 为空时不限。
+    - 本机地址（`localhost`、回环地址，见 `connection.is_local_address`）不限，同 MAX_ANONYMOUS_CONNECTION_BY_IP；
+      `limits` 为空时不限。IPv6 按 /64 前缀算一个 IP（`bucket_key`）。
 
     表里只存还没补满的 IP：每 `PRUNE_INTERVAL` 秒最多清理一次补满了的；最多存 `max_entries` 个，满了先清理，
     还满就删最早扣过的。每个 worker 各算一份：同一个 IP 的连接落在哪个 worker 是随机的，N 个 worker 就是 N 份
@@ -82,10 +89,10 @@ class ShortConnectionLimiter:
         return len(self._buckets)
 
     def __contains__(self, ip: object) -> bool:
-        return ip in self._buckets
+        return isinstance(ip, str) and bucket_key(ip) in self._buckets
 
     def _exempt(self, ip: str) -> bool:
-        return not self.limits or ip in connection.LOCAL_ADDRESSES
+        return not self.limits or connection.is_local_address(ip)
 
     def retry_after(self, ip: str) -> float:
         """
@@ -95,7 +102,7 @@ class ShortConnectionLimiter:
         """
         if self._exempt(ip):
             return 0.0
-        buckets = self._buckets.get(ip)
+        buckets = self._buckets.get(bucket_key(ip))
         if buckets is None:
             return 0.0
         return buckets.wait(self.limits, 1, self.clock())
@@ -131,8 +138,9 @@ class ShortConnectionLimiter:
         now = self.clock()
         if now - self._last_prune >= PRUNE_INTERVAL:
             self._prune(now)
-        buckets = self._buckets.pop(ip, None) or TokenBuckets()
-        self._buckets[ip] = buckets
+        key = bucket_key(ip)
+        buckets = self._buckets.pop(key, None) or TokenBuckets()
+        self._buckets[key] = buckets
         was_open = buckets.wait(self.limits, 1, now) == 0
         buckets.take(self.limits, 1, now, floor=0.0)
         if was_open and (wait := buckets.wait(self.limits, 1, now)) > 0:
@@ -152,3 +160,22 @@ class ShortConnectionLimiter:
         self._last_prune = now
         for ip in [ip for ip, buckets in self._buckets.items() if buckets.full(now)]:
             del self._buckets[ip]
+
+
+def bucket_key(ip: str) -> str:
+    """
+    这个地址算在哪个"IP"上：IPv4 按地址；IPv6 按 /64 前缀（`IPV6_PREFIX`），IPv4 映射的按它的 IPv4 地址；带不带
+    方括号都行。认不出是 IP 的按原样，只取前 `MAX_KEY_LENGTH` 个字符。
+
+    The key an address is counted under: the IPv4 address, or the IPv6 /64 prefix.
+    """
+    try:
+        addr = ipaddress.ip_address(ip.strip("[]"))
+    except ValueError:
+        return ip[:MAX_KEY_LENGTH]
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        # 用整数构造：带 zone（fe80::1%eth0）的地址不能直接拼成网段字符串
+        return str(ipaddress.IPv6Network((int(addr), IPV6_PREFIX), strict=False))
+    return str(addr)

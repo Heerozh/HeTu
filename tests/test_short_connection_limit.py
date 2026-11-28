@@ -21,7 +21,7 @@ from hetu.__main__ import main
 from hetu.endpoint import connection
 from hetu.endpoint.definer import EndpointDefines
 from hetu.safelogging.default import DEFAULT_LOGGING_CONFIG
-from hetu.server.admission import ShortConnectionLimiter
+from hetu.server.admission import ShortConnectionLimiter, bucket_key
 from hetu.server.config import DEFAULTS, rate_limits, short_connection_seconds
 from hetu.system import SystemClusters
 
@@ -122,14 +122,50 @@ def test_charge_counts_once():
     assert limiter.retry_after(IP) > 0
 
 
-@pytest.mark.parametrize("ip", ["localhost", "127.0.0.1"])
+@pytest.mark.parametrize(
+    "ip", ["localhost", "127.0.0.1", "127.8.9.10", "::1", "[::1]", "::ffff:127.0.0.1"]
+)
 def test_local_addresses_are_not_limited(ip):
-    """服务器自己的连接、本机调试不限（同 MAX_ANONYMOUS_CONNECTION_BY_IP）"""
+    """服务器自己的连接、本机调试不限（同 MAX_ANONYMOUS_CONNECTION_BY_IP）：回环地址都算，含 IPv6"""
     limiter, _clock = make()
     for _ in range(10):
         limiter.closed(ip, 1.0, None)
     assert limiter.retry_after(ip) == 0
     assert ip not in limiter
+
+
+def test_ipv6_is_counted_per_64():
+    """IPv6 按 /64 算一个 IP：一个用户一般拿到一整个 /64，换一个地址不能换来一个新桶。带不带方括号都一样"""
+    limiter, _clock = make()
+    limiter.closed("[2001:db8:1:2::a]", 1.0, None)
+    limiter.closed("2001:db8:1:2:ffff::b", 1.0, None)
+    assert limiter.retry_after("2001:db8:1:2::c") > 0
+    assert limiter.retry_after("[2001:db8:1:2::c]") > 0
+    assert limiter.retry_after("2001:db8:1:3::a") == 0
+    assert len(limiter) == 1
+
+
+def test_ipv4_mapped_counts_as_ipv4():
+    limiter, _clock = make()
+    limiter.closed("::ffff:203.0.113.7", 1.0, None)
+    limiter.closed("203.0.113.7", 1.0, None)
+    assert limiter.retry_after("203.0.113.7") > 0
+    assert len(limiter) == 1
+
+
+@pytest.mark.parametrize(
+    ("ip", "key"),
+    [
+        ("203.0.113.7", "203.0.113.7"),
+        ("[2001:db8:1:2::a]", "2001:db8:1:2::/64"),
+        ("fe80::1%eth0", "fe80::/64"),
+        ("::ffff:203.0.113.7", "203.0.113.7"),
+        ("unknown", "unknown"),
+        ("_" * 1000, "_" * 64),  # 认不出是 IP 的按原样，最多 64 个字符
+    ],
+)
+def test_bucket_key(ip, key):
+    assert bucket_key(ip) == key
 
 
 def test_disabled_without_limits():

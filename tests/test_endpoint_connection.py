@@ -427,6 +427,30 @@ async def test_flood_detect_same_ip_concurrent_no_race(
     await del_connection(tbl_mgr, others[0])
 
 
+@pytest.mark.parametrize(
+    ("address", "local"),
+    [
+        ("localhost", True),
+        ("127.0.0.1", True),
+        ("127.8.9.10", True),
+        ("::1", True),
+        ("[::1]", True),  # 代理头里取到的 IPv6 带方括号
+        ("::ffff:127.0.0.1", True),
+        ("[::ffff:127.0.0.1]", True),
+        ("10.0.0.1", False),
+        ("203.0.113.7", False),
+        ("::ffff:10.0.0.1", False),
+        ("[2001:db8::1]", False),
+        ("unknown", False),
+        ("_hidden", False),
+        ("", False),
+    ],
+)
+def test_is_local_address(address, local):
+    """本机地址（localhost、回环地址，含 IPv6 与 IPv4 映射）不按 IP 限制"""
+    assert connection.is_local_address(address) is local
+
+
 async def test_future_call_bypass_flood_detect(mod_test_app, tbl_mgr, new_ctx):
     # 测试连接，包括flood检测等，特别是future不应该遇到flood检测
     # 不然服务器反复重启后会提示flood
