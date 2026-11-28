@@ -182,7 +182,8 @@ namespace Tests.HeTu
             var watch = ToTask(session.WatchRow<TestComponent>("id", 1L,
                 cancellationToken: cts.Token));
             cts.Cancel();
-            // 取消回调经同步上下文回到主线程（晚一帧）
+            // 在主线程上取消：同步上下文当场执行取消回调（别的线程上取消，比如 CancelAfter，才会晚一帧
+            // 回到主线程）。多让两拍只是保险
             await Task.Yield();
             await Task.Yield();
             transport.ReleaseWatches();
