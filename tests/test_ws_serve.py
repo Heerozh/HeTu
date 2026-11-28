@@ -897,10 +897,13 @@ async def test_drained_connection_is_not_charged(limiter, mod_runtime):
     assert _charges(limiter, "10.7.0.4") == 0
 
 
-async def test_anonymous_limit_rejection_is_charged_once(
+async def test_anonymous_limit_rejection_is_not_charged(
     monkeypatch, limiter, mod_runtime
 ):
-    """匿名连接数超限被拒（带 1011 断开）是客户端造成的：照扣，只扣一次"""
+    """
+    匿名连接数超限被拒（带 1011 断开）不扣：NAT 后面一群人同时重连时，超过上限的那些会被这样拒掉、退避重连，
+    扣的话整个出口 IP 都会被 429 拖慢
+    """
     monkeypatch.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 1)
     first = FakeWsConnection(client_ip="10.7.0.5")
     first_task = _serve(mod_runtime, first)
@@ -909,16 +912,18 @@ async def test_anonymous_limit_rejection_is_charged_once(
     # 回了 rsp 说明 initialize 已经走完，这条匿名连接已经落库
     assert await first_client.call("report_ctx_timestamp") == ["rsp", "ok"]
 
-    second = FakeWsConnection(client_ip="10.7.0.5")
-    second_task = _serve(mod_runtime, second)
-    await FakeClient(second).handshake()
-    await _finished(second_task, 5)
-    assert second.close_code == connection.CLOSE_INTERNAL_ERROR
-    assert _charges(limiter, "10.7.0.5") == 1
+    for _ in range(3):
+        second = FakeWsConnection(client_ip="10.7.0.5")
+        second_task = _serve(mod_runtime, second)
+        await FakeClient(second).handshake()
+        await _finished(second_task, 5)
+        assert second.close_code == connection.CLOSE_INTERNAL_ERROR
+    assert _charges(limiter, "10.7.0.5") == 0
 
+    # 建立起来的那条照常记账
     first.disconnect()
     await _finished(first_task, 5)
-    assert _charges(limiter, "10.7.0.5") == 2
+    assert _charges(limiter, "10.7.0.5") == 1
 
 
 async def test_long_lived_connection_is_not_charged(limiter, mod_runtime):

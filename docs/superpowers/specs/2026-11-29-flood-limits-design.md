@@ -117,7 +117,10 @@ n 最小的那档限住一口气能连发多少，n/t 最小的那档限住长�
   关服（以 1001 断开，或者握手前就排空了），连接建立之前服务器自己出错（初始化失败、`serve_connection` 抛出意外
   的异常）。会话中途以 1011 断开的照扣：处理消息时出了意外的异常也是 1011，客户端发一条畸形的消息（比如
   `["rpc", []]`）、给 System 传个类型不对的参数就能要到，按码豁免的话限制形同虚设。匿名连接数
-  超限被拒的（`TooManyAnonymousConnections`，带 1011 断开）照样扣：那是客户端造成的。扣到 0 为止、不欠账（`TokenBuckets.take(..., floor=0)`）：网络抖动时 NAT 出口一下子断掉
+  超限被拒的（`TooManyAnonymousConnections`，带 1011 断开）也不扣：NAT 后面一群人同时重连时，超过
+  `MAX_ANONYMOUS_CONNECTION_BY_IP` 的那些会被这样拒掉、退避重连，扣的话整个出口 IP 都会被 429 拖慢（审核时按 SDK
+  的退避模拟，单 worker 50 人同时重连从 8 秒拖到 51 秒）。代价是占满匿名名额再猛连的客户端不受这个限制，每次花
+  一次握手和一次读、不写 master，同这个 PR 之前；§5.3 的第三步把匿名计数挪进内存后，能在升级之前就拒。扣到 0 为止、不欠账（`TokenBuckets.take(..., floor=0)`）：网络抖动时 NAT 出口一下子断掉
   一批短连接，欠账会扣出几个小时的封锁；不欠账的话，抖动停了最多等一个补回周期（默认 20 秒）。代价是同一时刻
   并发进来的连接都能通过检查（检查只看不扣），一批最多是同时在线的连接数。
 - **查**：新连接进来、升级 WebSocket 之前，它的 IP 的桶不到 1 个令牌就直接回 HTTP 429（带 `Retry-After`：还要等
@@ -217,7 +220,8 @@ SHORT_CONNECTION_SECONDS: 60
   1001、标明免记的不扣，1011 照扣；`localhost` / `127.0.0.1` 不限；空档位不限；额度用完只记一条警告；补满的被清掉、超过上限时删
   最早扣过的。
 - `serve_connection` 的扣法（`tests/test_ws_serve.py`，假连接 + 真 runtime）：握手超时（4002）扣；对端断开的短连接
-  扣；会话中途客户端要到的 1011（畸形消息、System 参数类型错）扣；初始化失败（1011）、意外异常、握手前排空不扣；匿名连接数超限被拒的扣一次；活够阈值的不扣。
+  扣；会话中途客户端要到的 1011（畸形消息、System 参数类型错）扣；初始化失败（1011）、意外异常、握手前排空、
+  匿名连接数超限被拒的不扣；活够阈值的不扣。
 - 配置（`tests/test_short_connection_limit.py`）：默认值；`SHORT_CONNECTION_SECONDS` 不是正数、
   `SHORT_CONNECTION_LIMITS_BY_IP` 格式错时 `hetu start` 以 2 退出。
 - 端到端（`tests/test_short_connection_limit.py`，ServerHarness，SQLite，`PROXIES_COUNT: 1` + `X-Forwarded-For`）：

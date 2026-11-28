@@ -341,7 +341,11 @@ async def _serve_connection(
         # 删除当前长连接用不上的临时变量
         del namespace
     except connection.TooManyAnonymousConnections:
-        # 同一 IP 的匿名连接太多，被拒：new_connection 已经记过警告，不再打堆栈
+        # 同一 IP 的匿名连接太多，被拒：new_connection 已经记过警告，不再打堆栈。不计入短连接：NAT 后面一群人
+        # 同时重连时，超过匿名连接数上限的那些会被这样拒掉、退避重连，扣额度的话整个出口 IP 都会被 429 拖慢。
+        # 代价是占满匿名名额再猛连的客户端不受短连接限制，每次花一次握手和一次读（不写 master），同这个限制
+        # 加上之前（设计稿 2026-11-29-flood-limits §5.3 的第三步把匿名计数挪进内存后能在升级之前就拒）
+        exempt = True
         close_connection(conn, connection.CLOSE_INTERNAL_ERROR)
     except Exception as e:
         # 初始化失败只能断开，finally 里会把可能已落库的 Connection 行清掉。这是服务器自己的问题（后端连不上
