@@ -109,15 +109,24 @@ namespace HeTu
     ///     <c>QueueCallsWhileOffline</c> 为 false 时会话离线（连接中 / 重连中）。报这个异常的请求
     ///     <b>保证没有发出去</b>，界面可以放心提示"没发出去"。反过来不成立：发出去之后才断线的调用报
     ///     <see cref="CallOutcomeUnknownException" />。
+    ///     排着队、还没发出去的调用在会话进 Faulted、首次连接超时、这一轮重连失败时也报它，
+    ///     <see cref="Exception.InnerException" /> 是那次失败的原因；用户自己 Close 时报取消。
     ///     The request was not sent: the session is not running, or it is offline while
     ///     QueueCallsWhileOffline is false. A request that fails with this exception was
-    ///     guaranteed not to be sent.
+    ///     guaranteed not to be sent. Queued calls that never went out also fail with it when
+    ///     the session faults, the first connect times out, or a reconnect attempt fails;
+    ///     InnerException then carries the cause.
     /// </summary>
     public sealed class HeTuNotReadyException : InvalidOperationException
     {
-        public HeTuNotReadyException(HeTuSessionState state) :
+        public HeTuNotReadyException(HeTuSessionState state) : this(state, null)
+        {
+        }
+
+        public HeTuNotReadyException(HeTuSessionState state, Exception innerException) :
             base($"会话没有连上（{state}），请求没有发出去。" +
-                 $"The session is not connected ({state}); the request was not sent.")
+                 $"The session is not connected ({state}); the request was not sent.",
+                innerException)
         {
             State = state;
         }
@@ -397,13 +406,13 @@ namespace HeTu
         private HeTuSessionState ReportedState =>
             _inFailure && !_closed ? HeTuSessionState.Reconnecting : State;
 
-        // 队列里的调用都没发出去：逐个报 NotReady
-        private void FailQueuedCallsNotReady()
+        // 队列里的调用都没发出去：逐个报 NotReady，cause（这一轮失败的原因）放 InnerException
+        private void FailQueuedCallsNotReady(Exception cause = null)
         {
             while (_pendingCalls.Count > 0)
                 SafeInvokeUserCallback<Exception>(
                     TakeFirstPendingCall().OnFailed,
-                    new HeTuNotReadyException(ReportedState));
+                    new HeTuNotReadyException(ReportedState, cause));
         }
 
         public event Action Ready;
@@ -557,12 +566,15 @@ namespace HeTu
                     // 先把 onState 摘掉再 Close：否则 Close 触发的 Stopped 会被 onState
                     // 抢成 OperationCanceled，覆盖掉真正的 TimeoutException。
                     Unwire();
-                    Close();
                     var msg = _lastFault != null
                         ? $"Connect timed out after {timeout.TotalSeconds:F0}s: "
                           + $"{_lastFault.Message}"
                         : $"Connect timed out after {timeout.TotalSeconds:F0}s.";
-                    p.TryFail(new TimeoutException(msg, _lastFault));
+                    var timedOut = new TimeoutException(msg, _lastFault);
+                    // 是 SDK 自己 Close 的，不是用户取消：排着队、没发出去的调用报 NotReady（原因是超时）
+                    FailQueuedCallsNotReady(timedOut);
+                    Close();
+                    p.TryFail(timedOut);
                 });
             }
 
@@ -1483,7 +1495,7 @@ namespace HeTu
                 _inFailure = false;
                 // 不排队时，这一轮 Bootstrapping / RestoringSubscriptions 期间排进去的调用没发出去
                 if (!_queueCallsWhileOffline && !_closed)
-                    FailQueuedCallsNotReady();
+                    FailQueuedCallsNotReady(fault);
                 // 在途调用的结算放在会话切到 Reconnecting / Faulted 之后：续体里接着发的调用
                 // 排队等重连，而不是发进被拆到一半的连接（或被它当场回绝）
                 DeliverConnectionLoss(lost);
@@ -1591,9 +1603,11 @@ namespace HeTu
             DisposeAttemptTimer();
 
             // 与 Close 一致地清理 pending 与现存订阅；只是终态用 Faulted 区分
-            // "用户主动关闭" 与 "重试用尽自动退出"。
+            // "用户主动关闭" 与 "重试用尽自动退出"。排着队的调用没发出去：报 NotReady，原因放
+            // InnerException（直接报 fault 的话，排队的 send_chat 会拿到登录那次的异常）
             while (_pendingCalls.Count > 0)
-                SafeInvokeUserCallback(TakeFirstPendingCall().OnFailed, fault);
+                SafeInvokeUserCallback<Exception>(TakeFirstPendingCall().OnFailed,
+                    new HeTuNotReadyException(HeTuSessionState.Faulted, fault));
 
             // 已收到回复、还在等推送的调用在进 Faulted 之后按成功完成（同 MarkConnectionLost）
             var answered = new List<PendingCall>();

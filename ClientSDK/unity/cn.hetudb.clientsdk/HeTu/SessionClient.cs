@@ -455,7 +455,8 @@ namespace HeTu
         /// <summary>
         ///     调用 System。离线时按 <see cref="QueueCallsWhileOffline" /> 排队或当场抛
         ///     <see cref="HeTuNotReadyException" />；会话不在运行（从没 Connect、Close / Faulted 之后、已
-        ///     Dispose）时也同步抛它——报这个异常的调用保证没发出去。发出去之后才断线的报
+        ///     Dispose）时也同步抛它——报这个异常的调用保证没发出去。排着队的调用在会话进 Faulted、首次
+        ///     连接超时时同样经 await 报它，InnerException 是原因；Close 时报取消。发出去之后才断线的报
         ///     <see cref="CallOutcomeUnknownException" />（可能已经生效）。
         ///     Calls a System. Throws HeTuNotReadyException synchronously when the call
         ///     is guaranteed not to be sent.
