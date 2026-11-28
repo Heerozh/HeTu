@@ -151,6 +151,8 @@ class SystemClusters(metaclass=Singleton):
             main_namespace=main_namespace,
             namespaces=list(self._system_map.keys()),
         )
+        # global 的定义下面要并进每个 namespace，先确认没有同名的
+        self._check_global_conflicts()
         self._main_namespace = main_namespace
 
         # 首先添加个空的system定义，引用namespace为core的所有component
@@ -214,7 +216,7 @@ class SystemClusters(metaclass=Singleton):
                 inherit_components(namespace_, base_def.depends, req, inh, sys_suffix)
 
         for namespace in self._system_map:
-            # 把global的System迁移到当前namespace
+            # 把global的System迁移到当前namespace（同名的已在 _check_global_conflicts 报错）
             self._system_map[namespace].update(copy.deepcopy(self._global_system_map))
 
             clusters = []
@@ -306,6 +308,56 @@ class SystemClusters(metaclass=Singleton):
                     self._component_map[cluster.namespace][comp] = cluster.id
 
         self._main_system_map = self._system_map[main_namespace]
+
+    def _check_global_conflicts(self) -> None:
+        """global 的 System / Endpoint 会并进每个 namespace（System 在 build_clusters 里合并，
+        Endpoint 查找时回退到 global），和 namespace 自己的同名时报错，不让一边悄悄盖掉另一边。
+        System 比 System；Endpoint 比 Endpoint，带 permission 的 System 会生成同名的 Endpoint，
+        也算在内。所有 namespace 都查，不只是主 namespace。"""
+        from ..endpoint.definer import EndpointDefines
+
+        endpoints = EndpointDefines()
+
+        def client_names(sys_map: dict[str, SystemDefine], namespace: str) -> set[str]:
+            # 客户端能调用的名字：Endpoint，加上带 permission 的 System 生成的 Endpoint
+            return endpoints.names_of(namespace) | {
+                name
+                for name, sys_def in sys_map.items()
+                if sys_def.permission is not None
+            }
+
+        global_systems = set(self._global_system_map)
+        global_names = client_names(self._global_system_map, "global")
+        problems = []
+        for namespace in sorted(
+            (set(self._system_map) | endpoints.namespaces()) - {"global"}
+        ):
+            sys_map = self._system_map.get(namespace, {})
+            same_systems = set(sys_map) & global_systems
+            # System 同名已经报了，它们生成的 Endpoint 不再重复报
+            same_endpoints = (
+                client_names(sys_map, namespace) & global_names
+            ) - same_systems
+            if same_systems:
+                problems.append(
+                    _("{namespace} 的 System {names}").format(
+                        namespace=namespace, names=sorted(same_systems)
+                    )
+                )
+            if same_endpoints:
+                problems.append(
+                    _("{namespace} 的 Endpoint {names}").format(
+                        namespace=namespace, names=sorted(same_endpoints)
+                    )
+                )
+        if problems:
+            raise AssertionError(
+                _(
+                    "这些定义和 global 的同名：{problems}。global 的 System 和 Endpoint "
+                    "会并进每个 namespace，不能和 namespace 自己的重名（带 permission 的 "
+                    "System 会生成同名的 Endpoint，也算在内），请改名"
+                ).format(problems="；".join(problems))
+            )
 
     def build_endpoints(self):
         """把System定义复制到EndpointDefines中，作为Endpoint使用"""
@@ -414,7 +466,8 @@ def define_system(
     ----------
     namespace: str
         是你的项目名，服务器启动时，一个网络地址只能绑定一个namespace下的System们。
-        定义为"global"的System永远会被绑定并启用，用于在项目间通用。
+        定义为"global"的System永远会被绑定并启用，用于在项目间通用。它不能和namespace自己的
+        System同名，带permission的也不能和namespace的Endpoint同名，否则启动时报错。
     components: list of BaseComponent class
         引用Component，引用的Component可以在`ctx`中进行相关的事务操作，保证数据一致性。
         所有引用的Components会加入共置簇(Colocation Cluster)中，指放在同一个物理数据库中，

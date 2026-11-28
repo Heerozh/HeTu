@@ -131,7 +131,10 @@ A few invariants that surprise new users:
     - The exception is `namespace="global"`: its `Systems` and `Endpoints`
       are loaded into every namespace, for code shared across projects.
       `define_endpoint` defaults to `global` when `namespace` is omitted
-      (`define_system` defaults to `default`).
+      (`define_system` defaults to `default`). A global definition can't share
+      a name with one of the namespace's own (`Systems` with `Systems`;
+      `Endpoints` with `Endpoints`, counting the `Endpoint` that a `System`
+      with a `permission` generates): startup fails if one does.
 
 ## Systems
 

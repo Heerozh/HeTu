@@ -68,6 +68,23 @@ class EndpointDefines(metaclass=Singleton):
         """
         return {**self._global_endpoint_map, **self._endpoint_map.get(namespace, {})}
 
+    def namespaces(self) -> set[str]:
+        """登记过 Endpoint 的 namespace，含 "global"
+
+        Namespaces that have endpoints registered, "global" included.
+        """
+        return set(self._endpoint_map)
+
+    def names_of(self, namespace: str) -> set[str]:
+        """namespace 自己登记的 Endpoint 名，不含 global 的；namespace 为 "global" 时是 global
+        的全部 Endpoint。
+
+        Names of the endpoints ``namespace`` registered itself, without the global ones.
+        """
+        if namespace == "global":
+            return set(self._global_endpoint_map)
+        return set(self._endpoint_map.get(namespace, {}))
+
     def add(
         self,
         namespace,
@@ -132,7 +149,8 @@ def define_endpoint(
     namespace: str
         是你的项目名，服务器启动时，一个网络地址只能绑定一个namespace下的Endpoint们。
         定义为"global"（默认值）的Endpoint永远会被绑定并启用，在每个namespace都能调用，
-        用于在项目间通用。
+        用于在项目间通用。它不能和namespace自己的Endpoint（含带permission的System生成的）
+        同名，否则启动时报错。
     force: bool
         遇到重复定义是否强制覆盖前一个, 单元测试用
     permission: Permission
