@@ -472,7 +472,7 @@ Awaitable Connect(
   每一轮重连，连接 + bootstrap 也受它限制：到点计一次失败、照常退避重连。恢复订阅不设总时限（订阅是一个接一个
   恢复的，订阅多、延迟高时本来就可能超过 30 秒），每个恢复请求受 `requestTimeout` 限制。
 - `requestTimeout = 30s` — 单次请求的无响应超时：发出去这么久没有任何回应，就认定连接不通、走断线重连。重连时
-  每个恢复订阅的请求也受它限制。传 `TimeSpan.Zero` 会关掉这些保护。
+  每个恢复订阅的请求也受它限制。传 `TimeSpan.Zero` 会关掉这些保护（[`CheckAlive`](#探活checkalive) 的总时长这时按 30 秒封顶）。
 - 这些计时按不受 `Time.timeScale` 影响的帧时间走（单帧最多算 1 秒）；主循环停下时（移动端切后台、WebGL 标签页在
   后台）计时也停，回前台后接着计（所以回前台要调 [`CheckAlive`](#探活checkalive)）。
 
@@ -486,7 +486,7 @@ Awaitable Connect(
 | `Connecting`             | WebSocket 握手中。                                                                         |
 | `Bootstrapping`          | 套接字已连上；你的 `bootstrap` 委托正在运行。                                                         |
 | `RestoringSubscriptions` | bootstrap 完成；正在重新发出每个还活着的 `WatchRow` / `WatchRange`。                                  |
-| `Ready`                  | 排队的调用和订阅已经发完。稳定状态。                                                                  |
+| `Ready`                  | 稳定状态。进入时先按顺序发出排队的调用和订阅（`StateChanged(Ready)` 回调里发的调用排在它们后面）。                |
 | `Reconnecting`           | 短暂断线；等完当前的退避延迟（带抖动）后回到 `Connecting`。`CheckAlive` 会打断等待、立即重连。                          |
 | `Faulted`                | 终态 — 首次连接失败、`Ready` 之后重连次数用完、bootstrap 被永久拒绝、被顶号、其他终态 close 码。见 [Faulted 之后](#faulted-之后应用层恢复)。 |
 
@@ -510,7 +510,8 @@ Awaitable Connect(
 | 首次连接失败 | 服务器不可达 | 应用自己重试，见[首次连接失败](#首次连接失败) |
 
 进 `Faulted` 后，会话的所有订阅句柄都被 `Dispose`（`sub.IsDisposed` 为 true；R3 链收到 OnCompleted，普通事件
-收不到任何东西），之后的调用和订阅抛 `HeTuNotReadyException`。恢复的方式是重新 `Connect`（建一个新内核），再
+收不到任何东西），排着队、还没发出的调用报 `HeTuNotReadyException`（`InnerException` 是这次失败的原因），之后的调用
+和订阅抛 `HeTuNotReadyException`。恢复的方式是重新 `Connect`（建一个新内核），再
 重建订阅。SDK 不把订阅带过 `Faulted`：重新登录的可能是另一个账号，旧订阅的条件（比如 owner = 旧 id）就不对了。
 
 **bootstrap 抛出的异常怎么算。** `Ready` 之后，bootstrap 在套接字还活着时抛出下面这些，按临时失败、照常退避重连；
@@ -610,8 +611,8 @@ void OnDisable()
   自己的连接。会话不公开它的 `HeTuClient`：bootstrap 里拿到的那个只用来调登录之类的请求，别存起来直接
   `Close()` — 那样会话收不到断线。
 - **生命周期。** `new` 出来的会话在退出 Play 模式、应用退出时自动 `Dispose()`，除此之外没有任何东西会替你关：挂在
-  跨场景的对象上，登出时 `Dispose()`。设成不限次重连的会话忘了关，会一直在后台重连。Editor 关了 Domain Reload
-  时，`Instance` 上的两个属性会带进下一次 Play。
+  跨场景的对象上，登出时 `Dispose()`。设成不限次重连的会话忘了关，会一直在后台重连。`Instance` 在退出 Play 模式、
+  应用退出时自动 `Close()`；Editor 关了 Domain Reload 时，它的两个属性会带进下一次 Play。
 
 ### 探活：`CheckAlive`
 
@@ -641,7 +642,7 @@ void OnApplicationPause(bool paused)
 - 探活订阅一张自己没权限的核心表，服务器不需要任何配置，对旧版本服务器也成立；它会出现在 Inspector 里（一次对
   `Connection` 的 `get`）。
 - 只认探活自己的回复：回前台时积压的旧帧不能证明连接还活着。窗口里收到了别的帧（积压的推送、排在前面的回复），
-  就再给一个窗口，总时长不超过 `requestTimeout`。
+  就再给一个窗口，总时长不超过 `requestTimeout`（为 0 时按 30 秒）。
 - 两次探活至少隔 2 秒，期间的调用合并成下一次；每个结果都来自调用之后才发出的探活。所以每帧都调也不会撞上服务器
   的收包频率上限。
 - 服务器逐条处理同一连接的请求：探活前面排着一个执行超过窗口的慢 RPC 时会误判为已死（在途的调用报
@@ -654,7 +655,8 @@ void OnApplicationPause(bool paused)
 - **还没发出（在 `Ready` 之前排队的）** — 默认一直等到会话 `Ready`，再按顺序发出。从任何地方发起都是安全的，包括
   在 `StateChanged(Ready)` 回调里面。`QueueCallsWhileOffline = false` 时，离线（连接中 / 重连中）的调用当场抛
   `HeTuNotReadyException`，保证没有发出去；`Bootstrapping` / `RestoringSubscriptions` 时连接已经通了，照样排队，
-  那一轮失败的话这些调用报 `HeTuNotReadyException`。
+  那一轮失败的话这些调用报 `HeTuNotReadyException`。会话进 `Faulted`、首次连接超时的时候，还在排队的调用（两种模式
+  都是）同样报 `HeTuNotReadyException`，`InnerException` 是原因；`Close()` 时报 `OperationCanceledException`。
 - **断线时正在路上的** — 以 `CallOutcomeUnknownException` 失败。会话**从不自动重试**这类调用，因为服务器可能
   已经执行了它的副作用。如果调用是幂等的，自己捕获后重试。
 - **会话不在运行时**（从没 `Connect` 过、`Close()` / `Faulted` 之后、`new` 出来的会话 `Dispose()` 之后），
@@ -690,8 +692,8 @@ try {
 - **`sub.OnResynced`** — 每次重连、快照刷新完之后触发一次。断线期间发生的插入 / 更新 / 删除会先经过正常的
   `OnInsert` / `OnUpdate` / `OnDelete` 事件（以及对应的 R3 流）重放一遍，所以你的回调看到的是一份干净的差异，
   而不只是一个"全部重新加载了"的信号。用它来清掉 UI 上的"数据过期"提示。
-- **`sub.IsDisposed`** — 你自己 `Dispose` 了，或者订阅已经失效（会话 `Close()` / `Faulted`，重连恢复时发现行已经
-  被删除）时为 `true`。失效的句柄 `IsStale` 恒为 `false`，只看它看不出来。
+- **`sub.IsDisposed`** — 你自己 `Dispose` 了，或者订阅已经失效（会话 `Close()` / `Faulted`，重连恢复时服务端不再
+  给这个订阅：行被删除了、`force: false` 的范围空了、整表超了上限或没了权限）时为 `true`。失效的句柄 `IsStale` 恒为 `false`，只看它看不出来。
 - **去重** — 用同样的参数调用两次 `WatchRow` / `WatchRange`，只发一个服务端订阅，但每个调用方都拿到**自己的**
   订阅对象；*每一个*都 `Dispose` 之后才会远程退订，重连时这个查询也只为它们恢复一次。
 - **取消等待** — `WatchRow` / `WatchRange` / `WatchTable` 最后一个参数是 `CancellationToken`：结果到达之前取消，
@@ -702,13 +704,14 @@ try {
 `RowSubscription` 的恢复目标是**绑定到的那一行的 `ID`**，不是最初的索引 / 值：如果你调用的是
 `session.WatchRow<Player>("owner", userId)`，匹配到的行主键是 `42`，重连时就按 `id=42` 重新订阅。你离线期间那一行
 不再满足原始条件（比如 owner 改了）时**不会**换成别的行，订阅照旧绑定在 `42` 上；那一行被删除了的话，先推一次
-删除，然后句柄被 `Dispose`。
+删除，然后句柄被 `Dispose`。范围 / 整表订阅恢复时服务端不再给（见上面 `IsDisposed`）也一样：先把现有的行逐个推成
+删除、清空 `Rows`，再 `Dispose` 句柄。
 
 ### 关闭
 
 `HeTuSessionClient.Instance.Close()`（或者 `Dispose()` — 对 `Instance` 两者是同一个）以
 `OperationCanceledException` 取消正在进行的调用，释放它持有的每个订阅，并销毁套接字。单例本身还在 — 再调
-`Connect(...)` 就能开始一个新会话。
+`Connect(...)` 就能开始一个新会话。退出 Play 模式、应用退出时 `Instance` 会自动 `Close()`。
 
 ```csharp
 async void Start() {

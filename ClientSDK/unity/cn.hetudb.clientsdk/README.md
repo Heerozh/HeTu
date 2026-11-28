@@ -65,7 +65,8 @@ public class NetBootstrap : MonoBehaviour
     - `WatchRow` / `WatchRange` 返回的就是普通 `RowSubscription` /
       `IndexSubscription` 句柄；同一 canonical `sub_id` 的多次订阅共用一个服务端订阅，
       但每次调用拿到自己的句柄，各自 `Dispose` 互不影响，最后一个 `Dispose` 才退订。
-    - 未发送的 `CallSystem` 会等待 session ready 后再发；已经发出但未收到响应就断线的调用会抛出
+    - 未发送的 `CallSystem` 会等待 session ready 后按顺序再发；会话进 Faulted、首次连接超时时还在排队的报
+      `HeTuNotReadyException`（`InnerException` 是原因）。已经发出但未收到响应就断线的调用会抛出
       `CallOutcomeUnknownException`，不会自动重试副作用请求。
 
 ```csharp
@@ -174,8 +175,8 @@ bootstrap 被永久拒绝、被顶号 / 请求被拒都进 `Faulted` 状态。�
       解析出行之后照旧按行 `id` 恢复）。
     - 需要支持复合索引的服务器，见下方"变更说明"。
 - `RowSubscription` / `IndexSubscription` 在 Session 断线期间会把 `IsStale` 置为 `true`，
-  恢复完成后触发 `OnResynced`。订阅失效（会话 Close / Faulted、恢复时行已被删除）或自己 `Dispose` 之后
-  `IsDisposed` 为 `true`。
+  恢复完成后触发 `OnResynced`。订阅失效（会话 Close / Faulted；恢复时服务端不再给这个订阅，比如行被删了、
+  force=false 的范围空了，这时先逐行推删除）或自己 `Dispose` 之后 `IsDisposed` 为 `true`。
 - `HeTuSessionClient` 的 `WatchRow` / `WatchRange` / `WatchTable` 最后一个参数是 `CancellationToken`：
   结果到达之前取消，await 以 `OperationCanceledException` 结束、这次订阅撤回，晚到的句柄不会交给已经关掉的界面。
 - 非泛型重载返回 `DictComponent`，适合动态字段访问。

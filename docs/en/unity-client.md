@@ -615,7 +615,8 @@ starts from scratch with a fresh core: a bootstrap installed with
 - `requestTimeout = 30s` — no-response timeout per request: if nothing comes
   back for that long, the connection is considered dead and the session
   reconnects. It also bounds each subscription-restore request. Passing
-  `TimeSpan.Zero` turns these protections off.
+  `TimeSpan.Zero` turns these protections off (the total time of a
+  [`CheckAlive`](#liveness-checkalive) probe is then capped at 30 s).
 - All of these timers run on unscaled frame time (ignoring `Time.timeScale`,
   at most 1 s per frame); when the player loop stops (a mobile app or a WebGL
   tab in the background) so do the timers, which resume in the foreground
@@ -632,7 +633,7 @@ transition:
 | `Connecting`             | WebSocket handshake in progress.                                                                   |
 | `Bootstrapping`          | Socket up; your `bootstrap` delegate is running.                                                   |
 | `RestoringSubscriptions` | Bootstrap done; re-issuing each live `WatchRow` / `WatchRange`.                                    |
-| `Ready`                  | Queued calls and subscriptions have been sent. Steady state.                                       |
+| `Ready`                  | Steady state. Queued calls and subscriptions go out in order on entry (calls made in a `StateChanged(Ready)` handler go after them). |
 | `Reconnecting`           | Transient drop; waiting out the current back-off delay (with jitter), then back to `Connecting`. `CheckAlive` cuts the wait short. |
 | `Faulted`                | Terminal — initial-connect failure, post-Ready reconnect attempts exhausted, bootstrap permanently rejected, kicked, or another terminal close code. See [After Faulted](#after-faulted-recovery-in-the-app). |
 
@@ -666,7 +667,9 @@ retrying the same request would only be rejected again. Show something like
 
 Once in `Faulted`, every subscription handle of the session is disposed
 (`sub.IsDisposed` is true; R3 chains get OnCompleted, plain events get
-nothing), and further calls and subscriptions throw `HeTuNotReadyException`.
+nothing), queued calls that never went out fail with `HeTuNotReadyException`
+(`InnerException` carries the cause), and further calls and subscriptions
+throw `HeTuNotReadyException`.
 To recover, `Connect` again (a fresh core) and rebuild your subscriptions.
 The SDK does not carry subscriptions across `Faulted`: the re-login may be a
 different account, and the old subscriptions' conditions (owner = the old id,
@@ -799,8 +802,9 @@ Also worth knowing:
   when Play mode or the application exits; nothing else closes it for you.
   Keep it on a cross-scene owner and `Dispose()` it on logout. A session set
   to reconnect forever keeps reconnecting in the background if you forget it.
-  With Domain Reload disabled in the Editor, the two properties of `Instance`
-  carry over into the next Play session.
+  `Instance` is `Close()`d automatically when Play mode or the application
+  exits; with Domain Reload disabled in the Editor, its two properties carry
+  over into the next Play session.
 
 ### Liveness: `CheckAlive`
 
@@ -839,7 +843,7 @@ void OnApplicationPause(bool paused)
 - Only the probe's own reply counts: stale frames that queued up while in the
   background don't prove the connection is alive. Other frames arriving within
   the window (backlogged pushes, replies queued ahead) grant one more window,
-  up to `requestTimeout` in total.
+  up to `requestTimeout` in total (30 s when it is zero).
 - Probes are at least 2 s apart; calls in between merge into the next probe,
   and every result comes from a probe sent after the call — so calling it every
   frame won't run into the server's receive rate limit.
@@ -859,7 +863,10 @@ Calls behave differently depending on *when* a drop hits them:
   reconnecting) throw `HeTuNotReadyException` right away, guaranteed unsent;
   during `Bootstrapping` / `RestoringSubscriptions` the connection is already
   up, so they still queue, and if that attempt fails they fail with
-  `HeTuNotReadyException`.
+  `HeTuNotReadyException`. When the session goes `Faulted` or the first connect
+  times out, calls still in the queue (in either mode) fail with
+  `HeTuNotReadyException` too, with the cause as `InnerException`; on `Close()`
+  they fail with `OperationCanceledException`.
 - **In-flight when the socket dropped** — fail with
   `CallOutcomeUnknownException`. The session **never auto-retries** these,
   because the server may already have applied the call's side-effects. If
@@ -910,8 +917,9 @@ hooks the session populates:
   clean diff — not just a "everything reloaded" signal. Use it to clear
   any "stale" indicators in your UI.
 - **`sub.IsDisposed`** — `true` once you disposed it, or once the subscription
-  died (the session was `Close()`d / `Faulted`, or the row was gone when
-  restoring). A dead handle's `IsStale` is always `false`, so `IsStale` alone
+  died (the session was `Close()`d / `Faulted`, or the server no longer grants
+  it when restoring: the row was deleted, a `force: false` range became empty,
+  a table grew past its limit or permission was lost). A dead handle's `IsStale` is always `false`, so `IsStale` alone
   can't tell you.
 - **De-duplication** — calling `WatchRow` / `WatchRange` twice with the
   same arguments sends one server subscription but hands each caller
@@ -932,14 +940,18 @@ userId)` and the matched row's primary key is `42`, reconnects re-subscribe
 by `id=42`. A row that stops matching the original predicate while you were
 offline (its owner changed, say) is **not** swapped for another row — the
 subscription stays bound to `42`; if the row was deleted, a delete is pushed
-first and then the handle is disposed.
+first and then the handle is disposed. A range or table subscription the
+server no longer grants on restore (see `IsDisposed` above) goes the same way:
+every current row is pushed as a delete and `Rows` is emptied, then the handle
+is disposed.
 
 ### Shutdown
 
 `HeTuSessionClient.Instance.Close()` (or `Dispose()` — for `Instance` they're
 aliases) cancels in-flight calls with `OperationCanceledException`, disposes
 every subscription it owns, and tears the socket down. The singleton itself
-survives — call `Connect(...)` again to start a fresh session.
+survives — call `Connect(...)` again to start a fresh session. `Instance` is
+`Close()`d automatically when Play mode or the application exits.
 
 ```csharp
 async void Start() {
