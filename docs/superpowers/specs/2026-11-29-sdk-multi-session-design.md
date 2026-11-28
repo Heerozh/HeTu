@@ -632,7 +632,8 @@ URL / 凭据重试也没用，所以 SDK 不会去试"那句改成：SDK 不重�
 6. bootstrap 的临时异常集合扩大（§9.2）。
 7. `Connect` 的 `maxReconnectAttempts` 改成 `int?`，不传就沿用属性的值，不再回到 20。`Instance` 的用户 Connect 过
    一次 0 之后一直是 0；Editor 关了 Domain Reload 时还会跨 Play 保留（§5）。
-8. 恢复时发现行已删除的订阅核心会被关闭，句柄 Dispose（今天：一直 stale）（§9.4）。
+8. 恢复时发现行已删除的订阅核心会被关闭，句柄 Dispose（今天：一直 stale）；范围 / 整表订阅恢复时服务端回 None 同样
+   关闭，先把现有的行逐个推成删除、清空 `Rows`（§9.4、§19）。
 9. 参数没法序列化的调用只让它自己失败（经回调报，不再在调用处同步抛出），不再留下 30 秒后误杀连接的计时器；会话
    发出调用之后执行的 `SystemLocalCallbacks` 抛异常只记日志、不往外抛（§8.3、§19）。
 10. 接 Unity 控制台时不再覆盖用户先设好的 logger；`LoggerInspectorTraceDispatcher` 的输出多了连接名（§12）。
@@ -643,6 +644,15 @@ URL / 凭据重试也没用，所以 SDK 不会去试"那句改成：SDK 不重�
 14. Inspector 里会出现探活请求（§6.2）。
 15. 签名变了的 `Connect`、`Watch*` 和构造函数二进制不兼容。SDK 是 UPM 源码包，用户工程会重新编译，源码层面兼容；
     `HeTuClient` 保留显式的无参构造函数（§4.1）。
+16. 排着队、没发出去的调用在会话进 `Faulted`（两种 `QueueCallsWhileOffline` 模式）、首次连接超时时报
+    `HeTuNotReadyException`，`InnerException` 是原因（今天：进 Faulted 时报那次失败本身的异常，比如登录的
+    `HeTuCallFailedException`；首次连接超时报取消）；用户自己 `Close` 仍报取消（§19）。
+17. `StateChanged(Ready)` 回调里发的调用排在排队的调用后面（今天：插到它们前面）（§19）。
+18. 订阅派发时当场抛异常（参数没法序列化等）只让这个订阅失败、经回调报（今天：调用处同步抛出，订阅留成在途，
+    30 秒后拆掉连接、之后每次 Ready 又抛，会话来回重连）（§19）。
+19. `Instance` 在退出 Play / 应用退出时自动 `Close`（今天：不处理）（§19）。
+20. 在 `HeTuClient` 的关闭事件里（`OnClosed` 处理、会话的 `StateChanged(Faulted)` 回调里）同步 `Connect` 可以连上
+    （今天：抛"Connect前请先Close Socket"，放过去的话新连接也会被当场拆掉）（§19）。
 
 没有 wire 协议变化。SDK 按惯例随服务端版本一起发布（`ClientSDK/unity/CLAUDE.md` 要求升 `package.json` 版本时
 有对应的服务端 tag）。
@@ -849,3 +859,30 @@ PlayMode（2026-11-29，ssw_re_client，Unity 6000.7.0b11）：整个 PlayMode �
 
 - Unity 2022.3 + UniTask 的 `#else` 分支、WebGL 构建：本机没有 2022.3 工程，以后一起测。
 - 两个会话同时连真服务器的集成用例（§16）还没写。
+
+### 实现审查（2026-11-29，PR #252，一路独立审查）
+
+审查方报了代码缺陷 5 条、文档与代码不一致 3 条、测试缺口 6 条，复核后都成立（4 条跑了审查方的复现用例，1 条读代码
+确认）。都按 `test(red)` + `fix` 分步修了：
+
+1. 订阅派发时当场抛异常（参数没法序列化、同一 id 已用别的类型订过），订阅留成在途：30 秒后它的超时拆掉健康的连接，
+   之后每次 Ready 重新派发又抛，每秒一轮 Ready / Reconnecting、到不了 Faulted；连上之前排进去的让首次连接到不了
+   Ready。改为只让这一个订阅失败、经回调报，和 §8.3 对调用的处理一致。
+2. `QueueCallsWhileOffline=false` 时这一轮以 Faulted 结束，排着队的调用报的是登录那次的异常，不是 §8.2 承诺的
+   NotReady。按需求方的选择统一成：没发出去的调用由 SDK 这边结束时（Faulted、首次连接超时、这一轮失败后重连）
+   一律报 `HeTuNotReadyException`、原因放 `InnerException`，两种模式都这样；用户 `Close` 仍报取消。
+3. 范围 / 整表订阅恢复时服务端回 None：句柄被 Dispose 了却没推删除（行订阅会先推），和 §9.4 不符。改为先对空快照
+   diff 再关闭。
+4. 退出 Play 时逐帧驱动清掉全部计时器，`Instance` 的内核在关了 Domain Reload 时留到下一次 Play，标志复位不了
+   （`CheckAlive` 不返回、卡在 Reconnecting）。改为 `Instance` 每次 Connect 在这一次 Play 的退出令牌上登记 Close
+   （编辑器里反射确认 `Application` 进 Play 时会换新令牌：`Internal_InitializeExitCancellationToken`）。
+5. 在 `StateChanged(Faulted)` 回调里同步 `Connect`：审查方读代码指出 `HeTuClient.HandleConnectionClosed` 排在会话
+   的处理之后、会拆掉新连接；PlayMode 实测还先撞上一层——旧 socket 正在派发关闭事件、状态还是 Closing，Connect
+   当场抛。两层都修了（`_closingSocket`），PR 之前就有，这个 PR 把这里定成了恢复入口。
+
+文档与代码不一致：`StateChanged(Ready)` 回调里发的调用会插到排队的调用前面——按需求方的选择改了代码（在线但队列
+非空时排到队尾）；`IsDisposed` / WatchTable 注释没覆盖回 None 的情况、`requestTimeout = 0` 时探活按 30 秒封顶
+没写，改了文档。测试缺口跟着各条补了用例；后台线程取消令牌的那条审查方读下来没有死锁，只改正了一个用例里"晚一帧"
+的注释（主线程上取消时回调当场执行）。
+
+验证：EditMode 341 条、headless 36 条、PlayMode 52 条（连测试服）全过。
