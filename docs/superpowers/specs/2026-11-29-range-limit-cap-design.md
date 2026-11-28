@@ -1,7 +1,8 @@
 # 客户端 range 订阅的 limit 上限 — 设计稿
 
 - 日期：2026-11-29
-- 状态：已与用户确认，先做 limit 上限，默认 200；点查次数不单独限制（§7.1）。实施中。
+- 状态：已与用户确认，先做 limit 上限，默认 200；点查次数不单独限制（§7.1）。三步都已实现（§9），待推送、
+  开 PR。`UnityClient.cs`、`SessionClient.cs` 只改了注释，没在 Unity 里编译过。
 - 基线：dev `b2e9f6ff`
 - 影响范围：`hetu/data/sub.py`（`SubscriptionBroker`）、`hetu/server/config.py`、`hetu/server/websocket.py`、
   `hetu/cli/start.py`、`hetu/CONFIG_TEMPLATE.yml`、客户端 SDK（`ClientSDK/unity/.../HeTu/` 的共享代码，headless
@@ -74,9 +75,10 @@ MAX_RANGE_LIMIT: 200
 ```python
 if not 1 <= limit <= self._max_range_limit:
     raise ValueError(
-        _("range 订阅的 limit 要在 1 到 {max}（MAX_RANGE_LIMIT）之间，收到：{limit}").format(
-            max=self._max_range_limit, limit=limit
-        )
+        _(
+            "range 订阅的 limit 要在 1 到 {max_limit}（MAX_RANGE_LIMIT）之间，"
+            "收到：{limit}"
+        ).format(max_limit=self._max_range_limit, limit=limit)
     )
 ```
 
@@ -165,19 +167,22 @@ Connection 行（`hetu/endpoint/connection.py:120`、`:144`）。这个问题对
 服务端（`HETU_TEST_BACKENDS=redis`，或者不用 Docker 的 `sqlite`）：
 
 - broker 层（`tests/test_backend_sub_hub.py`，仿 `test_malformed_range_limit_fails_in_first_half`）：
-  - limit 为 0、-1、上限+1 时抛 ValueError，不登记、不读库；
+  - limit 为 0、-1、上限+1、2⁶³ 时抛 ValueError，不登记、不读库；
   - limit 等于 1、等于上限时正常订上；
   - 构造时传的 `max_range_limit` 生效。
-- 连接层（`tests/test_websocket.py`）：发一个 `limit=-1` 的范围订阅，连接以 4002 关闭；limit 等于上限时正常回复。
-- 配置（仿 `tests/test_listen_backlog.py`）：`max_range_limit` 对 0、-1、True、"200"、1.5 抛 ValueError，缺省是
-  200；`hetu start` 配错时退出码 2。
+- 配置与接线（`tests/test_range_limit_cap.py`，仿 `tests/test_listen_backlog.py`，SQLite 后端、不用 Docker）：
+  - `max_range_limit` 对 0、-1、True、"200"、1.5、None 抛 ValueError，缺省是 200；
+  - `hetu start` 配错时退出码 2；
+  - 起服时配 `MAX_RANGE_LIMIT: 3`：limit 等于 3 的订阅正常回复，4 和 -1 都以 4002 断开。用非默认值，才能
+    确认连接上用的是配置的值，而不是 broker 构造参数的默认值。
 - 服务端读接口不受影响：已有的 `repo.range(limit=-1)` 测试照常通过，不新增。
 - 现有测试里客户端订阅的 limit 最大是 100（`tests/test_headless_ws.py:158`），在上限以内，不受影响。
 
 SDK（EditMode 测试，`dotnet test`，不需要 Unity）：
 
 - 三个入口的 limit 为 0、-1 时抛 `ArgumentOutOfRangeException`，不发帧。
-- `UnityClient.cs` / `SessionClient.cs` 只改了注释，在 Unity 里编译一次确认。
+- `UnityClient.cs` / `SessionClient.cs` 只改了注释，这两个文件只能在 Unity 里编译，还没编译过，合并前在 Unity
+  里编译一次确认。
 
 ## 9. 分步与提交计划
 
