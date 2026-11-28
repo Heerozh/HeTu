@@ -506,13 +506,14 @@ namespace Tests.HeTu
 
             public void Close() => IsConnected = false;
 
-            public void CallSystem(string systemName, object[] args,
+            public bool CallSystem(string systemName, object[] args,
                 Action<JsonObject, CallOutcome, string> onResponse,
                 bool awaitPush = false,
                 Action<JsonObject> onAnswered = null)
             {
                 Calls.Add(new CallRecord(systemName, args, awaitPush));
                 onResponse(null, CallOutcome.Completed, null);
+                return true;
             }
 
             public void WatchRow<T>(

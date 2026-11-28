@@ -474,6 +474,26 @@ namespace HeTu
                 return;
             }
 
+            SendCallSystem(systemName, args, onResponse, awaitPush, onAnswered, false);
+        }
+
+        // 会话层用：没连上时返回 false、不回调（调用没发出去，会话放回队列并重连）；参数没法
+        // 序列化时照常在编码阶段抛出（同样没发出去）。发出之后才执行本地回调，它抛的异常只记日志：
+        // 调用已经发出去了，不能让会话把它当成没发出去
+        internal bool TrySendCallSystem(string systemName, object[] args,
+            Action<JsonObject, CallOutcome, string> onResponse, bool awaitPush = false,
+            Action<JsonObject> onAnswered = null)
+        {
+            if (State != ConnectionState.Connected)
+                return false;
+            SendCallSystem(systemName, args, onResponse, awaitPush, onAnswered, true);
+            return true;
+        }
+
+        private void SendCallSystem(string systemName, object[] args,
+            Action<JsonObject, CallOutcome, string> onResponse, bool awaitPush,
+            Action<JsonObject> onAnswered, bool swallowLocalCallbackErrors)
+        {
             PendingPushCall pushCall = null;
             object[] payload;
             if (awaitPush)
@@ -550,7 +570,20 @@ namespace HeTu
             if (pushCall != null)
                 _pendingPushCalls[pushCall.SyncId] = pushCall;
             SystemLocalCallbacks.TryGetValue(systemName, out var callbacks);
-            callbacks?.Invoke(args);
+            if (!swallowLocalCallbackErrors)
+            {
+                callbacks?.Invoke(args);
+                return;
+            }
+
+            try
+            {
+                callbacks?.Invoke(args);
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"SystemLocalCallbacks[{systemName}] 抛出异常：{ex}");
+            }
         }
 
         // ["sync", sync_id]：等推送的调用引起的订阅推送都已先到。不占回复顺序，按 id 认；认不出的

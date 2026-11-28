@@ -579,11 +579,11 @@ namespace HeTu
 
         public void Close() => _client.Close();
 
-        public void CallSystem(string systemName, object[] args,
+        public bool CallSystem(string systemName, object[] args,
             Action<JsonObject, CallOutcome, string> onResponse,
             bool awaitPush = false,
             Action<JsonObject> onAnswered = null) =>
-            _client.CallSystemSync(systemName, args, onResponse, awaitPush, onAnswered);
+            _client.TrySendCallSystem(systemName, args, onResponse, awaitPush, onAnswered);
 
         public void WatchRow<T>(
             string index,

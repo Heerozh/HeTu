@@ -134,8 +134,9 @@ namespace HeTu
         void Close();
 
         // awaitPush：等推送的调用（rpcs）；onAnswered：它收到 rsp、还在等 sync 时通知一次。
-        // 见 HeTuClientBase.CallSystemSync
-        void CallSystem(
+        // 见 HeTuClientBase.CallSystemSync。返回 false = 没发出去（底层已经不是 Connected），这时
+        // 不回调；参数没法序列化时在编码阶段直接抛出（也没发出去）
+        bool CallSystem(
             string systemName,
             object[] args,
             Action<JsonObject, CallOutcome, string> onResponse,
@@ -193,7 +194,7 @@ namespace HeTu
         // 登录逻辑）。RunBootstrap 每轮读一次 _bootstrap，所以 set 只影响下一轮。
         private HeTuSessionBootstrap _bootstrap;
         private readonly HashSet<PendingCall> _inFlightCalls = new();
-        private readonly Queue<PendingCall> _pendingCalls = new();
+        private readonly LinkedList<PendingCall> _pendingCalls = new();
         private readonly Dictionary<string, PendingWatch> _pendingWatchesByKey = new();
         private readonly List<PendingWatch> _pendingWatches = new();
         private readonly TimeSpan _reconnectDelay;
@@ -218,8 +219,11 @@ namespace HeTu
         private TimeSpan _currentReconnectDelay;
         private bool _handlingConnectionLoss;
 
-        // 失败处理途中（HandleSessionFailure 从头到尾）：会话按离线处理
+        // 失败处理途中（HandleSessionFailure 从头到尾，以及 FailSoon 排到下一拍的那段）：会话按离线处理
         private bool _inFailure;
+
+        // FailSoon 排到下一拍的那次失败处理；别的路径先处理了失败就清掉它，下一拍什么也不做
+        private object _deferredFailure;
         private bool _hasBeenReady;
         private Exception _lastFault;
         private IDisposable _scheduledReconnect;
@@ -331,7 +335,7 @@ namespace HeTu
         {
             while (_pendingCalls.Count > 0)
                 SafeInvokeUserCallback<Exception>(
-                    _pendingCalls.Dequeue().OnFailed,
+                    TakeFirstPendingCall().OnFailed,
                     new HeTuNotReadyException(ReportedState));
         }
 
@@ -361,7 +365,7 @@ namespace HeTu
             Exception canceled = new OperationCanceledException("Session closed.");
             while (_pendingCalls.Count > 0)
                 SafeInvokeUserCallback(
-                    _pendingCalls.Dequeue().OnFailed, canceled);
+                    TakeFirstPendingCall().OnFailed, canceled);
 
             // 已收到回复、还在等推送的调用在进 Stopped 之后按成功完成（同 MarkConnectionLost）
             var answered = new List<PendingCall>();
@@ -506,14 +510,26 @@ namespace HeTu
                 awaitPush);
             if (IsOnline)
             {
-                DispatchCall(pending);
+                if (DispatchCall(pending) != DispatchResult.NotSent)
+                    return;
+
+                // 会话是 Ready，底层却已经发不出去（关闭事件还没送到）：这个调用没发出去。
+                // 先处理它，再在下一拍走断线流程
+                if (!_queueCallsWhileOffline)
+                {
+                    FailSoon(TransportGoneFault());
+                    throw new HeTuNotReadyException(ReportedState);
+                }
+
+                _pendingCalls.AddFirst(pending);
+                FailSoon(TransportGoneFault());
                 return;
             }
 
             if (!_queueCallsWhileOffline && IsOfflineForCalls)
                 throw new HeTuNotReadyException(ReportedState);
 
-            _pendingCalls.Enqueue(pending);
+            _pendingCalls.AddLast(pending);
         }
 
         // group：复合索引的分组值（见 HeTuClientBase.WatchRowSync）。一进来就检查、拷贝，排队的
@@ -880,15 +896,55 @@ namespace HeTu
         private void FlushPendingCalls()
         {
             while (_pendingCalls.Count > 0 && IsOnline)
-                DispatchCall(_pendingCalls.Dequeue());
+            {
+                var pending = TakeFirstPendingCall();
+                if (DispatchCall(pending) != DispatchResult.NotSent)
+                    continue;
+
+                // 没发出去：放回队首（不排队时报 NotReady，它确实没发出去），下一拍走断线流程。
+                // 先处理调用再进失败处理：反过来的话，用户在 Faulted 回调里 Close() 清空队列之后
+                // 才放回去的调用就没人结算了
+                if (_queueCallsWhileOffline)
+                    _pendingCalls.AddFirst(pending);
+                else
+                    SafeInvokeUserCallback<Exception>(pending.OnFailed,
+                        new HeTuNotReadyException(HeTuSessionState.Reconnecting));
+                FailSoon(TransportGoneFault());
+                return;
+            }
         }
 
-        private void DispatchCall(PendingCall pending)
+        private PendingCall TakeFirstPendingCall()
         {
+            var pending = _pendingCalls.First.Value;
+            _pendingCalls.RemoveFirst();
+            return pending;
+        }
+
+        private enum DispatchResult
+        {
+            // 发出去了（可能已经回调）
+            Sent,
+
+            // 没发出去：socket 已不是 Open，或底层已不是 Connected（调用方决定放回队列还是报 NotReady）
+            NotSent,
+
+            // 编码阶段就抛了，已经以该异常结算
+            Failed
+        }
+
+        private DispatchResult DispatchCall(PendingCall pending)
+        {
+            // socket 已经不是 Open、关闭事件还没送到时，底层会静默丢帧：一定没发出去的调用要等
+            // 30 秒才报"结果未知"。先看 socket 的真实状态
+            if (!_transport.IsConnected)
+                return DispatchResult.NotSent;
+
             _inFlightCalls.Add(pending);
+            bool sent;
             try
             {
-                _transport.CallSystem(
+                sent = _transport.CallSystem(
                     pending.SystemName,
                     pending.Args,
                     (response, outcome, code) =>
@@ -900,8 +956,11 @@ namespace HeTu
                         switch (outcome)
                         {
                             case CallOutcome.Canceled:
-                                pending.OnFailed(new OperationCanceledException(
-                                    $"System call '{pending.SystemName}' was canceled."));
+                                // 没发出去的已经由返回值报告了：这里的取消是发出去之后底层被关
+                                // （有人直接关了 client）。可能已经生效，报结果未知，并走断线流程
+                                FailSoon(TransportGoneFault());
+                                pending.OnFailed(
+                                    new CallOutcomeUnknownException(pending.SystemName));
                                 break;
                             case CallOutcome.Rejected:
                                 pending.OnFailed(
@@ -926,12 +985,19 @@ namespace HeTu
                 // 不挂超时（挂了的话 30 秒后会把健康的连接当成不通拆掉）
                 _inFlightCalls.Remove(pending);
                 SafeInvokeUserCallback(pending.OnFailed, ex);
-                return;
+                return DispatchResult.Failed;
+            }
+
+            if (!sent)
+            {
+                _inFlightCalls.Remove(pending);
+                return DispatchResult.NotSent;
             }
 
             // 发出去了、还没回（测试替身可能当场回调）才挂请求超时
             if (_inFlightCalls.Contains(pending))
                 pending.ArmTimeout(ScheduleRequestTimeout("call " + pending.SystemName));
+            return DispatchResult.Sent;
         }
 
         private void DispatchPendingWatches()
@@ -945,7 +1011,39 @@ namespace HeTu
             if (!IsOnline || pending.IsInFlight)
                 return;
 
+            // socket 已不是 Open：订阅留在队列里，下一拍走断线流程，重连后再派发
+            if (!_transport.IsConnected)
+            {
+                FailSoon(TransportGoneFault());
+                return;
+            }
+
             pending.Dispatch(this, _transport);
+        }
+
+        private static Exception TransportGoneFault() =>
+            new InvalidOperationException(
+                "The connection is gone but its close event has not arrived yet.");
+
+        // 判定连接已死，但不在调用方的栈上处理：调用方可能是用户代码（CallSystem、Faulted 回调
+        // 里），当场处理会重入失败流程、重复计数。先把会话标成失败处理中（此后的调用按离线处理），
+        // 下一拍再走断线流程；在那之前连接自己关了的话，那条路径会先处理，这里就什么也不做
+        private void FailSoon(Exception fault)
+        {
+            if (_closed || _inFailure)
+                return;
+
+            _inFailure = true;
+            var token = new object();
+            _deferredFailure = token;
+            _scheduler.Schedule(TimeSpan.Zero, () =>
+            {
+                if (_deferredFailure != token)
+                    return;
+                _deferredFailure = null;
+                _inFailure = false;
+                HandleSessionFailure(fault);
+            });
         }
 
         // 会话在线：Ready、transport 还在、不在失败处理途中。只有在线时才派发调用和订阅；
@@ -963,7 +1061,8 @@ namespace HeTu
             if (_closed) return;
 
             // 整个失败处理期间都算离线：用户在 Faulted 回调、在途调用的结算回调里发的调用排队，
-            // 订阅不派发，迟到的超时 / 回绝不再重入这里
+            // 订阅不派发，迟到的超时 / 回绝不再重入这里。FailSoon 排到下一拍的那次就不用了
+            _deferredFailure = null;
             _inFailure = true;
             _activeStepPromise = null;
             var closeTransport = !_transportClosedItself;
@@ -1083,7 +1182,7 @@ namespace HeTu
             // 与 Close 一致地清理 pending 与现存订阅；只是终态用 Faulted 区分
             // "用户主动关闭" 与 "重试用尽自动退出"。
             while (_pendingCalls.Count > 0)
-                SafeInvokeUserCallback(_pendingCalls.Dequeue().OnFailed, fault);
+                SafeInvokeUserCallback(TakeFirstPendingCall().OnFailed, fault);
 
             // 已收到回复、还在等推送的调用在进 Faulted 之后按成功完成（同 MarkConnectionLost）
             var answered = new List<PendingCall>();

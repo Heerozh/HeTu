@@ -2597,7 +2597,7 @@ namespace Tests.HeTu
                     respond(null, outcome, null);
             }
 
-            public void CallSystem(string systemName, object[] args,
+            public bool CallSystem(string systemName, object[] args,
                 Action<JsonObject, CallOutcome, string> onResponse,
                 bool awaitPush = false,
                 Action<JsonObject> onAnswered = null)
@@ -2605,10 +2605,7 @@ namespace Tests.HeTu
                 if (ThrowOnCall != null)
                     throw ThrowOnCall;
                 if (CancelCallsAtDispatch)
-                {
-                    onResponse(null, CallOutcome.Canceled, null);
-                    return;
-                }
+                    return false;
 
                 Calls.Add(new CallRecord(systemName, args, awaitPush));
                 if (onAnswered != null)
@@ -2616,12 +2613,13 @@ namespace Tests.HeTu
                 if (HoldCallsOpen)
                 {
                     _heldCalls.Add(onResponse);
-                    return;
+                    return true;
                 }
                 if (FailCallsWithReason != null)
                     onResponse(null, CallOutcome.Failed, FailCallsWithReason);
                 else
                     onResponse(null, CallOutcome.Completed, null);
+                return true;
             }
 
             public void WatchRow<T>(
