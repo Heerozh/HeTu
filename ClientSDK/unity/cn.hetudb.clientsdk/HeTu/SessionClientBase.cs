@@ -191,6 +191,9 @@ namespace HeTu
         private int _consecutiveFailures;
         private TimeSpan _currentReconnectDelay;
         private bool _handlingConnectionLoss;
+
+        // 失败处理途中（HandleSessionFailure 从头到尾）：会话按离线处理
+        private bool _inFailure;
         private bool _hasBeenReady;
         private Exception _lastFault;
         private IDisposable _scheduledReconnect;
@@ -427,7 +430,7 @@ namespace HeTu
             ThrowIfClosed();
             var pending = new PendingCall(systemName, args, onCompleted, onFailed,
                 awaitPush);
-            if (State == HeTuSessionState.Ready && _transport != null)
+            if (IsOnline)
             {
                 DispatchCall(pending);
                 return;
@@ -790,50 +793,68 @@ namespace HeTu
             // CallSystem/WatchRow 抢在排队请求之前破坏 FIFO 顺序。
             FlushPendingCalls();
             DispatchPendingWatches();
+            // 派发途中触发了失败处理（底层当场回绝，物理层其实已断）时会话已经不在线：不能再触发
+            // Ready，否则 await Connect() 会在会话已经不是 Ready 时正常返回
+            if (!IsOnline)
+                return;
             SafeInvokeUserCallback(Ready);
         }
 
         private void FlushPendingCalls()
         {
-            while (_pendingCalls.Count > 0)
+            while (_pendingCalls.Count > 0 && IsOnline)
                 DispatchCall(_pendingCalls.Dequeue());
         }
 
         private void DispatchCall(PendingCall pending)
         {
             _inFlightCalls.Add(pending);
-            pending.ArmTimeout(
-                ScheduleRequestTimeout("call " + pending.SystemName));
-            _transport.CallSystem(
-                pending.SystemName,
-                pending.Args,
-                (response, outcome, code) =>
-                {
-                    if (!_inFlightCalls.Remove(pending))
-                        return;
-                    pending.DisarmTimeout();
-
-                    switch (outcome)
+            try
+            {
+                _transport.CallSystem(
+                    pending.SystemName,
+                    pending.Args,
+                    (response, outcome, code) =>
                     {
-                        case CallOutcome.Canceled:
-                            pending.OnFailed(new OperationCanceledException(
-                                $"System call '{pending.SystemName}' was canceled."));
-                            break;
-                        case CallOutcome.Rejected:
-                            pending.OnFailed(
-                                new HeTuCallRejectedException(pending.SystemName, code));
-                            break;
-                        case CallOutcome.Failed:
-                            pending.OnFailed(
-                                new HeTuCallFailedException(pending.SystemName, code));
-                            break;
-                        default:
-                            pending.OnCompleted(response);
-                            break;
-                    }
-                },
-                pending.AwaitPush,
-                pending.AwaitPush ? pending.MarkAnswered : null);
+                        if (!_inFlightCalls.Remove(pending))
+                            return;
+                        pending.DisarmTimeout();
+
+                        switch (outcome)
+                        {
+                            case CallOutcome.Canceled:
+                                pending.OnFailed(new OperationCanceledException(
+                                    $"System call '{pending.SystemName}' was canceled."));
+                                break;
+                            case CallOutcome.Rejected:
+                                pending.OnFailed(
+                                    new HeTuCallRejectedException(pending.SystemName,
+                                        code));
+                                break;
+                            case CallOutcome.Failed:
+                                pending.OnFailed(
+                                    new HeTuCallFailedException(pending.SystemName, code));
+                                break;
+                            default:
+                                pending.OnCompleted(response);
+                                break;
+                        }
+                    },
+                    pending.AwaitPush,
+                    pending.AwaitPush ? pending.MarkAnswered : null);
+            }
+            catch (Exception ex)
+            {
+                // 编码阶段就抛了（参数没法序列化等），什么都没发出去：只让这一个调用失败，不登记、
+                // 不挂超时（挂了的话 30 秒后会把健康的连接当成不通拆掉）
+                _inFlightCalls.Remove(pending);
+                SafeInvokeUserCallback(pending.OnFailed, ex);
+                return;
+            }
+
+            // 发出去了、还没回（测试替身可能当场回调）才挂请求超时
+            if (_inFlightCalls.Contains(pending))
+                pending.ArmTimeout(ScheduleRequestTimeout("call " + pending.SystemName));
         }
 
         private void DispatchPendingWatches()
@@ -844,14 +865,17 @@ namespace HeTu
 
         private void DispatchPendingIfReady(PendingWatch pending)
         {
-            if (State != HeTuSessionState.Ready || _transport == null ||
-                pending.IsInFlight)
-            {
+            if (!IsOnline || pending.IsInFlight)
                 return;
-            }
 
             pending.Dispatch(this, _transport);
         }
+
+        // 会话在线：Ready、transport 还在、不在失败处理途中。只有在线时才派发调用和订阅；
+        // 失败处理途中（_inFailure）到来的调用排队等重连，不发进正在被拆掉的连接
+        private bool IsOnline =>
+            !_closed && !_inFailure && State == HeTuSessionState.Ready &&
+            _transport != null;
 
         // 统一失败入口。来源：(a) 链的 .Catch；(b) OnTransportClosed 在 Ready 后
         // 直走的路径。两者都已经把 fault 准备好。closeTransport 由
@@ -861,10 +885,13 @@ namespace HeTu
         {
             if (_closed) return;
 
+            // 整个失败处理期间都算离线：用户在 Faulted 回调、在途调用的结算回调里发的调用排队，
+            // 订阅不派发，迟到的超时 / 回绝不再重入这里
+            _inFailure = true;
             _activeStepPromise = null;
             var closeTransport = !_transportClosedItself;
             _transportClosedItself = false;
-            var answered = MarkConnectionLost(closeTransport);
+            var lost = MarkConnectionLost(closeTransport);
             try
             {
                 SafeInvokeUserCallback(Faulted, fault);
@@ -905,10 +932,21 @@ namespace HeTu
             }
             finally
             {
-                // 已收到回复、还在等推送的调用按成功完成。放在会话切到 Reconnecting / Faulted
-                // 之后：续体里接着发的调用排队等重连，而不是被拆到一半的连接当场回绝
-                CompleteAnswered(answered);
+                _inFailure = false;
+                // 在途调用的结算放在会话切到 Reconnecting / Faulted 之后：续体里接着发的调用
+                // 排队等重连，而不是发进被拆到一半的连接（或被它当场回绝）
+                DeliverConnectionLoss(lost);
             }
+        }
+
+        // 断线时在途调用的结算：没收到回复的报结果未知，已收到回复、还在等推送的按成功完成
+        private void DeliverConnectionLoss(LostCalls lost)
+        {
+            foreach (var pending in lost.Unknown)
+                SafeInvokeUserCallback<Exception>(
+                    pending.OnFailed,
+                    new CallOutcomeUnknownException(pending.SystemName));
+            CompleteAnswered(lost.Answered);
         }
 
         private void CompleteAnswered(List<PendingCall> answered)
@@ -927,11 +965,8 @@ namespace HeTu
         // 否则调用方的 await 永久挂起，而且两端一行错误日志都没有。
         private void OnTransportUnresponsive(Exception fault)
         {
-            if (_closed || _handlingConnectionLoss ||
-                State != HeTuSessionState.Ready)
-            {
+            if (_handlingConnectionLoss || !IsOnline)
                 return;
-            }
 
             HandleSessionFailure(fault);
         }
@@ -1004,28 +1039,22 @@ namespace HeTu
             CompleteAnswered(answered);
         }
 
-        // 在途调用报结果未知；已收到回复、还在等推送的不报，交回调用方在会话状态切换之后按成功完成
-        private List<PendingCall> MarkConnectionLost(bool closeTransport)
+        // 拆掉连接、收起在途调用，不回调用户：在途调用的结算（结果未知 / 已收到回复的按成功）由
+        // 调用方在会话状态切换之后经 DeliverConnectionLoss 交出。先回调再拆的话，用户在回调里
+        // 接着发的调用会真的发进这条快死的连接，紧接着被清掉，await 永远不返回
+        private LostCalls MarkConnectionLost(bool closeTransport)
         {
             // 关掉 transport 会让底层 ResponseQueue.CancelAll 把在飞的 watch 冲成
             // canceled、绕回 OnWatchDispatchCanceled，而此刻 State 还停在 Ready
             // （SetState(Reconnecting) 在后面才发生），得挡住它再递归进一次失败处理。
             _handlingConnectionLoss = true;
-            var answered = new List<PendingCall>();
+            var lost = new LostCalls();
             try
             {
-                foreach (var pending in _inFlightCalls.ToArray())
+                foreach (var pending in _inFlightCalls)
                 {
                     pending.DisarmTimeout();
-                    if (pending.Answered)
-                    {
-                        answered.Add(pending);
-                        continue;
-                    }
-
-                    SafeInvokeUserCallback<Exception>(
-                        pending.OnFailed,
-                        new CallOutcomeUnknownException(pending.SystemName));
+                    (pending.Answered ? lost.Answered : lost.Unknown).Add(pending);
                 }
 
                 _inFlightCalls.Clear();
@@ -1043,7 +1072,13 @@ namespace HeTu
                 _handlingConnectionLoss = false;
             }
 
-            return answered;
+            return lost;
+        }
+
+        private sealed class LostCalls
+        {
+            public List<PendingCall> Answered { get; } = new();
+            public List<PendingCall> Unknown { get; } = new();
         }
 
         private void ScheduleReconnect()
