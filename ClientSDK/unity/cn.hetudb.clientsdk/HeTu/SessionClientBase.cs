@@ -233,6 +233,8 @@ namespace HeTu
         private HeTuSessionBootstrap _bootstrap;
         private readonly HashSet<PendingCall> _inFlightCalls = new();
         private readonly LinkedList<PendingCall> _pendingCalls = new();
+        // FlushPendingCalls 正在发队列：期间新来的调用排到队尾，不重入
+        private bool _flushingCalls;
         private readonly Dictionary<string, PendingWatch> _pendingWatchesByKey = new();
         private readonly List<PendingWatch> _pendingWatches = new();
         private readonly TimeSpan _reconnectDelay;
@@ -797,6 +799,15 @@ namespace HeTu
             ThrowIfClosed();
             var pending = new PendingCall(systemName, args, onCompleted, onFailed,
                 awaitPush);
+            if (IsOnline && _pendingCalls.Count > 0)
+            {
+                // 还有排着队的调用（刚进 Ready、队列还没发完，比如在 StateChanged(Ready) 回调里调用）：
+                // 排到队尾，不能插到它们前面。没在发的话当场按顺序发完
+                _pendingCalls.AddLast(pending);
+                FlushPendingCalls();
+                return;
+            }
+
             if (IsOnline)
             {
                 if (DispatchCall(pending) != DispatchResult.NotSent)
@@ -1266,6 +1277,22 @@ namespace HeTu
         }
 
         private void FlushPendingCalls()
+        {
+            // 发送途中又进来（本地回调里发的调用）：排在队尾，由外层这一轮按顺序发
+            if (_flushingCalls)
+                return;
+            _flushingCalls = true;
+            try
+            {
+                FlushPendingCallsCore();
+            }
+            finally
+            {
+                _flushingCalls = false;
+            }
+        }
+
+        private void FlushPendingCallsCore()
         {
             while (_pendingCalls.Count > 0 && IsOnline)
             {
