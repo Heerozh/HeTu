@@ -926,6 +926,42 @@ async def test_anonymous_limit_rejection_is_not_charged(
     assert _charges(limiter, "10.7.0.5") == 1
 
 
+async def test_each_connection_gets_its_own_limit_lists(monkeypatch, mod_runtime):
+    """
+    每个连接拿一份自己的收发档位列表：elevate 换档、System 里就地改都只影响本连接。以前直接把配置里的列表对象
+    给了每个连接，System 就地改会改到所有连接
+    """
+    from hetu.system.context import SystemContext
+
+    contexts: list[SystemContext] = []
+
+    class SpyContext(SystemContext):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            contexts.append(self)
+
+    monkeypatch.setattr(websocket_server, "SystemContext", SpyContext)
+    monkeypatch.setitem(mod_runtime.config, "CLIENT_SEND_LIMITS", [[10, 1], [300, 300]])
+    monkeypatch.setitem(mod_runtime.config, "SERVER_SEND_LIMITS", [[20, 1]])
+    tasks = []
+    for _ in range(2):
+        client, task = await _connect(mod_runtime)
+        assert await client.call("report_ctx_timestamp") == ["rsp", "ok"]
+        tasks.append((client, task))
+    first, second = contexts
+    assert first.client_limits == second.client_limits == [[10, 1], [300, 300]]
+    assert first.server_limits == [[20, 1]]
+    # 就地改一个连接的，别的连接、配置里那一份都不变
+    first.client_limits[0][0] = 99
+    first.server_limits[0][0] = 99
+    assert second.client_limits == [[10, 1], [300, 300]]
+    assert mod_runtime.config["CLIENT_SEND_LIMITS"] == [[10, 1], [300, 300]]
+    assert mod_runtime.config["SERVER_SEND_LIMITS"] == [[20, 1]]
+    for client, task in tasks:
+        client.conn.disconnect()
+        await _finished(task, 5)
+
+
 async def test_long_lived_connection_is_not_charged(limiter, mod_runtime):
     limiter.short_seconds = 0.1
     conn = FakeWsConnection(client_ip="10.7.0.6")

@@ -14,6 +14,7 @@ import pytest
 from hetu.__main__ import main
 from hetu.common.token_bucket import TokenBuckets
 from hetu.server.config import rate_limits
+from hetu.server.runtime import WorkerRuntime
 
 # 配置模板里 CLIENT_SEND_LIMITS 的默认值
 TEMPLATE_LIMITS = [[10, 1], [27, 5], [100, 50], [300, 300]]
@@ -209,6 +210,16 @@ def test_rate_limits_missing_means_unlimited():
 def test_rate_limits_rejects(value):
     with pytest.raises(ValueError, match="CLIENT_SEND_LIMITS"):
         rate_limits({"CLIENT_SEND_LIMITS": value}, "CLIENT_SEND_LIMITS")
+
+
+@pytest.mark.parametrize("key", ["CLIENT_SEND_LIMITS", "SERVER_SEND_LIMITS"])
+def test_runtime_rejects_invalid_limits(key):
+    """
+    不经 hetu start 起服（测试 harness、直接用 AiohttpServer）也在建 runtime 时就报错，不会开了服之后每条连接都
+    抛异常
+    """
+    with pytest.raises(ValueError, match=key):
+        WorkerRuntime({key: [[10, 0]]}, on_lease_lost=lambda: None)
 
 
 @pytest.mark.parametrize("key", ["CLIENT_SEND_LIMITS", "SERVER_SEND_LIMITS"])
