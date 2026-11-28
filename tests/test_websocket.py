@@ -2178,17 +2178,23 @@ def test_no_access_log(test_server, caplog):
 def test_websocket_disallowed_query_replies_none(test_server):
     """
     客户端查询白名单：没开放的查法回 None（get 回 None 行，range 回空列表），连接不断开，之后的
-    消息照常处理。PublicConfig.key 没声明 client_query；id 不能做区间查询
+    消息照常处理。IndexComp2 的 name、owner 都没声明 client_query，查的行是存在的（没有白名单就
+    会查到）；id 不能做区间查询
     """
     replies = []
 
     async def routine(connect):
         client = await connect()
+        await client.send(["rpc", "login", 7302])
+        await client.recv()
+        await client.send(["rpc", "create_row", 7302, 1.0, "7302"])
+        await client.recv()
         await client.send(["rpc", "set_public_name", 7301, "A"])
         await client.recv()
         for frame in (
-            ["sub", "PublicConfig", "get", "key", "motd"],
-            ["sub", "PublicConfig", "range", "key", "a", "z", 10],
+            ["sub", "IndexComp2", "get", "name", "User_7302"],
+            ["sub", "IndexComp2", "range", "owner", 7302, None, 10],
+            ["sub", "IndexComp2", "range", "owner", 0, 2**31, 10],
             ["sub", "PublicNames", "range", "id", 0, 2**63 - 1, 10],
             ["sub", "PublicNames", "get", "owner", 7301],
         ):
@@ -2198,10 +2204,11 @@ def test_websocket_disallowed_query_replies_none(test_server):
         replies.append(await client.recv())
 
     test_server.websocket("/hetu/pytest_1", mimic=routine)
-    assert replies[:3] == [
+    assert replies[:4] == [
         ["sub", None, None],
         ["sub", None, []],
         ["sub", None, []],
+        ["sub", None, []],
     ]
-    assert replies[3][0] == "sub" and replies[3][1] and replies[3][2]["name"] == "A"
-    assert replies[4] == ["rsp", ["still open"]]
+    assert replies[4][0] == "sub" and replies[4][1] and replies[4][2]["name"] == "A"
+    assert replies[5] == ["rsp", ["still open"]]
