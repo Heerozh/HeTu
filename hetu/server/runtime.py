@@ -41,6 +41,7 @@ from ..system import SystemClusters
 from ..system import lock as system_lock
 from ..system.future import future_call_task
 from . import pipeline
+from .admission import ShortConnectionLimiter
 
 logger = logging.getLogger("HeTu.root")
 
@@ -324,6 +325,9 @@ class WorkerRuntime:
         # 都结束（见 wait_connections_closed）
         self.live_connections: set[asyncio.Task] = set()
         self.cleanup_tasks: set[asyncio.Task] = set()
+        # 按 IP 限短连接（SHORT_CONNECTION_LIMITS_BY_IP）：适配层升级 WebSocket 之前查，serve_connection 断开时
+        # 记账。只在本 worker 的内存里，每次开服新建一个
+        self.short_connections = ShortConnectionLimiter.from_config(config)
         # 进程该以什么码退出：单进程模式丢租约时由适配层置为 LEASE_LOST_EXIT_CODE
         self.exit_code = 0
         # 节点发现（DISCOVERY 打开时）：广播地址 (ip, 端口)、本 worker 在注册表里的登记、已经注销过了

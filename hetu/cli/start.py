@@ -201,6 +201,7 @@ class StartCommand(CommandInterface):
             listen_backlog,
             max_range_limit,
             rate_limits,
+            short_connection_seconds,
         )
         from ..server.runtime import LoggingConfigError, check_logging_config
         from ..system.startup import ON_START_UUID_CONFIG_KEY, make_boot_uuid
@@ -233,6 +234,8 @@ class StartCommand(CommandInterface):
                 max_range_limit(config)
                 rate_limits(config, "CLIENT_SEND_LIMITS")
                 rate_limits(config, "SERVER_SEND_LIMITS")
+                rate_limits(config, "SHORT_CONNECTION_LIMITS_BY_IP")
+                short_connection_seconds(config)
                 discovery = discovery_enabled(config)
             except ValueError as e:
                 print(e)

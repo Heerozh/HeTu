@@ -20,7 +20,7 @@ from ..i18n import _
 # 原来由 Sanic 读取、迁移后仍保留的键，HeTu 自己给默认值（和 Sanic 25.12 的默认值等价，只有
 # PROXIES_COUNT 用 0 代替 None，都表示不解析），免得换框架时默认值悄悄变掉。DEBUG 也给个默认值：
 # 配日志、建事件循环时要按它。LISTEN_BACKLOG 是新加的，原来写死在代码里（Sanic 100，aiohttp 128）；
-# DISCOVERY、MAX_RANGE_LIMIT 也是新加的
+# DISCOVERY、MAX_RANGE_LIMIT、SHORT_CONNECTION_LIMITS_BY_IP、SHORT_CONNECTION_SECONDS 也是新加的
 DEFAULTS: dict[str, Any] = {
     "DEBUG": False,
     # 关服时等连接拆完、等后台任务停下各自的上限（秒）
@@ -49,6 +49,12 @@ DEFAULTS: dict[str, Any] = {
     # 客户端 range 订阅单次最多订多少行：limit 要在 1 到它之间，否则按非法操作断开（设计稿
     # docs/superpowers/specs/2026-11-29-range-limit-cap-design.md）。服务端的 repo.range 不受它限制
     "MAX_RANGE_LIMIT": 200,
+    # 按 IP 限短连接：活不到 SHORT_CONNECTION_SECONDS 秒就断开（服务器出错、关服断开的不算）的连接，每条从它的
+    # IP 扣一次额度，扣完之前这个 IP 的新连接在升级 WebSocket 之前就被拒（HTTP 429）。每档 [n, t] 是令牌桶，
+    # 默认最多攒 30 次、每 20 秒补回 1 次；每个 worker 各算一份（设计稿
+    # docs/superpowers/specs/2026-11-29-flood-limits-design.md §4）
+    "SHORT_CONNECTION_LIMITS_BY_IP": [[30, 600]],
+    "SHORT_CONNECTION_SECONDS": 60,
 }
 
 
@@ -80,6 +86,29 @@ def max_range_limit(config: Mapping[str, Any]) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(
             _("MAX_RANGE_LIMIT 必须是正整数，现在是 {value!r}").format(value=value)
+        )
+    return value
+
+
+def short_connection_seconds(config: Mapping[str, Any]) -> float:
+    """
+    配置里的 `SHORT_CONNECTION_SECONDS`：连接活不到这么多秒就断开算短连接（按 IP 限短连接用），不是正数时抛
+    ValueError。
+
+    `SHORT_CONNECTION_SECONDS` from the config; raises ValueError unless it is a
+    positive number.
+    """
+    value = config.get("SHORT_CONNECTION_SECONDS", DEFAULTS["SHORT_CONNECTION_SECONDS"])
+    # bool 是 int 的子类，`true` 不能当成 1
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 < value < math.inf
+    ):
+        raise ValueError(
+            _("SHORT_CONNECTION_SECONDS 必须是正数（秒），现在是 {value!r}").format(
+                value=value
+            )
         )
     return value
 

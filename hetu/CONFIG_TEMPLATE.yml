@@ -82,6 +82,14 @@ ENDPOINT_CALL_IDLE_TIMEOUT: !eval [ 60 * 2 ]
 CONNECTION_ALIVE_RECHECK_INTERVAL: 5
 # 限制每个IP可以创建多少匿名连接（提权登陆后不受此限制）
 MAX_ANONYMOUS_CONNECTION_BY_IP: 10
+# 限制每个 IP 产生短连接的频率：活不到 SHORT_CONNECTION_SECONDS 秒就断开的连接（服务器出错、关服断开的不算）每条
+# 从它的 IP 扣一次额度，扣完之后这个 IP 的新连接在升级 WebSocket 之前就被拒（HTTP 429，带 Retry-After），
+# 等额度补回来。格式同下面的 CLIENT_SEND_LIMITS（令牌桶），默认最多攒 30 次、每 20 秒补回 1 次；[] 为不限。
+# 只扣短连接：正常玩家的长连接、NAT 后面一群人同时连、大家一起重连都不受影响。localhost / 127.0.0.1 不限。
+# 每个 worker 各算一份（不碰数据库），N 个 worker 时一个 IP 实际是 N 份额度；要全局精确的限制请在网关上做
+SHORT_CONNECTION_LIMITS_BY_IP:
+  - [ 30, 600 ]
+SHORT_CONNECTION_SECONDS: 60
 
 # call lock（uuid 去重的执行记录）保留的秒数，过期的由各 worker 定期清理。uuid 去重只在保留期内
 # 有效；on_start 的锁不受此限（worker 启动时清 7 天前的）。一次性未来调用的 timeout 不能超过它的

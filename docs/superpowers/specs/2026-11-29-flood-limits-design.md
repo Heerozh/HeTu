@@ -115,7 +115,9 @@ n 最小的那档限住一口气能连发多少，n/t 最小的那档限住长�
 
 - **扣**：一条连接断开时，活了不到 `SHORT_CONNECTION_SECONDS`（默认 60）秒，而且不是服务器自己出错（1011）或关服
   （1001）断开的，从它的 IP 扣 1 个。匿名连接数超限被拒的（`TooManyAnonymousConnections`，带 1011 断开）照样扣：
-  那是客户端造成的。
+  那是客户端造成的。扣到 0 为止、不欠账（`TokenBuckets.take(..., floor=0)`）：网络抖动时 NAT 出口一下子断掉
+  一批短连接，欠账会扣出几个小时的封锁；不欠账的话，抖动停了最多等一个补回周期（默认 20 秒）。代价是同一时刻
+  并发进来的连接都能通过检查（检查只看不扣），一批最多是同时在线的连接数。
 - **查**：新连接进来、升级 WebSocket 之前，它的 IP 的桶不到 1 个令牌就直接回 HTTP 429（带 `Retry-After`：还要等
   多少秒补够 1 个），不升级、不做 HeTu 握手和加密、不碰后端。
 - `localhost`、`127.0.0.1` 不限（同 `MAX_ANONYMOUS_CONNECTION_BY_IP`，服务器自己的连接、本机调试）。
@@ -208,8 +210,9 @@ SHORT_CONNECTION_SECONDS: 60
 
 第二步：
 
-- `ShortConnectionLimiter` 单元测试（假时钟）：扣空后拒、`Retry-After` 秒数；补回后放行；长连接、1011、1001
-  不扣；`localhost` / `127.0.0.1` 不限；空档位不限；补满的被清掉、超过上限时删最早的。
+- `ShortConnectionLimiter` 单元测试（假时钟）：扣空后拒、`Retry-After` 秒数；补回后放行；扣到 0 为止；长连接、
+  1011、1001 不扣；`localhost` / `127.0.0.1` 不限；空档位不限；额度用完只记一条警告；补满的被清掉、超过上限时删
+  最早扣过的。
 - `serve_connection` 的扣法（`tests/test_ws_serve.py`，假连接 + 真 runtime）：握手超时（4002）扣；对端断开的短连接
   扣；初始化失败（1011）不扣；匿名连接数超限被拒的扣一次；活够阈值的不扣。
 - 配置（`tests/test_short_connection_limit.py`）：默认值；`SHORT_CONNECTION_SECONDS` 不是正数、

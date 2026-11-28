@@ -19,6 +19,7 @@ supervisor.
 import asyncio
 import ipaddress
 import logging
+import math
 import os
 import signal
 import socket
@@ -166,6 +167,7 @@ class AiohttpWsConnection:
         "_wakeup_pending",
         "_ws",
         "client_ip",
+        "close_code",
         "conn_id",
         "request",
     )
@@ -180,6 +182,7 @@ class AiohttpWsConnection:
         self.conn_id = conn_id
         self.client_ip = client_ip
         self.request = request
+        self.close_code: int | None = None
         self._ws = ws
         self._failed = False
         # 连接关了：被 fail 了，或者发现对端已经断开。见 wait_closed
@@ -278,6 +281,7 @@ class AiohttpWsConnection:
         if self._failed:
             return
         self._failed = True
+        self.close_code = code
         self._mark_closed()
         # ws 已经关了（对端关的、心跳超时直接关了 transport）也要挂 abort 兜底：transport.close() 会一直
         # 等着把写缓冲发完
@@ -485,14 +489,20 @@ SERVER_KEY = web.AppKey("hetu_server", AiohttpServer)
 async def _websocket_handler(request: web.Request) -> web.StreamResponse:
     """ws 路由 /hetu/{db_name}：做完 ws 握手，把连接交给 serve_connection"""
     server = request.app[SERVER_KEY]
+    ip = client_ip(request.headers, request.remote or "", server.config)
+    # 短连接太多的 IP：升级 WebSocket 之前就拒，不握手、不做加密、不碰后端（设计稿
+    # docs/superpowers/specs/2026-11-29-flood-limits-design.md §4）。额度用完时限制器已经记过警告
+    wait = server.runtime.short_connections.retry_after(ip)
+    if wait > 0:
+        logger.debug(f"[📡WSConnect] reject {ip}: too many short connections")
+        return web.Response(
+            status=429,
+            text="Too Many Requests",
+            headers={"Retry-After": str(max(1, math.ceil(wait)))},
+        )
     ws = HeTuWebSocketResponse(**server.ws_options)
     await ws.prepare(request)
-    conn = AiohttpWsConnection(
-        request,
-        ws,
-        next_conn_id(),
-        client_ip(request.headers, request.remote or "", server.config),
-    )
+    conn = AiohttpWsConnection(request, ws, next_conn_id(), ip)
     server.connections.add(conn)
     if server.stopping:
         # 停止监听之前接进来、这时才握完手：赶上关服了，收不到关服时的 fail，自己断开

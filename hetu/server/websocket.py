@@ -81,9 +81,25 @@ async def serve_connection(
     handler_cancellation）时照常拆完再返回，取消不往外抛；拆连接的任务受 shield 保护，本协程再被
     取消也会跑完。
 
+    不管从哪里结束（握手失败、初始化失败、正常拆完），最后都按这条连接活了多久、本端用什么码断开的，给按 IP 的
+    短连接限制记账（`runtime.short_connections`，设计稿 docs/superpowers/specs/2026-11-29-flood-limits-design.md
+    §4.3）。
+
     Serve one WebSocket connection after the framework finished the opening handshake.
     Returns once the connection is torn down.
     """
+    limiter = runtime.short_connections
+    started = limiter.clock()
+    try:
+        await _serve_connection(runtime, conn, instance)
+    finally:
+        limiter.closed(conn.client_ip, limiter.clock() - started, conn.close_code)
+
+
+async def _serve_connection(
+    runtime: WorkerRuntime, conn: WsConnection, instance: str
+) -> None:
+    """serve_connection 的本体：握手、建连接上下文、跑收发、拆连接"""
     conn_id = conn.conn_id
     current_task = asyncio.current_task()
     assert current_task, "Must be called in an asyncio task"
@@ -314,8 +330,10 @@ async def serve_connection(
         # 删除当前长连接用不上的临时变量
         del namespace
     except connection.TooManyAnonymousConnections:
-        # 同一 IP 的匿名连接太多，被拒：new_connection 已经记过警告，不再打堆栈
+        # 同一 IP 的匿名连接太多，被拒：new_connection 已经记过警告，不再打堆栈。带的是 1011（客户端可以过一会儿
+        # 重连），但这是客户端造成的，照样扣短连接额度（以 1011 断开的，断开时的记账不扣，只扣这一次）
         close_connection(conn, connection.CLOSE_INTERNAL_ERROR)
+        runtime.short_connections.charge(conn.client_ip)
     except Exception as e:
         # 初始化失败只能断开，finally 里会把可能已落库的 Connection 行清掉
         err_msg = _("❌ [📡WSConnect] 连接初始化异常：{err}").format(

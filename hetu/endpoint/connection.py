@@ -29,6 +29,9 @@ logger = logging.getLogger("HeTu.root")
 replay = logging.getLogger("HeTu.replay")
 
 MAX_ANONYMOUS_CONNECTION_BY_IP = 0  # 占位符，实际由Config里修改
+# 不按 IP 限制的地址：服务器自己的连接（future call 之类的 localhost）、本机调试。匿名连接数上限、按 IP 的
+# 短连接限制（hetu/server/admission.py）都不管它们
+LOCAL_ADDRESSES = frozenset({"localhost", "127.0.0.1"})
 ENDPOINT_CALL_IDLE_TIMEOUT = 0  # 占位符，实际由Config里修改
 # 占位符，实际由Config里修改。通知模式下"是否被顶号"检查的兜底重查间隔（秒），0 = 每次调用都查
 CONNECTION_ALIVE_RECHECK_INTERVAL = 0
@@ -98,7 +101,7 @@ async def new_connection(
     async with table.session() as session:
         repo = session.using(Connection)
         # 服务器自己的（future call之类的localhost）连接不应该受IP限制
-        if MAX_ANONYMOUS_CONNECTION_BY_IP and address not in ["localhost", "127.0.0.1"]:
+        if MAX_ANONYMOUS_CONNECTION_BY_IP and address not in LOCAL_ADDRESSES:
             # 粗略计数，不做区间校验：同 IP 并发连接不能互相判竞态（这里不重试）。按字面查：
             # 代理头给的 IPv6 带方括号，开头的 [ 会被 range 当成闭区间标记剥掉，查不到
             same_ips = await repo.range(

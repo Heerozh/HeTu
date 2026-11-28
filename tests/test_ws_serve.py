@@ -17,6 +17,7 @@ from fixtures.backends import REDIS_BACKENDS, SQLITE_BACKENDS
 from hetu.endpoint import connection
 from hetu.endpoint.connection import Connection
 from hetu.server import websocket as websocket_server
+from hetu.server.admission import ShortConnectionLimiter
 from hetu.server.conn import ConnectionClosed, Draining, next_conn_id
 from hetu.server.pipeline import JSONBinaryLayer, MessagePipeline, ServerMessagePipeline
 from hetu.server.runtime import WorkerRuntime, setup_message_pipeline
@@ -776,3 +777,102 @@ async def test_motd_is_sent_as_text(mod_runtime):
     assert await client.call("echo_response", ["after motd"]) == ["rsp", ["after motd"]]
     client.conn.disconnect()
     await _finished(task, 5)
+
+
+# ==== 按 IP 限短连接：断开时扣不扣（设计稿 2026-11-29-flood-limits §4.3）====
+
+
+@pytest.fixture
+def limiter(monkeypatch, mod_runtime) -> ShortConnectionLimiter:
+    """本用例自己的限制器：每个 IP 2 次额度、每 300 秒补回 1 次，活不到 60 秒算短连接"""
+    lim = ShortConnectionLimiter([[2, 600]], 60)
+    monkeypatch.setattr(mod_runtime, "short_connections", lim)
+    return lim
+
+
+def _charges(lim: ShortConnectionLimiter, ip: str) -> int:
+    """这个 IP 被扣了几次（额度 2 次，扣到 0 为止，所以最多数到 2）"""
+    if ip not in lim:
+        return 0
+    return 1 if lim.retry_after(ip) == 0 else 2
+
+
+async def test_short_connection_closed_by_peer_is_charged(limiter, mod_runtime):
+    conn = FakeWsConnection(client_ip="10.7.0.1")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    conn.disconnect()
+    await _finished(task, 5)
+    assert conn.close_code is None
+    assert _charges(limiter, "10.7.0.1") == 1
+
+
+async def test_rejected_connection_is_charged(monkeypatch, limiter, mod_runtime):
+    """客户端越界被断开（握手超时，4002）：扣"""
+    monkeypatch.setattr(websocket_server, "HANDSHAKE_TIMEOUT", 0.05)
+    conn = FakeWsConnection(client_ip="10.7.0.2")
+    await _finished(_serve(mod_runtime, conn), 5)
+    assert conn.close_code == connection.CLOSE_REJECTED
+    assert _charges(limiter, "10.7.0.2") == 1
+
+
+async def test_server_error_is_not_charged(monkeypatch, limiter, mod_runtime):
+    """服务器自己出错断开（1011）：不扣，否则服务端出故障时玩家的出口 IP 都会被挡住"""
+
+    class BrokenBroker:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("broker boom")
+
+    monkeypatch.setattr(websocket_server, "SubscriptionBroker", BrokenBroker)
+    conn = FakeWsConnection(client_ip="10.7.0.3")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    await _finished(task, 5)
+    assert conn.close_code == connection.CLOSE_INTERNAL_ERROR
+    assert _charges(limiter, "10.7.0.3") == 0
+
+
+async def test_drained_connection_is_not_charged(limiter, mod_runtime):
+    """关服排空断开（1001）：不扣"""
+    conn = FakeWsConnection(client_ip="10.7.0.4")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    conn.stop_receiving()
+    await _finished(task, 5)
+    assert conn.close_code == connection.CLOSE_GOING_AWAY
+    assert _charges(limiter, "10.7.0.4") == 0
+
+
+async def test_anonymous_limit_rejection_is_charged_once(
+    monkeypatch, limiter, mod_runtime
+):
+    """匿名连接数超限被拒（带 1011 断开）是客户端造成的：照扣，只扣一次"""
+    monkeypatch.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 1)
+    first = FakeWsConnection(client_ip="10.7.0.5")
+    first_task = _serve(mod_runtime, first)
+    first_client = FakeClient(first)
+    await first_client.handshake()
+    # 回了 rsp 说明 initialize 已经走完，这条匿名连接已经落库
+    assert await first_client.call("report_ctx_timestamp") == ["rsp", "ok"]
+
+    second = FakeWsConnection(client_ip="10.7.0.5")
+    second_task = _serve(mod_runtime, second)
+    await FakeClient(second).handshake()
+    await _finished(second_task, 5)
+    assert second.close_code == connection.CLOSE_INTERNAL_ERROR
+    assert _charges(limiter, "10.7.0.5") == 1
+
+    first.disconnect()
+    await _finished(first_task, 5)
+    assert _charges(limiter, "10.7.0.5") == 2
+
+
+async def test_long_lived_connection_is_not_charged(limiter, mod_runtime):
+    limiter.short_seconds = 0.1
+    conn = FakeWsConnection(client_ip="10.7.0.6")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    await asyncio.sleep(0.2)
+    conn.disconnect()
+    await _finished(task, 5)
+    assert _charges(limiter, "10.7.0.6") == 0
