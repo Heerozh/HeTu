@@ -72,7 +72,7 @@ async def try_subscribe(backend: Backend, table) -> tuple[int, dict[str, int]]:
         try:
             async with asyncio.timeout(8):
                 sub_id, _rows = await broker.subscribe_range(
-                    table, ctx(), "id", 0, MAX_ID, 10, True
+                    table, ctx(), "created_at_ms", 0, MAX_ID, 10, True
                 )
             ok += bool(sub_id)
         except Exception as e:  # noqa: BLE001
@@ -129,7 +129,9 @@ async def main(args) -> None:
     tasks = []
     for i in range(N):
         b = SubscriptionBroker(backend)
-        sid, _rows = await b.subscribe_range(table, ctx(), "id", 0, MAX_ID, 10, True)
+        sid, _rows = await b.subscribe_range(
+            table, ctx(), "created_at_ms", 0, MAX_ID, 10, True
+        )
         assert sid
         brokers.append(b)
         tasks.append(asyncio.create_task(consume(i, b)))

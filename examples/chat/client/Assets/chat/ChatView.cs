@@ -112,11 +112,12 @@ namespace Chat
         {
             try
             {
-                var memberSub = await HeTuClient.Instance.WatchRange<OnlineUser>("owner", 0, long.MaxValue, 512);
-                // 最新的 1024 条：雪花 id 按时间递增，desc 从最新一端取；升序会停在最早的
-                // 1024 条上，攒满后新消息就进不来了。新消息进来时最旧的一条被挤出窗口
+                // limit 最多是服务端的 MAX_RANGE_LIMIT（默认 200）
+                var memberSub = await HeTuClient.Instance.WatchRange<OnlineUser>("owner", 0, long.MaxValue, 200);
+                // 最新的 200 条：按 created_at_ms 从最新一端取（desc）；升序会停在最早的
+                // 200 条上，攒满后新消息就进不来了。新消息进来时最旧的一条被挤出窗口
                 var messageSub = await HeTuClient.Instance.WatchRange<ChatMessage>(
-                    "id", 0, long.MaxValue, 1024, desc: true);
+                    "created_at_ms", 0, long.MaxValue, 200, desc: true);
 
                 // Tie subscription lifetime to this GameObject
                 memberSub.AddTo(gameObject);
