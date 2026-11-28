@@ -23,6 +23,7 @@ from ..endpoint.executor import EndpointExecutor
 from ..i18n import _
 from ..system.caller import SystemCaller
 from ..system.context import SystemContext
+from .config import max_range_limit
 from .conn import ConnectionClosed, Draining
 from .pipeline import ServerMessagePipeline
 from .receiver import PUSH_CLOSE, PUSH_DRAINED, client_handler, close_connection
@@ -204,6 +205,7 @@ async def serve_connection(
         broker = SubscriptionBroker(
             runtime.default_backend,
             max_table_rows=runtime.config.get("MAX_TABLE_SUBSCRIPTION_ROWS", 100_000),
+            max_range_limit=max_range_limit(runtime.config),
         )
 
         # 被顶号通知：登录后订阅 Connection 表 "owner == 本用户" 这个索引值频道（owner 声明了

@@ -19,7 +19,7 @@ from ..i18n import _
 # 原来由 Sanic 读取、迁移后仍保留的键，HeTu 自己给默认值（和 Sanic 25.12 的默认值等价，只有
 # PROXIES_COUNT 用 0 代替 None，都表示不解析），免得换框架时默认值悄悄变掉。DEBUG 也给个默认值：
 # 配日志、建事件循环时要按它。LISTEN_BACKLOG 是新加的，原来写死在代码里（Sanic 100，aiohttp 128）；
-# DISCOVERY 也是新加的
+# DISCOVERY、MAX_RANGE_LIMIT 也是新加的
 DEFAULTS: dict[str, Any] = {
     "DEBUG": False,
     # 关服时等连接拆完、等后台任务停下各自的上限（秒）
@@ -45,6 +45,9 @@ DEFAULTS: dict[str, Any] = {
     # Caddy 的 DNS 查询（设计稿 docs/superpowers/specs/2026-11-15-node-discovery-design.md）。默认关闭：
     # 只支持 host 网络，现有的 bridge 网络部署照常能开
     "DISCOVERY": False,
+    # 客户端 range 订阅单次最多订多少行：limit 要在 1 到它之间，否则按非法操作断开（设计稿
+    # docs/superpowers/specs/2026-11-29-range-limit-cap-design.md）。服务端的 repo.range 不受它限制
+    "MAX_RANGE_LIMIT": 200,
 }
 
 
@@ -60,6 +63,22 @@ def listen_backlog(config: Mapping[str, Any]) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(
             _("LISTEN_BACKLOG 必须是正整数，现在是 {value!r}").format(value=value)
+        )
+    return value
+
+
+def max_range_limit(config: Mapping[str, Any]) -> int:
+    """
+    配置里客户端 range 订阅的 limit 上限 `MAX_RANGE_LIMIT`，不是正整数时抛 ValueError。
+
+    The cap on the limit of client range subscriptions (`MAX_RANGE_LIMIT`) from the
+    config; raises ValueError unless it is a positive integer.
+    """
+    value = config.get("MAX_RANGE_LIMIT", DEFAULTS["MAX_RANGE_LIMIT"])
+    # bool 是 int 的子类，`MAX_RANGE_LIMIT: true` 不能当成 1
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(
+            _("MAX_RANGE_LIMIT 必须是正整数，现在是 {value!r}").format(value=value)
         )
     return value
 

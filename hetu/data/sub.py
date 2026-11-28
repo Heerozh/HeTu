@@ -2049,6 +2049,7 @@ class SubscriptionBroker:
         self,
         backend: Backend,
         max_table_rows: int = 100_000,
+        max_range_limit: int = 200,
         hub: SubscriptionHub | None = None,
     ):
         """
@@ -2059,6 +2060,10 @@ class SubscriptionBroker:
         max_table_rows: int
             单次整表订阅（subscribe_table）允许的最大行数，超过则拒绝订阅。
             一般对应配置项 `MAX_TABLE_SUBSCRIPTION_ROWS`。
+        max_range_limit: int
+            范围订阅（subscribe_range）的 limit 上限，limit 要在 1 到它之间，否则抛 ValueError。
+            一般对应配置项 `MAX_RANGE_LIMIT`。
+            The cap on the limit of range subscriptions; usually `MAX_RANGE_LIMIT`.
         hub: SubscriptionHub | None
             处理订阅的 worker 级订阅器，默认取 backend 共享的那个（`SubscriptionHub.of`）。
             测试可以传入自己的实例。
@@ -2067,6 +2072,7 @@ class SubscriptionBroker:
         self._backend = backend
         self._hub = hub if hub is not None else SubscriptionHub.of(backend)
         self._max_table_rows = max_table_rows
+        self._max_range_limit = max_range_limit
 
         self._subs: dict[str, BaseSubscription] = {}  # key是sub_id
         # sub_id → 这次登记的记号（每次登记一个新的）：后半段、重复订阅据此认出 sub_id 还是不是它们
@@ -2546,6 +2552,10 @@ class SubscriptionBroker:
         订阅会观察数据的变化/添加/删除，收到对应通知，由get_updates调用时处理。
 
         时间复杂度是O(log(N)+M)，N是index的总行数；M是limit。
+        limit 要在 1 到构造时给的 max_range_limit（配置项 `MAX_RANGE_LIMIT`，默认 200）之间，否则抛
+        ValueError，服务器里按非法操作断开连接。
+        The limit must be within 1..max_range_limit (`MAX_RANGE_LIMIT`, default 200);
+        otherwise ValueError is raised and the server closes the connection.
         Component权限是RLS时，查询后再根据权限筛选，limit为筛选前的行数，可能会获得少于limit行数据。
 
         Notes
@@ -2635,6 +2645,16 @@ class SubscriptionBroker:
         servant.check_range_(
             table_ref, index_name, left, right, limit, desc, group=group
         )
+        # limit 还要在 1..MAX_RANGE_LIMIT：读接口里负数是不限行数，客户端一条订阅就能订下整张表（流量、
+        # worker 内存、区间查询每次索引写入都重读整个区间，设计稿 2026-11-29-range-limit-cap §1）。
+        # 只在这里拦，服务端的 repo.range 照旧
+        if not 1 <= limit <= self._max_range_limit:
+            raise ValueError(
+                _(
+                    "range 订阅的 limit 要在 1 到 {max_limit}（MAX_RANGE_LIMIT）之间，"
+                    "收到：{limit}"
+                ).format(max_limit=self._max_range_limit, limit=limit)
+            )
         group = group or None  # {} 与 None 是同一个查询
 
         sub_id = self.make_query_id_(

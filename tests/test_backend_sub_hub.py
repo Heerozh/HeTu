@@ -1016,6 +1016,47 @@ async def test_malformed_range_limit_fails_in_first_half(
     await broker.close()
 
 
+@pytest.mark.parametrize("limit", [0, -1, 201, 2**63])
+async def test_range_limit_out_of_bounds_fails_in_first_half(
+    hub: SubscriptionHub, filled_item_ref, admin_ctx, limit
+):
+    """
+    limit 不在 1..max_range_limit（默认 200，MAX_RANGE_LIMIT）：前半段当场抛 ValueError（服务器里
+    4002 断开），不登记、不读库。以前负数就是不限行数，一条 range 订阅就能订下整张表（设计稿
+    docs/superpowers/specs/2026-11-29-range-limit-cap-design.md §1）。admin 也不例外
+    """
+    backend = hub._backend
+    broker = SubscriptionBroker(backend, hub=hub)
+    with ExitStack() as stack:
+        reads = _read_counter(stack, backend)
+        with pytest.raises(ValueError, match="MAX_RANGE_LIMIT"):
+            await broker.begin_subscribe_range(
+                filled_item_ref, admin_ctx, "owner", 10, None, limit
+            )
+        assert reads()["range"] == 0
+    assert broker.count() == (0, 0, 0) and not broker._subs
+    await broker.close()
+
+
+async def test_range_limit_bounds_are_inclusive(
+    hub: SubscriptionHub, filled_item_ref, admin_ctx
+):
+    """1 和上限本身都能订（owner=10 有 25 行）；上限按构造时给的 max_range_limit"""
+    broker = SubscriptionBroker(hub._backend, max_range_limit=5, hub=hub)
+    for limit in (1, 5):
+        sub_id, rows = await broker.subscribe_range(
+            filled_item_ref, admin_ctx, "owner", 10, None, limit
+        )
+        assert sub_id is not None
+        assert len(rows) == limit
+    with pytest.raises(ValueError, match="MAX_RANGE_LIMIT"):
+        await broker.begin_subscribe_range(
+            filled_item_ref, admin_ctx, "owner", 10, None, 6
+        )
+    assert broker.count() == (0, 2, 0)
+    await broker.close()
+
+
 async def test_table_subscriptions_with_different_caps_are_not_shared(
     hub: SubscriptionHub, filled_item_ref, admin_ctx
 ):
