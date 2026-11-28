@@ -358,8 +358,8 @@ async def _wait_connections_closed(server: ServerHarness, timeout: float = 5) ->
 @pytest.mark.timeout(30)
 def test_ip_with_too_many_short_connections_gets_429(tmp_path, clean_registry):
     """
-    同一 IP 两条连上就断的短连接之后，第三条在升级 WebSocket 之前就收到 429（带 Retry-After）；别的 IP、
-    不经代理的本机连接照常连上
+    同一 IP 两条连上就断的短连接之后，新连接在升级 WebSocket 之前就收到 429（带 Retry-After），被拒的不再扣
+    额度；别的 IP、不经代理的本机连接照常连上
     """
     app_file = tmp_path / "app.py"
     app_file.write_text(APP.format(ns=NAMESPACE), "utf-8")
@@ -390,14 +390,25 @@ def test_ip_with_too_many_short_connections_gets_429(tmp_path, clean_registry):
     async def routine(connect):
         assert server.listen_socket is not None
         url = f"ws://127.0.0.1:{server.listen_socket.getsockname()[1]}/hetu/{INSTANCE}"
+        # 限制器换上假时钟：连接的时长、补回都按它算，断言的秒数不受机器快慢影响
+        limiter = server.runtime.short_connections
+        clock = [1000.0]
+        limiter.clock = lambda: clock[0]
         for _ in range(2):
             ws = await connect()
             await ws.close()
         await _wait_connections_closed(server)
-        with pytest.raises(InvalidStatusCode) as exc_info:
-            await connect()
-        result["status"] = exc_info.value.status_code
+        # 额度用完；过 150 秒补回半个，还要再等 150 秒
+        clock[0] += 150
+        statuses = []
+        for _ in range(4):
+            with pytest.raises(InvalidStatusCode) as exc_info:
+                await connect()
+            statuses.append(exc_info.value.status_code)
+        result["statuses"] = statuses
         result["retry_after"] = exc_info.value.headers.get("Retry-After")
+        # 被 429 拒掉的不扣额度：不然 SDK 一重试就把封锁续上
+        result["still_waiting"] = round(limiter.retry_after(IP))
         # 别的 IP 照常连上
         other = await ws_connect(url, extra_headers={"X-Forwarded-For": "198.51.100.9"})
         await other.close()
@@ -409,4 +420,4 @@ def test_ip_with_too_many_short_connections_gets_429(tmp_path, clean_registry):
     server.websocket(
         f"/hetu/{INSTANCE}", routine, extra_headers={"X-Forwarded-For": IP}
     )
-    assert result == {"status": 429, "retry_after": "300"}
+    assert result == {"statuses": [429] * 4, "retry_after": "150", "still_waiting": 150}
