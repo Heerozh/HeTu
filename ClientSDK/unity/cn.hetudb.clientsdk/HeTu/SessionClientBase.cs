@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 
 namespace HeTu
 {
@@ -211,10 +212,11 @@ namespace HeTu
         // Ready 之后每一轮 Connecting + Bootstrapping 的时限；Zero = 不限（纯逻辑单测的默认）
         private readonly TimeSpan _attemptTimeout;
 
-        // 当前这一轮：代次号、是否正在进行、它的时限计时器
+        // 当前这一轮：代次号、是否正在进行、它的时限计时器、它的 bootstrap 取消令牌
         private int _attemptGeneration;
         private bool _attemptActive;
         private IDisposable _attemptTimer;
+        private CancellationTokenSource _bootstrapCts;
         private readonly IHeTuSessionScheduler _scheduler;
         // sub_id → 共享核心。同一订阅的多个调用方各拿一个句柄，核心只有一份、只恢复一次
         private readonly Dictionary<string, ManagedSubscriptionCore> _subscriptions =
@@ -315,6 +317,15 @@ namespace HeTu
         public int ConsecutiveFailures => _consecutiveFailures;
 
         /// <summary>
+        ///     当前这一轮 bootstrap 的取消令牌：这一轮被放弃（超时、断线、Close、Faulted）时取消。
+        ///     bootstrap 开头取一次（它在这一轮开始时同步调用，开头取到的一定是本轮的），跨会话等待之后
+        ///     先检查它：被放弃那一轮的 bootstrap 不会自己停下，醒来后发的请求会落到当前这条连接上。
+        ///     不在 bootstrap 里时是 <see cref="CancellationToken.None" />。
+        /// </summary>
+        public CancellationToken BootstrapCancellation =>
+            _bootstrapCts?.Token ?? CancellationToken.None;
+
+        /// <summary>
         ///     离线（连接中 / 重连中 / 失败处理途中）时调用是排队（true，默认）还是当场抛
         ///     <see cref="HeTuNotReadyException" />（false）。Bootstrapping / RestoringSubscriptions
         ///     时连接已经通了、马上 Ready，照样排队；那一轮失败时，false 下这些调用报 NotReady。
@@ -408,6 +419,7 @@ namespace HeTu
             _subscriptions.Clear();
             CleanupTransport(closeTransport: true);
             SetState(HeTuSessionState.Stopped);
+            CancelBootstrap();
             CompleteAnswered(answered);
         }
 
@@ -822,6 +834,9 @@ namespace HeTu
 
             var p = new Promise();
             _activeStepPromise = p;
+            // 每一轮一个新令牌：bootstrap 在这里同步开始，它开头取到的 BootstrapCancellation 一定是本轮的
+            var cts = new CancellationTokenSource();
+            _bootstrapCts = cts;
             Future bootstrapFuture;
             try
             {
@@ -835,12 +850,17 @@ namespace HeTu
 
             if (bootstrapFuture == null)
             {
+                ReleaseBootstrapToken(cts);
                 p.TryComplete();
                 return p.Future;
             }
 
             bootstrapFuture
-                .Then(() => p.TryComplete())
+                .Then(() =>
+                {
+                    ReleaseBootstrapToken(cts);
+                    p.TryComplete();
+                })
                 .Catch(ex => p.TryFail(ex));
             return p.Future;
         }
@@ -1188,13 +1208,44 @@ namespace HeTu
                 // 在途调用的结算放在会话切到 Reconnecting / Faulted 之后：续体里接着发的调用
                 // 排队等重连，而不是发进被拆到一半的连接（或被它当场回绝）
                 DeliverConnectionLoss(lost);
+                CancelBootstrap();
             }
         }
 
-        // bootstrap 在 socket 还活着时抛出的异常里，这些是暂时的：照常退避重连。其余（应用自己的
-        // 异常、服务端回的 err / rej）当成票据或登录被永久拒绝，直接 Faulted
+        // bootstrap 在 socket 还活着时抛出的异常里，这些是暂时的：照常退避重连。bootstrap 可能
+        // 依赖另一个会话（比如先从主连接拿票据），那边的连接问题是暂时的；内置 @rate_limit 守卫的
+        // 限流也是暂时的。其余（应用自己的异常、服务端回的 err、别的 rej）当成票据或登录被永久拒绝，
+        // 直接 Faulted。应用想让 SDK 重试就抛 OperationCanceledException
         private static bool IsTransientBootstrapFault(Exception fault) =>
-            fault is OperationCanceledException or TimeoutException;
+            fault is OperationCanceledException or TimeoutException or HeTuNotReadyException
+                or CallOutcomeUnknownException
+            || fault is HeTuCallRejectedException { Code: "RATE_LIMITED" };
+
+        // bootstrap 成功跑完：令牌不再属于"在进行的那一轮"，放掉、不取消（之后断线不该取消一个已经
+        // 成功的 bootstrap 的令牌）
+        private void ReleaseBootstrapToken(CancellationTokenSource cts)
+        {
+            if (_bootstrapCts == cts)
+                _bootstrapCts = null;
+        }
+
+        // 这一轮被放弃了（失败、Close、Faulted）：取消它的 bootstrap 令牌。用户在令牌上注册的回调
+        // 抛异常只记日志
+        private void CancelBootstrap()
+        {
+            var cts = _bootstrapCts;
+            _bootstrapCts = null;
+            if (cts == null)
+                return;
+            try
+            {
+                cts.Cancel();
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"BootstrapCancellation callback threw: {ex}");
+            }
+        }
 
         // 断线时在途调用的结算：没收到回复的报结果未知，已收到回复、还在等推送的按成功完成
         private void DeliverConnectionLoss(LostCalls lost)
@@ -1295,6 +1346,7 @@ namespace HeTu
 
             CleanupTransport(closeTransport: true);
             SetState(HeTuSessionState.Faulted);
+            CancelBootstrap();
             CompleteAnswered(answered);
         }
 
