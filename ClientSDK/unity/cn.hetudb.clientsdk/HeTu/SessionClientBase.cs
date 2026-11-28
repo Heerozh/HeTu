@@ -240,7 +240,8 @@ namespace HeTu
             TimeSpan? requestTimeout = null,
             double reconnectJitter = 0,
             Func<double> random = null,
-            LogScope log = null)
+            LogScope log = null,
+            TimeSpan? attemptTimeout = null)
         {
             if (reconnectJitter < 0 || reconnectJitter > 1)
                 throw new ArgumentOutOfRangeException(
