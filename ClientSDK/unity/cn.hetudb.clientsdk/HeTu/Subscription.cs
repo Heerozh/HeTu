@@ -165,7 +165,7 @@ namespace HeTu
         internal virtual void Rebase(ManagedSubscriptionCore core) => Core = core;
 
         ~BaseSubscription() =>
-            Logger.Instance.Error(
+            (Core?.Log ?? LogScope.Default).Error(
                 "检测到资源泄漏！订阅被 GC 回收但未调用 .Dispose() 方法！订阅ID：" + SubId +
                 "\n创建时的堆栈：\n" + CreationTrace);
     }
@@ -524,6 +524,9 @@ namespace HeTu
         public string SubId { get; }
         public string ComponentName { get; }
 
+        // 所属连接的日志作用域；还没绑到连接上时用默认的
+        internal LogScope Log => _parentClient?.Log ?? LogScope.Default;
+
         // 第一次订阅时的调用栈，Inspector 用它标注推送
         public StackTrace CreationTrace { get; }
 
@@ -642,7 +645,7 @@ namespace HeTu
                 }
                 catch (Exception ex)
                 {
-                    Logger.Instance.Error($"订阅 {SubId} 的回调抛出异常：{ex}");
+                    Log.Error($"订阅 {SubId} 的回调抛出异常：{ex}");
                 }
             }
         }

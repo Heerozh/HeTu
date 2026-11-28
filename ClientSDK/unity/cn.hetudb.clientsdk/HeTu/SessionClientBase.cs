@@ -175,6 +175,9 @@ namespace HeTu
         private readonly TimeSpan _maxReconnectDelay;
         private readonly double _reconnectJitter;
         private readonly Func<double> _random;
+
+        // 所属连接的日志作用域（用户回调抛异常时记日志用）
+        private readonly LogScope _log;
         private readonly int _maxReconnectAttempts;
         private readonly TimeSpan _requestTimeout;
         private readonly IHeTuSessionScheduler _scheduler;
@@ -203,11 +206,13 @@ namespace HeTu
             int maxReconnectAttempts = 0,
             TimeSpan? requestTimeout = null,
             double reconnectJitter = 0,
-            Func<double> random = null)
+            Func<double> random = null,
+            LogScope log = null)
         {
             if (reconnectJitter < 0 || reconnectJitter > 1)
                 throw new ArgumentOutOfRangeException(
                     nameof(reconnectJitter), reconnectJitter, "必须在 [0, 1] 之间");
+            _log = log ?? LogScope.Default;
             _transportFactory = transportFactory;
             _scheduler = scheduler;
             _bootstrap = bootstrap;
@@ -472,6 +477,7 @@ namespace HeTu
             }
 
             var watch = new PendingWatch<RowSubscription<T>>(
+                this,
                 knownSubId,
                 typeof(T),
                 (tx, promise) => tx.WatchRow<T>(
@@ -541,6 +547,7 @@ namespace HeTu
             }
 
             var watch = new PendingWatch<IndexSubscription<T>>(
+                this,
                 subId,
                 typeof(T),
                 (tx, promise) => tx.WatchRange<T>(
@@ -605,6 +612,7 @@ namespace HeTu
             }
 
             var watch = new PendingWatch<IndexSubscription<T>>(
+                this,
                 subId,
                 typeof(T),
                 (tx, promise) => tx.WatchTable<T>(
@@ -1184,7 +1192,7 @@ namespace HeTu
         // 在内部清理流程里调用用户委托一定要走这个包装：用户回调（Unity 里典型的
         // MissingReferenceException）抛出后会打断循环，留下半清空的队列和未推进
         // 的状态，让 session 卡死。
-        private static void SafeInvokeUserCallback(Action action)
+        private void SafeInvokeUserCallback(Action action)
         {
             if (action == null)
                 return;
@@ -1194,11 +1202,11 @@ namespace HeTu
             }
             catch (Exception ex)
             {
-                Logger.Instance.Error($"user callback threw: {ex}");
+                _log.Error($"user callback threw: {ex}");
             }
         }
 
-        private static void SafeInvokeUserCallback<T>(Action<T> action, T arg)
+        private void SafeInvokeUserCallback<T>(Action<T> action, T arg)
         {
             if (action == null)
                 return;
@@ -1208,7 +1216,7 @@ namespace HeTu
             }
             catch (Exception ex)
             {
-                Logger.Instance.Error($"user callback threw: {ex}");
+                _log.Error($"user callback threw: {ex}");
             }
         }
 
@@ -1260,12 +1268,15 @@ namespace HeTu
 
         private abstract class PendingWatch
         {
-            protected PendingWatch(string key, Type dataType)
+            protected PendingWatch(HeTuSessionClientBase owner, string key, Type dataType)
             {
+                Owner = owner;
                 Key = key;
                 DataType = dataType;
             }
 
+            // 所属会话：回调用户时经它的 SafeInvokeUserCallback（日志带连接名）
+            protected HeTuSessionClientBase Owner { get; }
             public string Key { get; }
             public Type DataType { get; }
             public bool IsInFlight { get; protected set; }
@@ -1308,13 +1319,14 @@ namespace HeTu
             private readonly List<Waiter> _waiters = new();
 
             public PendingWatch(
+                HeTuSessionClientBase owner,
                 string key,
                 Type dataType,
                 Action<IHeTuSessionTransport, Promise<ManagedSubscriptionCore>> dispatch,
                 Action<TSub> firstOnCompleted,
                 Action<Exception> firstOnFailed,
                 StackTrace firstCreationTrace) :
-                base(key, dataType)
+                base(owner, key, dataType)
             {
                 _dispatch = dispatch;
                 _waiters.Add(new Waiter(firstOnCompleted, firstOnFailed,
@@ -1376,7 +1388,7 @@ namespace HeTu
                     .Select(w => (TSub)subscription?.NewHandle(w.CreationTrace))
                     .ToArray();
                 for (var i = 0; i < snapshot.Length; i++)
-                    SafeInvokeUserCallback(snapshot[i].OnCompleted, handles[i]);
+                    Owner.SafeInvokeUserCallback(snapshot[i].OnCompleted, handles[i]);
             }
 
             public override void Fail(Exception exception)
@@ -1384,7 +1396,7 @@ namespace HeTu
                 var snapshot = _waiters.ToArray();
                 _waiters.Clear();
                 foreach (var waiter in snapshot)
-                    SafeInvokeUserCallback(waiter.OnFailed, exception);
+                    Owner.SafeInvokeUserCallback(waiter.OnFailed, exception);
             }
 
             private readonly struct Waiter

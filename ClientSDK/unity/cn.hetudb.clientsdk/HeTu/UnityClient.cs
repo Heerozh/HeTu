@@ -22,11 +22,30 @@ namespace HeTu
     /// </summary>
     public sealed class HeTuClient : HeTuClientBase
     {
-        private static readonly Lazy<HeTuClient> s_lazy = new(() =>
+        private static readonly Lazy<HeTuClient> s_lazy = new(() => new HeTuClient());
+
+        // 第一次用到这个类型时（Instance 或 new）把 SDK 日志接到 Unity 控制台；用户先调过
+        // Logger.SetLogger 的不覆盖
+        static HeTuClient() =>
+            Logger.Instance.SetLoggerIfUnset(Debug.Log, Debug.LogError, Debug.Log);
+
+        /// <summary>
+        ///     新建一条独立的连接（不是 <see cref="Instance" />）。一般不直接用，而是用
+        ///     <c>new HeTuSessionClient(name)</c>，它自带一条。
+        ///     Creates a separate connection (not <see cref="Instance" />). Usually you
+        ///     use <c>new HeTuSessionClient(name)</c>, which owns one.
+        /// </summary>
+        public HeTuClient()
         {
-            Logger.Instance.SetLogger(Debug.Log, Debug.LogError, Debug.Log);
-            return new HeTuClient();
-        });
+        }
+
+        /// <summary>
+        ///     新建一条带名字的连接：日志 tag 是 <c>[HeTuClient:name]</c>，Inspector 事件带上它。
+        ///     Creates a named connection; logs are tagged <c>[HeTuClient:name]</c>.
+        /// </summary>
+        public HeTuClient(string name) : base(name)
+        {
+        }
 
 #if UNITY_6000_0_OR_NEWER
         private static AwaitableCompletionSource<T> NewCompletionSource<T>() => new();
@@ -250,7 +269,7 @@ namespace HeTu
                 switch (outcome)
                 {
                     case CallOutcome.Canceled:
-                        Logger.Instance.Error("CallSystem过程中遇到取消信号");
+                        Log.Error("CallSystem过程中遇到取消信号");
                         tcs.TrySetCanceled();
                         break;
                     case CallOutcome.Rejected:
@@ -354,7 +373,7 @@ namespace HeTu
             {
                 if (cancel)
                 {
-                    Logger.Instance.Error("订阅数据过程中遇到取消信号");
+                    Log.Error("订阅数据过程中遇到取消信号");
                     tcs.TrySetCanceled();
                 }
                 else if (ex != null)
@@ -468,7 +487,7 @@ namespace HeTu
                 {
                     if (cancel)
                     {
-                        Logger.Instance.Error("订阅数据过程中遇到取消信号");
+                        Log.Error("订阅数据过程中遇到取消信号");
                         tcs.TrySetCanceled();
                     }
                     else if (ex != null)
@@ -565,7 +584,7 @@ namespace HeTu
                 {
                     if (cancel)
                     {
-                        Logger.Instance.Error("订阅数据过程中遇到取消信号");
+                        Log.Error("订阅数据过程中遇到取消信号");
                         tcs.TrySetCanceled();
                     }
                     else if (ex != null)

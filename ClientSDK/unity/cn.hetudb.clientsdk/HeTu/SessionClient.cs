@@ -232,7 +232,8 @@ namespace HeTu
                 maxReconnectDelay ?? DefaultMaxReconnectDelay,
                 maxReconnectAttempts,
                 requestTimeout ?? DefaultRequestTimeout,
-                reconnectJitter ?? DefaultReconnectJitter);
+                reconnectJitter ?? DefaultReconnectJitter,
+                log: client.Log);
             WireFacadeEvents(_core);
 
             return ConnectCore(connectTimeout ?? DefaultConnectTimeout);
@@ -488,7 +489,7 @@ namespace HeTu
             }
             catch (Exception ex)
             {
-                Debug.LogError("Bootstrap code throw a error, connection closed: " + ex);
+                client.Log.Error("Bootstrap code throw a error, connection closed: " + ex);
                 p.TryFail(ex);
             }
         }
@@ -514,7 +515,7 @@ namespace HeTu
             }
             catch (Exception ex)
             {
-                Debug.LogError("Bootstrap code throw a error, connection closed: " + ex);
+                client.Log.Error("Bootstrap code throw a error, connection closed: " + ex);
                 p.TryFail(ex);
             }
         }

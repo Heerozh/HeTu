@@ -153,6 +153,49 @@ namespace Tests.HeTu
                 dispatcher.LastTrace.CallerStack);
         }
 
+        // 多条连接时，事件带上产生它的连接名（HeTuClientBase.Name），复制时也带着
+        [Test]
+        public void NamedCollector_StampsConnectionOnEvents()
+        {
+            var collector = new InspectorTraceCollector("lobby");
+            var dispatcher = new CaptureDispatcher();
+            collector.AddDispatcher(dispatcher);
+            collector.Configure(true);
+
+            collector.InterceptRequest("rpc", "login", new object[] { "rpc", "login" });
+            Assert.AreEqual("lobby", dispatcher.LastTrace.Connection);
+            Assert.AreEqual("lobby", dispatcher.LastTrace.Clone().Connection);
+
+            collector.InterceptMessageUpdate("HP", null, new StackTrace(true), 1, 1);
+            Assert.AreEqual("lobby", dispatcher.LastTrace.Connection);
+        }
+
+        [Test]
+        public void DefaultCollector_LeavesConnectionNull()
+        {
+            var collector = new InspectorTraceCollector();
+            var dispatcher = new CaptureDispatcher();
+            collector.AddDispatcher(dispatcher);
+            collector.Configure(true);
+
+            collector.InterceptRequest("rpc", "login", new object[] { "rpc", "login" });
+
+            Assert.IsNull(dispatcher.LastTrace.Connection);
+        }
+
+        [Test]
+        public void LoggerDispatcher_TagsWithConnectionName()
+        {
+            object captured = null;
+            Logger.Instance.SetLogger(m => captured = m, _ => { }, _ => { });
+
+            new LoggerInspectorTraceDispatcher().Dispatch(
+                new InspectorTraceEvent { Connection = "lobby", Type = "rpc" });
+
+            StringAssert.StartsWith("[<color=#19aaff>HeTuClient</color>:lobby] Inspector:",
+                (string)captured);
+        }
+
         private sealed class CaptureDispatcher : IInspectorTraceDispatcher
         {
             public InspectorTraceEvent LastTrace { get; private set; }
