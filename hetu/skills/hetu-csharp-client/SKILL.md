@@ -77,9 +77,18 @@ unsubscribes on destroy. `force: true` (default) keeps the subscription alive ev
 range is currently empty, so you still receive later inserts.
 
 ```csharp
-var sub = await client.WatchRange<Hp>("owner", 0, long.MaxValue, 100);
+var sub = await client.WatchRange<Hp>("owner", myId, myId, 100);  // my own rows
 sub.AddTo(gameObject);
 ```
+
+**The server decides which indexes you may query.** By default a client may only
+point-query `id`, plus the judgment column and unique indexes of `OWNER` / equality-`RLS`
+components (`owner` of an `OWNER` component only for your own id). Every other index must be
+opened on the server with `property_field(..., client_query="point" | "range" | "caller")`,
+and `id` never allows range queries: for "latest N" query an indexed timestamp column
+(e.g. `created_at_ms`) with `desc: true`. A disallowed query returns `null` (even with
+`force: true`) and the connection stays open; the reason is only in the **server log** — check
+it first when a watch unexpectedly returns `null`.
 
 `limit` must be 1..the server's `MAX_RANGE_LIMIT` (200 by default): below 1 throws
 `ArgumentOutOfRangeException` before sending; above the cap the server closes with 4002
@@ -92,6 +101,7 @@ pass every group-by column in `group:`. Bad value types (or a `group` on `id`) t
 (terminal), and old servers don't understand `group` at all.
 
 ```csharp
+// server: level = property_field(0, groupby="zone", client_query="range")
 var zone3 = await client.WatchRange<Monster>("level", 10, 20, 100,
     group: new Dictionary<string, object> { ["zone"] = 3 });
 ```
@@ -140,7 +150,7 @@ and `IndexSubscription.Dispose` drops every per-row subject. For explicit cleanu
 ### Single row
 
 ```csharp
-var hp = await client.WatchRow<Hp>("owner", myId);
+var hp = await client.WatchRow<Hp>("owner", myId);  // OWNER component: open by default
 hp.Subject.Subscribe(r => text.text = $"{r.Value}").AddTo(ref hp.DisposeBag); // .Subject prepends current
 hp.AddTo(gameObject);
 ```
