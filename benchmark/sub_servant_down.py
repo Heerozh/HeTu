@@ -103,6 +103,8 @@ async def main(args) -> None:
             row.owner = 1
             row.text = f"m{i}"
             row.ts = time.time()
+            # 订阅按 created_at_ms 取最新的行，不写的话全是 0，只靠同值按 id 排才"新的在前"
+            row.created_at_ms = int(row.ts * 1000)
             await s.using(app.ChatMessage).insert(row)
         return int(row.id)
 
