@@ -48,6 +48,9 @@ namespace HeTu
         private bool _disposed;
         private CancellationTokenRegistration _exitRegistration;
 
+        // 测试用：代替 Application.exitCancellationToken（测试里没法真的退出 Play）
+        internal CancellationToken? ExitTokenOverride { get; set; }
+
         // 两个运行时策略：属性，跨 Connect 保留，会话在运行时改动立即作用到当前内核
         private int _maxReconnectAttempts = DefaultMaxReconnectAttempts;
         private bool _queueCallsWhileOffline = true;

@@ -25,6 +25,30 @@ namespace Tests.HeTu
                 session.SystemLocalCallbacks, "自带一条连接，不是 HeTuClient.Instance");
         }
 
+        [UnityTest]
+        public IEnumerator InstanceSession_ClosedWhenPlayModeExits() =>
+            RunTask(InstanceSession_ClosedWhenPlayModeExitsAsync());
+
+        private async Task InstanceSession_ClosedWhenPlayModeExitsAsync()
+        {
+            // Instance 是静态的，关了 Domain Reload 时会留到下一次 Play；而退出 Play 时逐帧驱动会清掉
+            // 全部计时器（探活间隔、退避、下一拍的失败处理），留下来的内核就卡住了（CheckAlive 不返回、
+            // 一直 Reconnecting）。和 new 出来的会话自动 Dispose 一样，退出 Play / 应用退出时要自动
+            // Close。测试里用注入的令牌代替退出 Play
+            var transport = new FakeTransport("c1");
+            using var session = CreateSession(transport, new FakeScheduler());
+            using var exit = new CancellationTokenSource();
+            session.ExitTokenOverride = exit.Token;
+            var connect = ToTask(session.Connect());
+            transport.RaiseConnected();
+            await connect;
+            Assert.AreEqual(HeTuSessionState.Ready, session.State);
+
+            exit.Cancel();
+
+            Assert.AreEqual(HeTuSessionState.Stopped, session.State);
+        }
+
         [Test]
         public void NewSession_RejectsEmptyName()
         {
