@@ -84,6 +84,19 @@ namespace HeTu
             WireFacadeEvents(core);
         }
 
+        // Instance 是静态的：关了 Domain Reload 时会留到下一次 Play，可退出 Play 时逐帧驱动会清掉它的
+        // 全部计时器（探活间隔、退避、下一拍的失败处理），留下来的内核就卡住了。和 new 出来的会话自动
+        // Dispose 一样，退出 Play / 应用退出时自动 Close。每次 Connect 都登记在这一次 Play 的令牌上
+        // （每次进 Play 令牌都是新的），先撤掉上一次的登记
+        private void CloseOnExit()
+        {
+            if (_ownedClient != null)
+                return; // new 出来的：构造时已登记 Dispose
+            _exitRegistration.Dispose();
+            _exitRegistration = (ExitTokenOverride ?? Application.exitCancellationToken)
+                .Register(Close);
+        }
+
         // 这个会话用的连接：new 出来的是自带的那条，Instance 是 HeTuClient.Instance（用到时才建）
         private HeTuClient Client => _ownedClient ?? HeTuClient.Instance;
 
@@ -451,6 +464,7 @@ namespace HeTu
         private UniTask ConnectCore(TimeSpan connectTimeout)
 #endif
         {
+            CloseOnExit();
             _core.Start();
             return FutureToAwaitable(_core.WaitForReady(connectTimeout));
         }
@@ -825,6 +839,7 @@ namespace HeTu
         {
             if (_ownedClient == null)
             {
+                _exitRegistration.Dispose();
                 _core?.Dispose();
                 return;
             }
