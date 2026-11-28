@@ -107,7 +107,14 @@ namespace HeTu
         /// </summary>
         public bool IsStale => !IsDisposed && Core.IsStale;
 
-        internal bool IsDisposed { get; private set; }
+        /// <summary>
+        ///     句柄是否已经释放：你自己 Dispose 了，或者订阅已经失效（会话 Close / Faulted，重连恢复时
+        ///     发现行已被删除）。失效的句柄 <see cref="IsStale" /> 恒为 false，只看它看不出来；会话的
+        ///     <c>StateChanged(Faulted)</c> 仍是主要的信号。
+        ///     Whether the handle is released: disposed by you, or the subscription died
+        ///     (session closed / faulted, or the row was gone when restoring).
+        /// </summary>
+        public bool IsDisposed { get; private set; }
 
         /// <summary>
         ///     释放本句柄。Dispose应该明确调用。同一订阅的其他句柄不受影响；最后一个句柄

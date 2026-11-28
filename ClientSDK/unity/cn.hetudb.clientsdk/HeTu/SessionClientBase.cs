@@ -1174,8 +1174,11 @@ namespace HeTu
                 isActive =>
                 {
                     timer?.Dispose();
+                    // 订阅已经不成立（行被删了、服务端回了 null）：删除已经照常推过，关闭核心，句柄
+                    // 随之 Dispose（IsDisposed 为 true）。只注销不关闭的话，句柄会一直 stale，Close
+                    // 和 Faulted 也不会 Dispose 它。核心还是 stale，关闭时不会去退服务端订阅
                     if (!isActive)
-                        UnregisterSubscription(subscription);
+                        SafeInvokeUserCallback(subscription.Close);
                     p.TryComplete();
                 },
                 ex =>
