@@ -2003,7 +2003,18 @@ namespace HeTu
                 ArmTimeout(owner.ScheduleRequestTimeout(
                     "watch " + (Key ?? DataType.Name)));
                 var p = new Promise<ManagedSubscriptionCore>();
-                _dispatch(transport, p);
+                try
+                {
+                    _dispatch(transport, p);
+                }
+                catch (Exception ex)
+                {
+                    // 当场抛出（参数没法序列化、同一 id 已用别的类型订过）= 什么都没发出去：只让这一个
+                    // 订阅失败、经回调报，和调用一样（§8.3）。下面的 Catch 撤掉在途标记和超时；不撤的话
+                    // 超时会拆掉健康的连接，之后每次 Ready 重新派发又抛
+                    p.TryFail(ex);
+                }
+
                 p.Future
                     .Then(core =>
                     {
