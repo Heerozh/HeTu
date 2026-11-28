@@ -590,8 +590,12 @@ sequence column the number is handed out at commit:
 @hetu.define_component(namespace="ssw", permission=hetu.Permission.OWNER)
 class ChangeLog(hetu.BaseComponent):
     owner: np.int64 = hetu.property_field(0)
-    # numbered from 1 per owner; without groupby the whole table is one sequence
-    seq: np.int64 = hetu.property_field(0, commit_seq=True, groupby="owner")
+    # numbered from 1 per owner; without groupby the whole table is one sequence.
+    # client_query lets clients subscribe to ranges of it (client-side consumers,
+    # see below); not needed if only the server consumes it
+    seq: np.int64 = hetu.property_field(
+        0, commit_seq=True, groupby="owner", client_query="range"
+    )
     kind: np.int16 = hetu.property_field(0)
 ```
 
@@ -701,8 +705,8 @@ async def consume(ctx: hetu.SystemContext, owner: int):
   system): they are not in a transaction; use `servant_seq_read`, see the next
   subsection.
 - **Client-side consumers**: subscribe with
-  `WatchRange("seq", cursor + 1, inf, limit, group: …)`, see
-  [Unity Client SDK](unity-client.md).
+  `WatchRange("seq", cursor + 1, inf, limit, group: …)`; `seq` must declare
+  `client_query="range"`. See [Unity Client SDK](unity-client.md).
 
 ### Consumers outside the database: `servant_seq_read`
 

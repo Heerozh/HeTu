@@ -38,14 +38,16 @@ class ChatMessage(hetu.BaseComponent):
     name: str = hetu.property_field("", dtype="U32")
     text: str = hetu.property_field("", dtype="U256")
     kind: str = hetu.property_field("chat", dtype="U16")
-    created_at_ms: np.int64 = hetu.property_field(0, index=True)
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
 ```
 
 关于此声明的一些说明：
 
 - `permission=Permission.EVERYBODY` 允许未认证的客户端**读取**
   此表。（写入仍然通过系统进行，系统可以有更严格的权限。）
-- `owner` 和 `created_at_ms` 上的 `index=True` 构建了排序索引，客户端可以通过 `range` 查询。
+- `owner` 和 `created_at_ms` 上的 `index=True` 构建了排序索引。客户端要按它查，还得用 `client_query`
+  开放（默认只能按 `id` 点查，见[概念 · 客户端能怎么查](../concepts.md#客户端能怎么查)）：这里只给
+  `created_at_ms` 开了 `"range"`，用来取最新的消息。
 - `dtype="U256"` 声明了一个固定宽度的 256 字符 UTF-32 列。字符串存储在 NumPy
   结构化数组中，这就是为什么需要显式指定宽度。
 
@@ -209,9 +211,10 @@ HeTuClient.Instance.Connect("ws://127.0.0.1:2466/hetu/chat-room-1");
 // 会自动等待连接建立后再发送。
 await HeTuClient.Instance.CallSystem("user_login", 1001, "Alice");
 
-// 最近的 1024 条：desc 从最新一端取。升序会停在最早的 1024 条上，攒满后新消息就进不来了
+// 最近的 200 条（limit 最多是服务端的 MAX_RANGE_LIMIT，默认 200）：desc 从最新一端取。
+// 升序会停在最早的 200 条上，攒满后新消息就进不来了
 var messages = await HeTuClient.Instance.WatchRange<ChatMessage>(
-    "created_at_ms", 0, long.MaxValue, 1024, desc: true);
+    "created_at_ms", 0, long.MaxValue, 200, desc: true);
 
 messages.AddTo(gameObject);
 messages.ObserveAdd()  // 初始行也会先依次发出（从新到旧）

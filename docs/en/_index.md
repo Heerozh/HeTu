@@ -44,6 +44,8 @@ graph TD
 Server (Python):
 
 ```python
+import time
+
 import hetu
 import numpy as np
 
@@ -52,6 +54,8 @@ import numpy as np
 class ChatMessage(hetu.BaseComponent):
     owner: np.int64 = hetu.property_field(0, index=True)
     text: str = hetu.property_field("", dtype="U256")
+    # client_query: lets clients run range queries on it (by default only id point queries)
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
 
 
 @hetu.define_system(
@@ -64,6 +68,7 @@ async def user_chat(ctx: hetu.SystemContext, text: str):
     row = ChatMessage.new_row()
     row.owner = ctx.caller
     row.text = text
+    row.created_at_ms = int(time.time() * 1000)
     await ctx.repo[ChatMessage].insert(row)
 ```
 
@@ -72,10 +77,10 @@ Client (Unity / C#):
 ```csharp
 await HeTuClient.Instance.CallSystem("user_chat", "Hello world");
 
-// The latest 1024 messages (desc: larger snowflake ids are newer);
+// The latest 200 messages (desc: newest created_at_ms first);
 // the initial rows arrive newest first
 var sub = await HeTuClient.Instance.WatchRange<ChatMessage>(
-    "id", 0, long.MaxValue, 1024, desc: true);
+    "created_at_ms", 0, long.MaxValue, 200, desc: true);
 sub.AddTo(gameObject); 
 sub.ObserveAdd().Subscribe(msg => Render(msg));
 ```

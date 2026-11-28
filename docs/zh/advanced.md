@@ -358,8 +358,11 @@ async def add_item(ctx: hetu.SystemContext, tpl: int, n: int):
 @hetu.define_component(namespace="ssw", permission=hetu.Permission.OWNER)
 class ChangeLog(hetu.BaseComponent):
     owner: np.int64 = hetu.property_field(0)
-    # 每个 owner 各自从 1 连续编号；不写 groupby 就是整张表一个序列
-    seq: np.int64 = hetu.property_field(0, commit_seq=True, groupby="owner")
+    # 每个 owner 各自从 1 连续编号；不写 groupby 就是整张表一个序列。client_query 让客户端能按它
+    # 订阅区间（客户端消费，见下文），只在服务端消费的话不用写
+    seq: np.int64 = hetu.property_field(
+        0, commit_seq=True, groupby="owner", client_query="range"
+    )
     kind: np.int16 = hetu.property_field(0)
 ```
 
@@ -434,7 +437,8 @@ async def consume(ctx: hetu.SystemContext, owner: int):
 - **易失表**：每次维护后号从 1 重来，消费方的游标要跟着清。
 - **库外消费方**（游标存在库外，比如用 headless 读命令表、把日志同步到外部系统）：不在事务里，用
   `servant_seq_read`，写法见下一小节。
-- **客户端消费**：订阅 `WatchRange("seq", cursor + 1, inf, limit, group: …)`，见[Unity 客户端 SDK](unity-client.md)。
+- **客户端消费**：订阅 `WatchRange("seq", cursor + 1, inf, limit, group: …)`，`seq` 要声明 `client_query="range"`，
+  见[Unity 客户端 SDK](unity-client.md)。
 
 ### 库外消费方：`servant_seq_read`
 

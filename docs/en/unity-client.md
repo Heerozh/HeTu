@@ -218,6 +218,17 @@ closes the connection with 4002, and the SDK does not reconnect. For more rows,
 page through several windows; for a whole "many rows, small rows, rarely
 change" table, use `WatchTable`.
 
+Which indexes you can query is up to the server: `WatchRow` / `WatchRange` on an
+index other than `id` only work if the component opens it with `client_query`
+(on RLS components with an equality check, the judgment column and `unique`
+indexes allow point queries by default, and `owner` of an `OWNER` component only
+for your own id; see
+[Concepts · What clients may query](concepts.md#what-clients-may-query)). A
+query that is not allowed returns `null` and the connection stays open; the
+reason is only in the server log, so watch it while developing. `id` only
+allows point queries: to fetch the latest N rows, query an indexed timestamp
+column (such as `created_at_ms`) with `desc: true`.
+
 `WatchTable` returns the very same `IndexSubscription<T>` as `WatchRange`, with
 identical events and R3 streams. The difference is on the server: `WatchRange`
 subscribes to one channel per row in the result set, at most `MAX_RANGE_LIMIT`
@@ -308,6 +319,10 @@ var log = await HeTuClient.Instance.WatchRange<ChangeLog>(
     group: new Dictionary<string, object> { ["owner"] = myId });
 ```
 
+- **The server must open range queries**: declare the commit sequence column
+  with `client_query="range"`, e.g.
+  `seq = property_field(0, commit_seq=True, groupby="owner", client_query="range")`,
+  otherwise the subscription returns `null`.
 - **Advance the cursor only over consecutive numbers**: when one push carries
   several rows, sort them by `seq` and handle them one number after another
   from the cursor plus one, moving the cursor as you go. Stop at a missing
