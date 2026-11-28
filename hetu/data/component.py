@@ -10,8 +10,9 @@ import json
 import keyword
 import logging
 import operator
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, ClassVar, cast, overload
 
 import numpy as np
@@ -28,6 +29,9 @@ SNOWFLAKE_ID = SnowflakeID()
 # 字段叫 size 的话 row.size 读到的是 numpy 的 size（写却写进字段），rows.shape = ... 还可能
 # 被当成 reshape。按运行时的 dir() 取，numpy 升级新加的属性也能挡住
 NUMPY_ROW_ATTRS = frozenset(dir(np.record)) | frozenset(dir(np.recarray))
+
+# property_field(client_query=...) 能取的值：点查、点查加区间、只能点查自己（值 == ctx.caller）
+CLIENT_QUERIES = ("point", "range", "caller")
 
 
 @dataclass
@@ -68,6 +72,13 @@ class Property:
     commit_seq: bool = False
     """提交序号列：提交成功时由提交脚本发号，按组（`groupby`）从 1 连续编号。开启后强制启用 `index`。"""
 
+    client_query: str | None = None
+    """
+    客户端订阅能怎么按这个索引查：`"point"`、`"range"`、`"caller"`，None 表示按默认。只是订阅入口
+    的访问规则、不进 schema，定义之后以组件的 `client_queries_` 为准（按 schema 重建的 Property
+    上它总是 None）。
+    """
+
 
 def property_field(
     default: Any,
@@ -78,6 +89,7 @@ def property_field(
     hidden: bool = False,
     groupby: str | tuple[str, ...] | list[str] = (),
     commit_seq: bool = False,
+    client_query: str | None = None,
 ) -> Any:
     """
     Define a Component field declaration helper.
@@ -185,6 +197,32 @@ def property_field(
         group. Inside the transaction it stays 0 and uncommitted rows do not appear
         on this index. Must be `np.int64` with default 0, cannot be `unique`, at
         most one per component; `point_sub` is ignored with a warning.
+    client_query : str | None, default None
+        客户端订阅时能怎么按这个索引查（服务端代码不受限）：
+
+        - `"point"`：点查，即 `get`，或者省略 `right` / `left == right` 的 `range`；
+        - `"range"`：点查和区间查询都行，单次行数受 `MAX_RANGE_LIMIT` 限制；
+        - `"caller"`：只能点查自己，值必须等于登录的用户 id（`ctx.caller`）。
+
+        不写时按默认：所有组件的 `id`，以及判定为相等（`eq`）的 RLS 组件（OWNER 一定是）的
+        判定列和 unique 索引能点查，其中 OWNER 的 `owner` 默认是 `"caller"`；其余索引客户端都
+        不能查，`id` 也不能做区间查询。声明会覆盖默认值。不允许的查询回 None、连接不断开，
+        服务端打警告。字段必须已经建了索引（不会顺带建），不能是 hidden 的，`"caller"` 只能
+        用在整数字段上。它只是订阅入口的访问规则，不进 schema，改动不用跑 `hetu upgrade`。
+        RLS 组件上给别的索引开 `"range"` 也允许，但那样的查询是先查后筛：别人的行照样占
+        limit 的名额。要按别的字段排自己的行，用按判定列分组的复合索引。
+
+        How clients may query this index in subscriptions (server code is not
+        restricted): `"point"` allows point queries, `"range"` point and range
+        queries (rows capped by `MAX_RANGE_LIMIT`), `"caller"` point queries whose
+        value equals the logged-in user id. By default only `id`, plus the judgment
+        column and unique indexes of RLS components with an `eq` check, allow point
+        queries (`owner` of OWNER components defaults to `"caller"`); other indexes
+        are closed and `id` never allows range queries. A declaration overrides the
+        default. Disallowed queries get None, the connection stays open and the
+        server logs a warning. The field must already be indexed and cannot be
+        hidden; `"caller"` needs an integer field. Not part of the schema: changing
+        it needs no `hetu upgrade`.
 
     Returns
     -------
@@ -203,9 +241,10 @@ def property_field(
       否则 `row.size` 读到的是 numpy 的属性而不是字段值；
     - `default` 与 `dtype` 是否兼容；
     - `dtype` 是否可用于 NumPy structured array；
-    - `unique/index/point_sub/hidden/groupby/commit_seq` 组合是否合法。
+    - `unique/index/point_sub/hidden/groupby/commit_seq/client_query` 组合是否合法。
     """
     groupby = (groupby,) if isinstance(groupby, str) else tuple(groupby)
+    # client_query 不参与推导：它只是访问规则，跟着它建索引的话改它就会改掉索引、要迁移
     if index is None:
         index = unique or point_sub or bool(groupby) or commit_seq
     return Property(
@@ -217,6 +256,7 @@ def property_field(
         hidden=hidden,
         groupby=groupby,
         commit_seq=commit_seq,
+        client_query=client_query,
     )
 
 
@@ -238,6 +278,10 @@ class BaseComponent:
     point_subs_: frozenset[str] = frozenset()  # 支持高效点订阅的索引，commit 发值频道
     # 不发给客户端的字段：内部版本号 _version，加上声明了 hidden 的属性
     hidden_fields_: tuple[str, ...] = ("_version",)
+    # 客户端订阅能怎么按各索引查（索引名 → "point" / "range" / "caller"），不在里面的索引客户端
+    # 不能查。不进 schema：define_component 按默认值和 client_query 声明算好，duplicate 从主组件
+    # 拷过去；按 schema 重建的组件类（迁移、headless）只有 id 能点查，它们不服务客户端订阅
+    client_queries_: Mapping[str, str] = MappingProxyType({"id": "point"})
     # ------------------------------内部变量-------------------------------
     dtypes: np.dtype  # np structured dtype
     """组件的numpy格式的dtype信息"""
@@ -452,6 +496,8 @@ class BaseComponent:
             return instances[suffix]
 
         new_cls = BaseComponent.load_json(cls.json_, suffix)
+        # client_query 不在 schema 里，load_json 拿不到，从主组件拷
+        new_cls.client_queries_ = cls.client_queries_
         instances[suffix] = new_cls
         new_cls.master_ = cls
         return new_cls
@@ -605,14 +651,17 @@ def define_component(
 
     Notes
     -----
-    `property_field(default, unique, index, dtype, point_sub, hidden, groupby, commit_seq)` 是Component的属性定义，可定义默认值和数据类型。
+    `property_field(default, unique, index, dtype, point_sub, hidden, groupby, commit_seq, client_query)` 是Component的属性定义，可定义默认值和数据类型。
         - `index` 表示此属性开启索引；
         - `unique` 表示属性值必须唯一，启动此项默认会同时打开index；
         - `point_sub` 表示此索引支持高效点订阅，启动此项默认会同时打开index；
         - `hidden` 表示此属性对客户端隐藏：订阅推送不带它，客户端也不能按它查询；
         - `groupby` 表示建复合索引：按分组列分组、组内按此属性排序，启动此项默认会同时打开index；
         - `commit_seq` 表示提交序号列：提交成功时由提交脚本按组从 1 连续发号，用户不能写，
-          事务里 insert 之后、提交之前是 0，按这个索引查不到这些行，启动此项默认会同时打开index。
+          事务里 insert 之后、提交之前是 0，按这个索引查不到这些行，启动此项默认会同时打开index；
+        - `client_query` 表示客户端订阅能怎么按此索引查（`"point"` / `"range"` / `"caller"`）。
+          默认只有 id，以及判定为相等的 RLS 组件的判定列和 unique 索引能点查，其余索引客户端
+          不能查。
 
     .. warning:: ⚠️ 警告：索引会降低全表性能，请控制数量。其中unique索引降低的更多。
 
@@ -914,6 +963,78 @@ def define_component(
                     ).format(cname=cname, fname=fname)
                 )
 
+    def _hidden_index(properties: dict[str, Property], fname: str) -> bool:
+        """这个索引客户端按它查会被拒（_hidden_query）：字段本身或它的分组列是 hidden 的"""
+        prop = properties[fname]
+        return prop.hidden or any(properties[col].hidden for col in prop.groupby)
+
+    def _client_query_define_check(cname: str, properties: dict[str, Property]):
+        """
+        client_query 声明的检查，在所有字段都经过 _normalize_prop、_groupby_define_check 之后做：
+        index 已按 unique / point_sub / groupby / commit_seq 补齐，分组列都已核过。用 raise 而不是
+        断言，-O 下也要拦住
+        """
+        for fname, prop in properties.items():
+            query = prop.client_query
+            if query is None:
+                continue
+            if query not in CLIENT_QUERIES:
+                raise ValueError(
+                    _(
+                        '{cname}.{fname}属性定义出错，client_query只能是"point"、"range"、'
+                        '"caller"，不能是{query}'
+                    ).format(cname=cname, fname=fname, query=repr(query))
+                )
+            # 不顺带建索引：client_query 只是访问规则，跟着它建索引的话改它就会改掉索引、要迁移
+            if not prop.index:
+                raise ValueError(
+                    _(
+                        "{cname}.{fname}属性定义出错，设置了client_query的字段要有索引，"
+                        "请同时设置index=True（client_query不会顺带建索引）"
+                    ).format(cname=cname, fname=fname)
+                )
+            if _hidden_index(properties, fname):
+                raise ValueError(
+                    _(
+                        "{cname}.{fname}属性定义出错，hidden属性（或分组列里有hidden属性的"
+                        "复合索引）不能设置client_query：客户端不能按hidden属性订阅"
+                    ).format(cname=cname, fname=fname)
+                )
+            if query == "caller" and np.dtype(prop.dtype).kind not in "iu":
+                raise ValueError(
+                    _(
+                        '{cname}.{fname}属性定义出错，client_query="caller"只能用在整数'
+                        "字段上：它要和登录的用户id（ctx.caller）比较"
+                    ).format(cname=cname, fname=fname)
+                )
+
+    def _client_queries(properties: dict[str, Property]) -> dict[str, str]:
+        """
+        客户端订阅能怎么按各索引查（client_queries_）：先填默认值，再用 client_query 声明覆盖。
+        默认只有 id，以及判定为相等（eq）的 RLS 组件的判定列和 unique 索引能点查：判定列定死成
+        一个值时结果要么全看得见、要么全看不见，unique 点查最多一行，都不会混进看不见的行。
+        OWNER 的 owner 默认只能查自己：查别人的本来只能拿到空。判定不是相等的 RLS 组件看得见的
+        行分布在很多个判定值上，挨个点查就能列出来，只默认开 id。hidden 的索引不默认开放（按它查
+        会先被 _hidden_query 拒绝）。要在 OWNER 的 rls_compare 补上之后调
+        """
+        queries = {"id": "point"}
+        if (
+            permission in (Permission.OWNER, Permission.RLS)
+            and rls_compare is not None
+            and rls_compare[0] == "eq"
+        ):
+            for fname, prop in properties.items():
+                if prop.unique and not _hidden_index(properties, fname):
+                    queries[fname] = "point"
+            col = rls_compare[1]
+            judge = properties.get(col)  # 缺列由 _rls_define_check 报错，-O 下它是断言
+            if judge is not None and judge.index and not _hidden_index(properties, col):
+                queries[col] = "caller" if permission == Permission.OWNER else "point"
+        for fname, prop in properties.items():
+            if prop.client_query is not None:
+                queries[fname] = prop.client_query
+        return queries
+
     def warp(cls):
         # class名合法性检测
         if csharp_keyword.iskeyword(cls.__name__):
@@ -951,6 +1072,7 @@ def define_component(
         )
         _groupby_define_check(cls.__name__, properties)
         _commit_seq_define_check(cls.__name__, properties)
+        _client_query_define_check(cls.__name__, properties)
 
         # 添加保留键，如果冲突，报错
         assert "id" not in properties, _(
@@ -985,6 +1107,8 @@ def define_component(
         if permission == Permission.OWNER:
             # 修改闭包外的变量rls_compare
             rls_compare = ("eq", "owner", "caller")
+        # 要从这里的 properties 读声明：load_json 按 schema 重建的 Property 上没有 client_query
+        client_queries = _client_queries(properties)
 
         # 生成json格式，并通过json加载到class中
         json_str = BaseComponent.make_json(
@@ -999,6 +1123,7 @@ def define_component(
             table_sub,
         )
         cls.load_json(json_str)
+        cls.client_queries_ = MappingProxyType(client_queries)
 
         # 把class加入到总集中
         ComponentDefines().add_component(namespace, cls, force)

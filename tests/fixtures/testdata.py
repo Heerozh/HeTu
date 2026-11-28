@@ -16,16 +16,28 @@ def def_item():
     global Item
 
     # 订阅测试的主力组件：整表订阅、owner/name/used 上的点查询都在用，所以声明了
-    # table_sub 与 point_sub；model、time 故意不声明（未声明时的行为也要覆盖到）
+    # table_sub 与 point_sub；model、time 故意不声明（未声明时的行为也要覆盖到）。
+    # 用例要覆盖客户端的各种查法（含 RLS 先查后筛），索引都开放 client_query="range"；
+    # 默认开放的规则在 test_client_query.py 里测
     @define_component(namespace="pytest", permission=Permission.OWNER, table_sub=True)
     class Item(BaseComponent):
-        owner: np.int64 = property_field(0, unique=False, index=True, point_sub=True)
-        model: np.float32 = property_field(0, unique=False, index=True)
+        owner: np.int64 = property_field(
+            0, unique=False, index=True, point_sub=True, client_query="range"
+        )
+        model: np.float32 = property_field(
+            0, unique=False, index=True, client_query="range"
+        )
         qty: np.int16 = property_field(1, unique=False, index=False)
         level: np.int8 = property_field(1, unique=False, index=False)
-        time: np.int64 = property_field(0, unique=True, index=True)
-        name: "U8" = property_field("", unique=True, index=True, point_sub=True)  # type: ignore  # noqa
-        used: bool = property_field(False, unique=False, index=True, point_sub=True)
+        time: np.int64 = property_field(
+            0, unique=True, index=True, client_query="range"
+        )
+        name: "U8" = property_field(  # type: ignore  # noqa
+            "", unique=True, index=True, point_sub=True, client_query="range"
+        )
+        used: bool = property_field(
+            False, unique=False, index=True, point_sub=True, client_query="range"
+        )
 
     return Item
 
@@ -43,8 +55,11 @@ def def_rls_test():
         rls_compare=("eq", "friend", "caller"),
     )
     class RLSTest(BaseComponent):
-        # 点查询 owner=x 在用；故意不声明 table_sub（整表订阅被拒的用例用它）
-        owner: np.int64 = property_field(0, unique=False, index=True, point_sub=True)
+        # 点查询 owner=x 在用；故意不声明 table_sub（整表订阅被拒的用例用它）。owner 不是判定列，
+        # 客户端要按它查得开放
+        owner: np.int64 = property_field(
+            0, unique=False, index=True, point_sub=True, client_query="range"
+        )
         friend: np.int8 = property_field(1, unique=False, index=False)
 
     return RLSTest

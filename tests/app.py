@@ -39,7 +39,8 @@ async def login(ctx: hetu.SystemContext, user_id, kick_logged_in=True):
 
 @hetu.define_component(namespace="pytest", force=True, permission=hetu.Permission.OWNER)
 class RLSComp(hetu.BaseComponent):
-    owner: np.int64 = hetu.property_field(0, unique=True)
+    # 客户端测试（含 SDK）要在 OWNER 表上做区间查询、只拿到自己的行，开放 range
+    owner: np.int64 = hetu.property_field(0, unique=True, client_query="range")
     value: np.int32 = hetu.property_field(100)
 
 
@@ -188,8 +189,8 @@ async def get_rls_value_unsafe(ctx: hetu.SystemContext):
 
 @hetu.define_component(namespace="pytest", force=True)
 class IndexComp1(hetu.BaseComponent):
-    owner: np.int64 = hetu.property_field(0, unique=True)
-    value: float = hetu.property_field(0, index=True)
+    owner: np.int64 = hetu.property_field(0, unique=True, client_query="range")
+    value: float = hetu.property_field(0, index=True, client_query="range")
 
 
 @hetu.define_component(namespace="pytest", force=True)
@@ -205,7 +206,7 @@ class IndexComp2(hetu.BaseComponent):
     namespace="pytest", force=True, permission=hetu.Permission.EVERYBODY, table_sub=True
 )
 class PublicNames(hetu.BaseComponent):
-    owner: np.int64 = hetu.property_field(0, unique=True)
+    owner: np.int64 = hetu.property_field(0, unique=True, client_query="range")
     name: str = hetu.property_field("", dtype="U16")
 
 

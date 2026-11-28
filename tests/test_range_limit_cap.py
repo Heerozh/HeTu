@@ -34,7 +34,7 @@ import numpy as np
     namespace="{ns}", force=True, permission=hetu.Permission.EVERYBODY
 )
 class Score(hetu.BaseComponent):
-    owner: np.int64 = hetu.property_field(0, index=True)
+    owner: np.int64 = hetu.property_field(0, index=True, client_query="range")
 
 
 @hetu.define_system(namespace="{ns}", components=(Score,), force=True)

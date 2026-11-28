@@ -2226,6 +2226,68 @@ class SubscriptionBroker:
         )
         return True
 
+    @classmethod
+    def _disallowed_query(
+        cls,
+        table_ref: TableReference,
+        ctx: Context,
+        index_name: str,
+        left: Any,
+        right: Any,
+        is_get: bool,
+    ) -> bool:
+        """
+        客户端查询白名单（组件的 `client_queries_`，见 `property_field` 的 `client_query`）：这个
+        索引没开放这种查法时警告并返回 True，客户端拿到的和没有数据一样。admin 不受限。在参数
+        校验之后调：index_name 已确认是索引；left / right 是 get 按字面比较的值（`literal_bound_`
+        之后）或 range 的边界。get 一律算点查（按字面比较，最多一行）；range 是不是点查和
+        point_sub 同一个判定（`point_query_value_`）。设计稿 2026-11-29-client-query-allowlist
+        """
+        if ctx.is_admin():
+            return False
+        comp_cls = table_ref.comp_cls
+        allowed = comp_cls.client_queries_.get(index_name)
+        point = BackendClient.point_query_value_(
+            comp_cls.dtype_map_[index_name], left, right
+        )
+        is_point = is_get or point is not None
+        match allowed:
+            case "range":
+                return False
+            case "point" if is_point:
+                return False
+            case "caller" if point is not None and ctx.caller and point == ctx.caller:
+                return False
+        # 服务端打警告、写明怎么改，客户端不通知：回复和没有数据一样
+        if index_name == "id":
+            hint = _(
+                "id 只能点查；按时间取最新的行请用带索引的时间戳字段，"
+                '并声明 client_query="range"'
+            )
+        elif allowed is None:
+            hint = _(
+                '客户端不能按它查询，需要的话在 property_field 里声明 client_query="{query}"'
+            ).format(query="point" if is_point else "range")
+        elif allowed == "point":
+            hint = _(
+                '只开放了点查（client_query="point"），要区间查询请声明 client_query="range"'
+            )
+        else:
+            hint = _('只能点查自己（client_query="caller"），值要等于登录的用户 id')
+        logger.warning(
+            _(
+                "⚠️ [📡Subscription] 不允许客户端这样查询 {comp_name}.{index_name}（{shape}）："
+                "{hint}，caller：{caller}"
+            ).format(
+                comp_name=table_ref.comp_name,
+                index_name=index_name,
+                shape=_("点查") if is_point else _("区间查询"),
+                hint=hint,
+                caller=ctx.caller,
+            )
+        )
+        return True
+
     @staticmethod
     def _share_key(
         table_ref: TableReference, ctx: Context, query: tuple
@@ -2339,6 +2401,14 @@ class SubscriptionBroker:
         对象、不要拿它覆盖本地数据（官方 SDK 就是这样）。按 id 重复订阅客户端应该自己拦住；
         按非 id 索引订阅事先不知道会落到哪一行，落到已订阅的行是正常情况。
 
+        按 id 总是可以查；按别的索引查，要这个索引对客户端开放了点查（组件的 `client_queries_`，
+        见 `property_field` 的 `client_query`），否则回 (None, None)、服务端打警告，不读库。
+        admin 不受限。
+        `id` can always be queried; other indexes must allow client point queries (the
+        component's `client_queries_`, see `client_query` of `property_field`),
+        otherwise (None, None) is returned with a server warning. Admins are not
+        restricted.
+
         推送是尽力而为的最终一致：约 99% 的情况收到最新数据，Redis 压力过大时可能残留旧数据
         直到该行下次变更（见类说明）。
         Best-effort, eventually consistent: ~99% of the time the latest data arrives; stale
@@ -2347,9 +2417,10 @@ class SubscriptionBroker:
         Returns
         --------
         sub_id: str | None
-            订阅id，后续通过该id获取更新。如果未查询到数据，或rls不符，返回None。
+            订阅id，后续通过该id获取更新。如果未查询到数据、rls不符，或这个索引不允许客户端
+            点查，返回None。
         row: dict | None
-            订阅的行数据。如果未查询到数据，或rls不符，返回None。
+            订阅的行数据。如果未查询到数据、rls不符，或这个索引不允许客户端点查，返回None。
 
         See Also
         --------
@@ -2396,10 +2467,18 @@ class SubscriptionBroker:
         else:
             # 和 repo.get 一样按字面比较：字符串开头的 ( / [ 不是区间标记，"[GM]Bob" 不会订到
             # "GM]Bob" 那一行
+            bound = literal_bound_(query_value)
+            # 先校验参数（索引存在、值与分组值合法，不合法照旧抛错断开），再看这个索引开没开放
+            # 客户端点查：被拒的不读库
+            servant.check_range_(
+                table_ref, index_name, bound, None, 1, False, group=group
+            )
+            if self._disallowed_query(table_ref, ctx, index_name, bound, None, True):
+                return self._settled(None, None)
             ids = await servant.range(
                 table_ref,
                 index_name,
-                literal_bound_(query_value),
+                bound,
                 limit=1,
                 row_format=RowFormat.ID_LIST,
                 group=group,
@@ -2558,6 +2637,17 @@ class SubscriptionBroker:
         otherwise ValueError is raised and the server closes the connection.
         Component权限是RLS时，查询后再根据权限筛选，limit为筛选前的行数，可能会获得少于limit行数据。
 
+        客户端能怎么查由组件的 `client_queries_` 决定（见 `property_field` 的 `client_query`）：
+        索引没开放、只开放了点查却做区间查询、`"caller"` 查的不是自己时，回 (None, [])、服务端
+        打警告，不登记、不读库。默认只有 id，以及判定为相等的 RLS 组件的判定列和 unique 索引能
+        点查；id 不能做区间查询。admin 不受限。
+        How clients may query is decided by the component's `client_queries_` (see
+        `client_query` of `property_field`); a query the index does not allow returns
+        (None, []) with a server warning, without registering or reading. By default
+        only `id`, plus the judgment column and unique indexes of RLS components with an
+        `eq` check, allow point queries; `id` never allows ranges. Admins are not
+        restricted.
+
         Notes
         -----
         RLS 权限的得失：
@@ -2592,8 +2682,8 @@ class SubscriptionBroker:
         Returns
         --------
         sub_id: str | None
-            订阅id，后续通过该id获取更新。如果无整表权限，返回None。
-            如果force为False，未查询到数据时，也会返回None。
+            订阅id，后续通过该id获取更新。如果无整表权限，或这个索引不允许客户端这样查，
+            返回None。如果force为False，未查询到数据时，也会返回None。
         rows: list[dict[str, Any]]
             订阅的多行数据，如果未查询到数据，返回空列表。
 
@@ -2655,6 +2745,9 @@ class SubscriptionBroker:
                     "收到：{limit}"
                 ).format(max_limit=self._max_range_limit, limit=limit)
             )
+        # 这个索引有没有开放这种查法（客户端查询白名单），参数校验过了才判：要用规范化后的值
+        if self._disallowed_query(table_ref, ctx, index_name, left, right, False):
+            return self._settled(None, [])
         group = group or None  # {} 与 None 是同一个查询
 
         sub_id = self.make_query_id_(
