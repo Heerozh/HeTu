@@ -1,7 +1,7 @@
 # Unity SDK 多会话：一个进程里开多条逻辑连接 — 设计稿
 
 - 日期：2026-11-29
-- 状态：已实现（实现记录见 §19）；PlayMode 用例与 Unity 2022.3 / WebGL 还没跑
+- 状态：已实现（实现记录见 §19）；Unity 2022.3 / WebGL 还没测
 - 分支：`feat/sdk-multi-session`（从 origin/dev `b4c41217` 拉）
 - 影响范围：
   - C# SDK 运行时：`HeTu/SessionClient.cs`、`HeTu/SessionClientBase.cs`、`HeTu/ClientBase.cs`、
@@ -608,6 +608,15 @@ URL / 凭据重试也没用，所以 SDK 不会去试"那句改成：SDK 不重�
   Unity 文档没写 `WaitForSecondsAsync` 按不按缩放时间，`UniTask.Delay` 的 `ignoreTimeScale` 默认是 false），
   结果写进本节，行为变化写进 §14。
 
+验证结果（2026-11-29，ssw_re_client，Unity 6000.7.0b11，临时 PlayMode 用例，跑完已删）：timeScale = 0 时
+`Awaitable.WaitForSecondsAsync(0.2)` 过了 0.5 秒真实时间没有触发，timeScale 恢复后 1 秒内触发 — 按缩放时间走。
+2022.3 的 `UniTask.Delay(delay)` 按它的默认值（`ignoreTimeScale = false`）同样按缩放时间走（没在 2022.3 上实测）。
+所以今天 timeScale 不是 1 时，会话的所有计时（重连退避、请求超时、首次连接的 `connectTimeout`）跟着缩放：暂停菜单
+设成 0 就全部停住，快进时提前到点、慢动作时推后。新实现一律按真实帧时间走。
+
+后台没有实测：缩放时间在主循环停下时不走，回前台第一帧的 `Time.deltaTime` 又被 `Time.maximumDeltaTime`（默认
+1/3 秒）截住，推断今天后台时也不计时，和新实现一致。
+
 ## 14. 行为变化汇总
 
 仓库里没有 CHANGELOG 文件（`package.json` 的 `changelogUrl` 指向网站），以下写进网站的发布说明：
@@ -628,7 +637,8 @@ URL / 凭据重试也没用，所以 SDK 不会去试"那句改成：SDK 不重�
    发出调用之后执行的 `SystemLocalCallbacks` 抛异常只记日志、不往外抛（§8.3、§19）。
 10. 接 Unity 控制台时不再覆盖用户先设好的 logger；`LoggerInspectorTraceDispatcher` 的输出多了连接名（§12）。
 11. `BaseSubscription.IsDisposed` 公开（§9.4）。
-12. 计时不受 timeScale 影响、后台时停止计时（今天的行为以 §13 的验证结果为准）（§13）。
+12. 计时不受 timeScale 影响：今天按缩放时间走（§13 实测），暂停菜单把 timeScale 设成 0 时重连退避、请求超时、
+    `connectTimeout` 全部停住，快进 / 慢动作时跟着变快变慢；现在一律按真实帧时间。后台时停止计时，推断和今天一致（§13）。
 13. new 出来的会话在退出 Play / 应用退出时自动 Dispose（§4.3）。
 14. Inspector 里会出现探活请求（§6.2）。
 15. 签名变了的 `Connect`、`Watch*` 和构造函数二进制不兼容。SDK 是 UPM 源码包，用户工程会重新编译，源码层面兼容；
@@ -831,10 +841,11 @@ PlayMode，以及只能在 Unity 里编译的（`Tests/HeTu/`）：
 - §4.1：`new HeTuSessionClient(null)` 在测试程序集里和 internal 的 `(HeTuSessionClientBase)` 构造函数有歧义，用户
   看不到 internal 构造函数，不受影响。
 
+PlayMode（2026-11-29，ssw_re_client，Unity 6000.7.0b11）：整个 PlayMode 程序集 51 条全过，含 `SessionTimersTest`、
+`SessionClientFacadeTest` 的新用例，以及连测试服（`tests/app.py`，SQLite）的 `HeTuClientTest`、`ReconnectRaceTest`。
+§13 的现状另用一条临时用例测了（结果见 §13，跑完已删）。
+
 还没验证的：
 
-- PlayMode 用例（`SessionTimersTest`、`SessionClientFacadeTest` 的新用例）只在 Unity 里编译过，进 Play 模式会打断
-  编辑器，等需求方同意再跑。§13 的"今天的计时是否受 timeScale 影响"也要靠 `SessionTimersTest` 在改动前的版本上
-  跑一次才能确认；新实现的语义由该用例保证。
 - Unity 2022.3 + UniTask 的 `#else` 分支、WebGL 构建：本机没有 2022.3 工程，以后一起测。
 - 两个会话同时连真服务器的集成用例（§16）还没写。
