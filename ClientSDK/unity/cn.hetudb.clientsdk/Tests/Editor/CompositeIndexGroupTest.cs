@@ -229,6 +229,24 @@ namespace Tests.HeTu
             Assert.AreEqual(0, client.CountSent("sub"));
         }
 
+        // 与 group 一样是入口检查：limit 越界时服务端按非法操作以 4002 断开（终态、不重连），
+        // limit < 1 在入口当场抛、不发帧。上限是服务端的 MAX_RANGE_LIMIT，客户端不知道，由服务端判
+        [TestCase(0)]
+        [TestCase(-1)]
+        [TestCase(int.MinValue)]
+        public void WatchRange_NonPositiveLimit_ThrowsWithoutSending(int limit)
+        {
+            var client = FrameClient.Connected();
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                client.WatchRangeSync<DictComponent>("level", 10L, 20L, limit,
+                    (_, _, _) => Assert.Fail("不该回调"), componentName: "Item"));
+            Assert.AreEqual(0, client.CountSent("sub"));
+
+            client.WatchRangeSync<DictComponent>("level", 10L, 20L, 1, (_, _, _) => { },
+                componentName: "Item");
+            Assert.AreEqual(1, client.CountSent("sub"));
+        }
+
         [Test]
         public void IdIndexWithGroup_Throws()
         {

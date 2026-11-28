@@ -399,6 +399,8 @@ namespace HeTu
         /// <summary>
         ///     订阅组件的索引数据。`index`是开启了索引的属性名，`left`和`right`为索引范围，
         ///     `limit`为返回数量，`desc`为是否降序，`force`为未查询到数据时是否也强制订阅。
+        ///     `limit`要在 1 到服务端的 MAX_RANGE_LIMIT（默认 200）之间：小于 1 抛
+        ///     <see cref="ArgumentOutOfRangeException" />，超过上限服务端以 4002 断开连接。
         ///     `index`是复合索引（服务端`property_field(groupby=...)`）时，用`group`给出全部分组列
         ///     的值，例如 level 按 zone 分组时，订阅 zone=3 里 level 在 [10, 20] 的行：
         ///     `WatchRange&lt;Item&gt;("level", 10, 20, 100,
@@ -495,7 +497,9 @@ namespace HeTu
         /// <param name="index">索引字段名。</param>
         /// <param name="left">范围左边界。</param>
         /// <param name="right">范围右边界。</param>
-        /// <param name="limit">返回条数上限。</param>
+        /// <param name="limit">
+        ///     返回条数上限，1 到服务端的 MAX_RANGE_LIMIT（默认 200），见 WatchRange&lt;T&gt;。
+        /// </param>
         /// <param name="desc">是否降序。</param>
         /// <param name="force">未命中时是否保持订阅。</param>
         /// <param name="group">复合索引的分组值 {分组列: 值}，单列索引不给，见 WatchRange&lt;T&gt;。</param>

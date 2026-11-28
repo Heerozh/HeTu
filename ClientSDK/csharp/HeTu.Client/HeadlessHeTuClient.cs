@@ -150,6 +150,8 @@ namespace HeTu
         }
 
         /// <summary>范围订阅，见 HeTuClientBase.WatchRangeSync。
+        /// limit 要在 1 到服务端的 MAX_RANGE_LIMIT（默认 200）之间，小于 1 时在调用方线程上当场抛
+        /// <see cref="ArgumentOutOfRangeException" />，超过上限服务端以 4002 断开连接。
         /// group 是复合索引的分组值 {分组列: 值}（单列索引不给），不合法时在调用方线程上当场抛
         /// <see cref="ArgumentException" />。</summary>
         /// <remarks>
@@ -161,7 +163,9 @@ namespace HeTu
             IReadOnlyDictionary<string, object> group = null)
             where T : IBaseComponent
         {
-            // 在调用方线程上检查、拷贝：投到泵线程之后，调用方可能马上就改字典
+            // 在调用方线程上检查、拷贝：投到泵线程之后，调用方可能马上就改字典；在泵上抛出只会记日志，
+            // Task 永远挂着
+            CheckLimit(limit);
             var groupCopy = CopyGroup(index, group);
             var tcs = new TaskCompletionSource<IndexSubscription<T>>(TaskCreationOptions.RunContinuationsAsynchronously);
             _pump.Post(() => WatchRangeSync<T>(index, left, right, limit, (sub, cancel, ex) =>

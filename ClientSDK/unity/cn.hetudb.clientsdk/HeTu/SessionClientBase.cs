@@ -515,6 +515,7 @@ namespace HeTu
             where T : IBaseComponent
         {
             ThrowIfClosed();
+            HeTuClientBase.CheckLimit(limit);
             var groupCopy = HeTuClientBase.CopyGroup(index, group);
             componentName ??= typeof(T).Name;
             var creationTrace = HeTuClientBase.CaptureCreationTrace();

@@ -354,6 +354,11 @@ namespace HeTu
         ///     above ~100 ms), stale data may remain until the row changes again.
         ///     Make strongly consistent decisions in a server System.
         /// </remarks>
+        /// <param name="limit">
+        ///     返回条数上限，1 到服务端的 MAX_RANGE_LIMIT（默认 200）。小于 1 时当场抛
+        ///     <see cref="ArgumentOutOfRangeException" />、不排队；超过上限服务端以 4002
+        ///     断开，会话进入终态。
+        /// </param>
         /// <param name="group">
         ///     复合索引的分组值 {分组列: 值}（单列索引不给），见 <c>HeTuClient.WatchRange</c>。
         ///     不合法时当场抛 <see cref="ArgumentException" />。重连恢复带着订阅时的 group。

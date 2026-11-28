@@ -128,6 +128,16 @@ namespace HeTu.Client.Tests
                 "id", 7L, "Item", new Dictionary<string, object> { ["zone"] = 3 }));
         }
 
+        // limit < 1 同样在调用方线程上当场抛，不投到泵线程（服务端会以 4002 断开）
+        [TestCase(0)]
+        [TestCase(-1)]
+        public void WatchRangeWithNonPositiveLimit_ThrowsOnCallerThread(int limit)
+        {
+            using var c = new HeadlessHeTuClient();
+            Assert.Throws<ArgumentOutOfRangeException>(() => c.WatchRange<DictComponent>(
+                "level", 10L, 20L, limit, componentName: "Item"));
+        }
+
         // group 在调用方线程上就拷贝好：动作投到泵线程之后，调用方马上改字典也不影响发出的请求和
         // 重连恢复用的参数
         [Test]
