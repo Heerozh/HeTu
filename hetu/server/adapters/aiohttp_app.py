@@ -281,7 +281,9 @@ class AiohttpWsConnection:
         if self._failed:
             return
         self._failed = True
-        self.close_code = code
+        if not self._closed:
+            # 对端先断开的（recv / send 已经发现了）不记：那是客户端断的，之后本端再 fail 只是收尾
+            self.close_code = code
         self._mark_closed()
         # ws 已经关了（对端关的、心跳超时直接关了 transport）也要挂 abort 兜底：transport.close() 会一直
         # 等着把写缓冲发完

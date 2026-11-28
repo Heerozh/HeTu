@@ -254,6 +254,49 @@ async def test_recv_send_and_fail(monkeypatch):
     assert rcvd is not None and rcvd.code == 4001
 
 
+async def test_close_code_is_the_first_fail(monkeypatch):
+    """
+    close_code 是本端第一次 fail 用的码，没 fail 过是 None，再 fail 不覆盖。按 IP 的短连接限制靠它认出关服
+    （1001）断开的连接，这一行坏了的话关服时断开的玩家都会被扣额度
+    """
+    codes: list[int | None] = []
+
+    async def body(conn):
+        codes.append(conn.close_code)
+        conn.fail(1001, "")
+        conn.fail(1011, "internal error")
+        codes.append(conn.close_code)
+
+    async with (
+        _hetu_app(monkeypatch, body) as (url, _server),
+        connect(url) as ws,
+    ):
+        with pytest.raises(ConnectionClosedOK):
+            await ws.recv()
+    assert codes == [None, 1001]
+
+
+@pytest.mark.parametrize("how", ["close", "abort"])
+async def test_close_code_stays_none_when_peer_closed_first(monkeypatch, how):
+    """对端先断开（已经发现了），之后本端再 fail 只是收尾：close_code 还是 None，算对端断开的"""
+    codes: list[int | None] = []
+
+    async def body(conn):
+        with pytest.raises(ConnectionClosed):
+            await conn.recv()
+        conn.fail(1001, "")
+        codes.append(conn.close_code)
+
+    async with _hetu_app(monkeypatch, body) as (url, _server):
+        ws = await connect(url)
+        if how == "close":
+            await ws.close()
+        else:
+            ws.transport.abort()
+        assert await _wait_for(lambda: bool(codes), 2)
+    assert codes == [None]
+
+
 @pytest.mark.parametrize("how", ["close", "abort"])
 async def test_peer_disconnect_is_not_protocol_error(monkeypatch, how):
     """对端正常关闭、直接断开 TCP：recv 抛 ConnectionClosed，不算协议错误"""

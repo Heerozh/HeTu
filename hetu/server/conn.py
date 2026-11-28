@@ -63,8 +63,8 @@ class WsConnection(Protocol):
     """框架的原始请求，放进 ctx.request（unsafe）"""
     close_code: int | None
     """
-    本端第一次 `fail` 用的 close 码；还没 fail 过（对端先断开、断网，或者还开着）是 None。按 IP 的短连接
-    限制据此区分服务器自己断开的连接（hetu/server/admission.py）
+    本端先断开时第一次 `fail` 用的 close 码。还没 fail 过（还开着），或者 fail 之前已经发现对端断开了（对端关的、
+    断网），是 None。按 IP 的短连接限制据此认出关服断开的连接（hetu/server/admission.py）
     """
 
     async def recv(self, timeout: float | None = None) -> str | bytes | None: ...
