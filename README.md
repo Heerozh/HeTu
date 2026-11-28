@@ -53,6 +53,8 @@ A simple chat room. Server code:
 class ChatMessage(hetu.BaseComponent):
     owner: np.int64 = hetu.property_field(0, index=True)
     text: str = hetu.property_field("", dtype="U256")
+    # client_query: clients may range-query by it (by default only id point queries)
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
 
 
 # Define a System: clients call it via RPC; it can run game logic or write to the database
@@ -64,6 +66,7 @@ async def user_chat(ctx: hetu.SystemContext, text: str):
     row = ChatMessage.new_row()
     row.owner = ctx.caller
     row.text = text
+    row.created_at_ms = int(time.time() * 1000)
     await ctx.repo[ChatMessage].insert(row)
 ```
 
@@ -82,9 +85,9 @@ _composerSend.clicked += () => {
 // Chat list: subscribe to server pushes and update the UI automatically
 _messageList.itemsSource = _messages;
 
-// Latest 1024 messages (desc: a larger snowflake id is newer)
+// Latest 200 messages (desc: newest created_at_ms first)
 var messageSub = await HeTuClient.Instance.WatchRange<ChatMessage>(
-    "id", 0, long.MaxValue, 1024, desc: true);
+    "created_at_ms", 0, long.MaxValue, 200, desc: true);
 messageSub.AddTo(gameObject); // Bind to the lifetime: unsubscribes when the GameObject is destroyed
 messageSub.ObserveAdd()  // Listen for new messages; the initial rows are emitted first (newest to oldest)
     .Subscribe(msg =>
