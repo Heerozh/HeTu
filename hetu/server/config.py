@@ -11,6 +11,7 @@ HeTu 的服务器配置：读配置文件或命令行参数得到的 dict，可�
 HeTu server config: a dict with attribute access, independent of the web framework.
 """
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -81,6 +82,45 @@ def max_range_limit(config: Mapping[str, Any]) -> int:
             _("MAX_RANGE_LIMIT 必须是正整数，现在是 {value!r}").format(value=value)
         )
     return value
+
+
+def rate_limits(config: Mapping[str, Any], key: str) -> list[list[Any]]:
+    """
+    配置里的一组限流档位（`CLIENT_SEND_LIMITS`、`SERVER_SEND_LIMITS` 等）：列表，每项 `[n, t]` 是一个令牌桶，
+    最多攒 n 个、每秒补回 n/t 个（`hetu.common.token_bucket.TokenBuckets`）。n 是正整数，t 是正数（秒）。不写、
+    写成空列表或 null 都表示不限，返回 []。返回新的列表，每项都是新的 `[n, t]`；格式不对抛 ValueError。
+
+    Rate-limit tiers ``[[n, t], ...]`` from the config (a fresh copy); raises ValueError
+    if the value is malformed. A missing, empty or null value means no limit.
+    """
+    value = config.get(key, DEFAULTS.get(key))
+    if value is None:
+        return []
+    error = ValueError(
+        _(
+            "{key} 的格式不对：要是列表，每项 [n, t]，n 是正整数、t 是正数（秒），"
+            "现在是 {value!r}"
+        ).format(key=key, value=value)
+    )
+    if not isinstance(value, (list, tuple)):
+        raise error
+    tiers = []
+    for tier in value:
+        if not isinstance(tier, (list, tuple)) or len(tier) != 2:
+            raise error
+        n, t = tier
+        # bool 是 int 的子类，`true` 不能当成 1
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise error
+        # 令牌桶要算 n/t：t 为 0 会除零，无穷大、NaN 也算不出速率
+        if (
+            isinstance(t, bool)
+            or not isinstance(t, (int, float))
+            or not 0 < t < math.inf
+        ):
+            raise error
+        tiers.append([n, t])
+    return tiers
 
 
 class HeTuConfig(dict[str, Any]):

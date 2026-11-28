@@ -23,7 +23,7 @@ from ..endpoint.executor import EndpointExecutor
 from ..i18n import _
 from ..system.caller import SystemCaller
 from ..system.context import SystemContext
-from .config import max_range_limit
+from .config import max_range_limit, rate_limits
 from .conn import ConnectionClosed, Draining
 from .pipeline import ServerMessagePipeline
 from .receiver import PUSH_CLOSE, PUSH_DRAINED, client_handler, close_connection
@@ -169,10 +169,11 @@ async def serve_connection(
         request=conn.request,
         systems=None,  # type: ignore
     )
-    default_limits = []  # [[10, 1], [27, 5], [100, 50], [300, 300]]
+    # 收发频率上限（令牌桶，见 ConnectionFloodChecker）。每个连接一份新的列表：elevate 换档、System 里就地
+    # 改，都只影响本连接，不会改到配置里那一份
     context.configure(
-        client_limits=runtime.config.get("CLIENT_SEND_LIMITS", default_limits),
-        server_limits=runtime.config.get("SERVER_SEND_LIMITS", default_limits),
+        client_limits=rate_limits(runtime.config, "CLIENT_SEND_LIMITS"),
+        server_limits=rate_limits(runtime.config, "SERVER_SEND_LIMITS"),
         max_row_sub=runtime.config.get("MAX_ROW_SUBSCRIPTION", 1000),
         max_index_sub=runtime.config.get("MAX_INDEX_SUBSCRIPTION", 50),
         max_table_sub=runtime.config.get("MAX_TABLE_SUBSCRIPTION", 20),
@@ -312,7 +313,6 @@ async def serve_connection(
 
         # 删除当前长连接用不上的临时变量
         del namespace
-        del default_limits
     except connection.TooManyAnonymousConnections:
         # 同一 IP 的匿名连接太多，被拒：new_connection 已经记过警告，不再打堆栈
         close_connection(conn, connection.CLOSE_INTERNAL_ERROR)

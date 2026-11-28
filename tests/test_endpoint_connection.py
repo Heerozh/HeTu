@@ -550,67 +550,128 @@ async def test_endpoint_gm_permission(mod_test_app, tbl_mgr, new_ctx, caplog):
     assert check("ep_admin_only", caller=10, group="gm") is None
 
 
-# ============ 服务端发送限流（SERVER_SEND_LIMITS，防订阅攻击） ============
+# ============ 收发频率上限（CLIENT_SEND_LIMITS / SERVER_SEND_LIMITS） ============
+# 每档 [n, t] 是一个令牌桶：最多连发 n 条、每秒补回 n/t 条，算法本身见 test_flood_limits.py。这里测接线：档位
+# 现读 ctx 上的、收发两边各算各的、超限记警告
 
 
-def _send_limited_checker(monkeypatch, server_limits):
-    """造一个 t=1000 起算的 FloodChecker 和配了 server_limits 的 ctx；返回改时钟的函数"""
+def _flood_checker(client_limits=(), server_limits=()):
+    """造一个用假时钟（t=1000 起）的 FloodChecker 和配了档位的 ctx；返回改时钟的函数"""
     from fixtures.contexts import make_ctx
 
     clock = [1000.0]
-    monkeypatch.setattr(time, "time", lambda: clock[0])
     ctx = make_ctx()
-    ctx.configure([], server_limits, 0, 0)
+    ctx.configure(
+        [list(tier) for tier in client_limits],
+        [list(tier) for tier in server_limits],
+        0,
+        0,
+    )
 
     def set_time(t):
         clock[0] = t
 
-    return connection.ConnectionFloodChecker(), ctx, set_time
+    return connection.ConnectionFloodChecker(clock=lambda: clock[0]), ctx, set_time
 
 
-def test_send_limit_not_reached(monkeypatch):
-    """每层窗口内的发送数都没超过阈值：不断开"""
-    checker, ctx, set_time = _send_limited_checker(monkeypatch, [[10, 1], [30, 5]])
+def _recv_until_flood(checker, ctx, n_max=100_000) -> int:
+    """一条一条收，返回判为超限之前收了几条"""
+    for i in range(n_max):
+        checker.received()
+        if checker.recv_limit_reached(ctx, "test"):
+            return i
+    return n_max
+
+
+TEMPLATE_LIMITS = [[10, 1], [27, 5], [100, 50], [300, 300]]
+
+
+def test_send_limit_not_reached():
+    """每个桶都还有令牌：不断开"""
+    checker, ctx, set_time = _flood_checker(server_limits=[[10, 1], [30, 5]])
     checker.sent(10)
-    set_time(1000.5)
     assert checker.send_limit_reached(ctx, "test") is False
-    checker.sent(20)  # 共 30，1 秒层已过窗口，5 秒层刚好没超
-    set_time(1003)
+    # 1 秒后第一档补满 10 个，第二档补回 6 个、还剩 26 个
+    set_time(1001)
+    checker.sent(10)
     assert checker.send_limit_reached(ctx, "test") is False
 
 
-def test_send_limit_reached_in_any_tier(monkeypatch, caplog):
-    """任一层在其窗口内超过阈值就判定为订阅攻击，并记警告"""
-    checker, ctx, set_time = _send_limited_checker(monkeypatch, [[10, 1], [30, 5]])
+def test_send_limit_reached_in_any_tier(caplog):
+    """任何一档透支就判为订阅攻击，并记警告"""
+    checker, ctx, set_time = _flood_checker(server_limits=[[10, 1], [30, 5]])
     checker.sent(11)
-    set_time(1000.5)
     assert checker.send_limit_reached(ctx, "Websocket.push") is True
     assert "可能是订阅攻击" in caplog.text and "Websocket.push" in caplog.text
 
-    # 1 秒层的窗口过了，但 5 秒层也超了
-    checker, ctx, set_time = _send_limited_checker(monkeypatch, [[10, 1], [30, 5]])
-    checker.sent(31)
-    set_time(1003)
-    assert checker.send_limit_reached(ctx, "test") is True
-
-
-def test_send_limit_resets_after_last_window(monkeypatch):
-    """超过最后一层的窗口后计数清零、重新起算：长期低速发送不会累积触发"""
-    checker, ctx, set_time = _send_limited_checker(monkeypatch, [[10, 1], [30, 5]])
-    checker.sent(25)
-    set_time(1006)  # 超过最长的 5 秒窗口
-    assert checker.send_limit_reached(ctx, "test") is False
-
-    # 新窗口里只算新的发送数
+    # 每秒发 10 条：第一档每秒都补满，第二档每秒只补回 6 个，净亏 4 个，第 7 秒透支
+    checker, ctx, set_time = _flood_checker(server_limits=[[10, 1], [30, 5]])
+    for sec in range(6):
+        set_time(1000 + sec)
+        checker.sent(10)
+        assert checker.send_limit_reached(ctx, "test") is False
+    set_time(1006)
     checker.sent(10)
-    set_time(1006.5)
-    assert checker.send_limit_reached(ctx, "test") is False
-    checker.sent(1)
     assert checker.send_limit_reached(ctx, "test") is True
 
 
-def test_send_limit_disabled_without_limits(monkeypatch):
-    """没配 SERVER_SEND_LIMITS 时不限流"""
-    checker, ctx, _set_time = _send_limited_checker(monkeypatch, [])
+def test_recv_limit_reached_logs_flood(caplog):
+    checker, ctx, _set_time = _flood_checker(client_limits=[[10, 1]])
+    assert _recv_until_flood(checker, ctx) == 10
+    assert "可能是flood攻击" in caplog.text
+
+
+def test_quiet_connection_cannot_burst_past_first_tier():
+    """
+    设计稿 §1.1：以前的分档从周期开头累计，安静 51 秒后能一口气连发 300 条。现在任何时候最多连发第一档的
+    n 条
+    """
+    checker, ctx, set_time = _flood_checker(client_limits=TEMPLATE_LIMITS)
+    checker.received(0)
+    assert checker.recv_limit_reached(ctx, "test") is False  # 连上的时刻
+    set_time(1051)
+    assert _recv_until_flood(checker, ctx) == 10
+
+
+def test_long_run_rate_under_slowest_refill_is_fine():
+    """模板四档下每秒 1 条：一直这样发不超限"""
+    checker, ctx, set_time = _flood_checker(
+        client_limits=TEMPLATE_LIMITS, server_limits=TEMPLATE_LIMITS
+    )
+    for sec in range(1000):
+        set_time(1000 + sec)
+        checker.received()
+        checker.sent()
+        assert checker.recv_limit_reached(ctx, "test") is False
+        assert checker.send_limit_reached(ctx, "test") is False
+
+
+def test_scaled_limits_after_login_keep_what_was_used():
+    """elevate 把每档的 n 乘 10：登录前用掉的照记"""
+    checker, ctx, _set_time = _flood_checker(client_limits=[[10, 1]])
+    for _ in range(4):
+        checker.received()
+        assert checker.recv_limit_reached(ctx, "test") is False
+    ctx.client_limits = [[n * 10, t] for n, t in ctx.client_limits]
+    assert _recv_until_flood(checker, ctx) == 96
+
+
+def test_recv_and_send_are_counted_separately():
+    checker, ctx, _set_time = _flood_checker(
+        client_limits=[[10, 1]], server_limits=[[10, 1]]
+    )
+    checker.received(10)
+    assert checker.recv_limit_reached(ctx, "test") is False
+    checker.sent(10)
+    assert checker.send_limit_reached(ctx, "test") is False
+    checker.received()
+    assert checker.recv_limit_reached(ctx, "test") is True
+
+
+def test_limits_disabled_without_tiers():
+    """没配 CLIENT_SEND_LIMITS / SERVER_SEND_LIMITS 时不限"""
+    checker, ctx, _set_time = _flood_checker()
+    checker.received(1_000_000)
     checker.sent(1_000_000)
+    assert checker.recv_limit_reached(ctx, "test") is False
     assert checker.send_limit_reached(ctx, "test") is False

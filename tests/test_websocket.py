@@ -733,11 +733,9 @@ def test_websocket_kicked_unnoticed_disconnect_system_not_as_user(
 
 
 def test_call_flooding_lv1_normal(test_server):
-    # 测试CLIENT_SEND_LIMITS配置
-    # CLIENT_SEND_LIMITS:
-    # - [ 10, 1 ]  <---测试该层
-    # - [ 27, 5 ]
-    # 登录后默认CLIENT_SEND_LIMITS值乘10,所以是100次/秒
+    # CLIENT_SEND_LIMITS 的每档 [n, t] 是令牌桶：最多连发 n 条、每秒补回 n/t 条。第一档 [10, 1] 登录后
+    # 乘 10 是 [100, 1]：第一条（login）用掉未登录时 10 个里的 1 个，登录后还剩 99 个，连着 100 次调用不超限。
+    # 多档的组合用假时钟测，见 test_endpoint_connection.py、test_flood_limits.py
     async def normal_routine(connect):
         client1 = await connect()
         for i in range(100):
@@ -747,53 +745,26 @@ def test_call_flooding_lv1_normal(test_server):
     test_server.websocket("/hetu/pytest_1", mimic=normal_routine)
 
 
-def test_call_flooding_lv1_flooding(test_server):
-    # 原来 Sanic 的测试客户端在同一个测试里起两次服会撞端口（Address already in use），所以分成了
-    # 2个测试
+def test_call_flooding_burst(test_server):
+    # 登录后一口气发 1000 条：第一档最多连发 100 条，处理期间补回的（每秒 100 个）也远不到 1000 条。
+    # 不按"第 101 条"卡边界：服务器边处理边补回令牌，按条数卡边界会不稳
     close = None
 
     async def flooding_routine(connect):
         nonlocal close
         client1 = await connect()
+        await client1.send(["rpc", "login", 1])
+        await client1.recv()
         with pytest.raises(ConnectionClosedError) as exc_info:
-            for i in range(101):
+            for _ in range(1000):
                 await client1.send(["rpc", "login", 1])
+            while True:
                 await client1.recv()
         close = exc_info.value.rcvd
 
     test_server.websocket("/hetu/pytest_1", mimic=flooding_routine)
     # 超出接收频率上限算客户端越界：带 4002 断开，客户端别重连
     assert close is not None and close.code == connection.CLOSE_REJECTED, close
-
-
-def test_call_flooding_lv2_normal(test_server):
-    # 测试CLIENT_SEND_LIMITS配置
-    # CLIENT_SEND_LIMITS:
-    # - [ 10, 1 ]
-    # - [ 27, 5 ]  <---测试该层
-    # 登录后默认CLIENT_SEND_LIMITS值乘10,所以是270次/秒
-    async def normal_routine_lv2(connect):
-        client1 = await connect()
-        for i in range(270):
-            await client1.send(["rpc", "login", 1])
-            await client1.recv()
-            if i == 99:
-                await asyncio.sleep(1)
-
-    test_server.websocket("/hetu/pytest_1", mimic=normal_routine_lv2)
-
-
-def test_call_flooding_lv2_flooding(test_server):
-    async def flooding_routine_lv2(connect):
-        client1 = await connect()
-        with pytest.raises(ConnectionClosedError):
-            for i in range(271):
-                await client1.send(["rpc", "login", 1])
-                await client1.recv()
-                if i == 99:
-                    await asyncio.sleep(1)
-
-    test_server.websocket("/hetu/pytest_1", mimic=flooding_routine_lv2)
 
 
 @pytest.mark.timeout(20)
