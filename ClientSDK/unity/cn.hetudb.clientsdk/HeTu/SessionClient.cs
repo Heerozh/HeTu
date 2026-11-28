@@ -176,15 +176,19 @@ namespace HeTu
         ///     <c>0</c> = post-Ready 不限次重连。
         /// </param>
         /// <param name="requestTimeout">
-        ///     单次请求的无响应超时，见 <see cref="DefaultRequestTimeout" />（30s）。
-        ///     <c>null</c> 用默认值，<see cref="TimeSpan.Zero" /> 关闭。
+        ///     单次请求的无响应超时，见 <see cref="DefaultRequestTimeout" />（30s）。重连时每个
+        ///     恢复订阅的请求也受它限制。<c>null</c> 用默认值，<see cref="TimeSpan.Zero" /> 关闭。
+        ///     No-response timeout per request, also applied to each subscription restore.
         /// </param>
         /// <param name="connectTimeout">
-        ///     本次 Connect 的整体超时（从 Connecting 到 Ready）。超时会自动 Close
+        ///     首次 Connect 的整体超时（从 Connecting 到 Ready）。超时会自动 Close
         ///     并把 await 抛 <see cref="TimeoutException" />（InnerException 携带
-        ///     最近一次 Faulted 事件的异常）。<c>null</c> 用
-        ///     <see cref="DefaultConnectTimeout" />（30s）；<see cref="TimeSpan.Zero" />
-        ///     关闭超时，await 等到 Ready 或 Faulted 为止。
+        ///     最近一次 Faulted 事件的异常）。Ready 之后的每一轮重连，连接 + bootstrap 也受它限制：
+        ///     到点计一次失败、照常退避重连（恢复订阅不设总时限，每个请求受 requestTimeout 限制）。
+        ///     <c>null</c> 用 <see cref="DefaultConnectTimeout" />（30s）；
+        ///     <see cref="TimeSpan.Zero" /> 关闭，await 等到 Ready 或 Faulted 为止。
+        ///     Timeout of the first Connect; after Ready it also bounds connecting and
+        ///     bootstrapping of every reconnect attempt.
         /// </param>
         /// <param name="reconnectJitter">
         ///     重连等待的随机抖动，0~1：每次实际等待在 [1 − 本值, 1] × 当前退避延迟里随机取。
@@ -233,7 +237,8 @@ namespace HeTu
                 maxReconnectAttempts,
                 requestTimeout ?? DefaultRequestTimeout,
                 reconnectJitter ?? DefaultReconnectJitter,
-                log: client.Log);
+                log: client.Log,
+                attemptTimeout: connectTimeout ?? DefaultConnectTimeout);
             WireFacadeEvents(_core);
 
             return ConnectCore(connectTimeout ?? DefaultConnectTimeout);

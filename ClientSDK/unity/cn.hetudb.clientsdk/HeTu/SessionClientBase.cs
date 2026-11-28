@@ -207,6 +207,14 @@ namespace HeTu
         private int _maxReconnectAttempts;
         private bool _queueCallsWhileOffline = true;
         private readonly TimeSpan _requestTimeout;
+
+        // Ready 之后每一轮 Connecting + Bootstrapping 的时限；Zero = 不限（纯逻辑单测的默认）
+        private readonly TimeSpan _attemptTimeout;
+
+        // 当前这一轮：代次号、是否正在进行、它的时限计时器
+        private int _attemptGeneration;
+        private bool _attemptActive;
+        private IDisposable _attemptTimer;
         private readonly IHeTuSessionScheduler _scheduler;
         // sub_id → 共享核心。同一订阅的多个调用方各拿一个句柄，核心只有一份、只恢复一次
         private readonly Dictionary<string, ManagedSubscriptionCore> _subscriptions =
@@ -264,6 +272,7 @@ namespace HeTu
             // 单次请求（CallSystem / Watch）派发后多久没有任何回应就判定物理层不通。
             // Zero = 不启用（旧行为，也是纯逻辑单测的默认）；Unity 门面默认 30s。
             _requestTimeout = requestTimeout ?? TimeSpan.Zero;
+            _attemptTimeout = attemptTimeout ?? TimeSpan.Zero;
             _currentReconnectDelay = _reconnectDelay;
             // 自订阅以追踪最近一次 Faulted 异常——WaitForReady / 后续重构都依赖
             // _lastFault 在 SetState(Faulted) 之前已被赋值。委托在构造时第一个挂上，
@@ -360,6 +369,8 @@ namespace HeTu
             _closed = true;
             _scheduledReconnect?.Dispose();
             _scheduledReconnect = null;
+            _attemptActive = false;
+            DisposeAttemptTimer();
 
             // 显式声明为 Exception，避免 SafeInvokeUserCallback<T>(Action<T>, T)
             // 在 Action<Exception> + OperationCanceledException 组合下的类型推断歧义。
@@ -740,14 +751,46 @@ namespace HeTu
         // 通过它把"在飞那一步"失败掉，让失败统一从 .Catch 一处出口走。
         // MarkReady 之后 _activeStepPromise 设回 null，断线走 HandleSessionFailure
         // 直连路径。
+        // 同一时刻最多一轮：每一轮一个代次号，各轮的计时器到点先核对代次，不是本轮就什么也不做
         private void RunSessionLifecycle()
         {
-            if (_closed) return;
+            if (_closed || _attemptActive) return;
+            _attemptActive = true;
+            var generation = ++_attemptGeneration;
+            ArmAttemptTimer(generation);
             ConnectTransport()
                 .Then(RunBootstrap)
-                .Then(RestoreAllSubscriptions)
+                .Then(() => RestoreAllSubscriptions(generation))
                 .Then(MarkReady)
                 .Catch(HandleSessionFailure);
+        }
+
+        // Ready 过之后的每一轮：Connecting + Bootstrapping 受 _attemptTimeout 限制（门面传
+        // connectTimeout）。首次连接由门面的 WaitForReady 管（到点 Close 并抛 TimeoutException），
+        // 这里不挂：同一个时长的两个计时器，先到点的会让首次连接进 Faulted
+        private void ArmAttemptTimer(int generation)
+        {
+            DisposeAttemptTimer();
+            if (!_hasBeenReady || _attemptTimeout <= TimeSpan.Zero)
+                return;
+            _attemptTimer = _scheduler.Schedule(_attemptTimeout, () =>
+            {
+                if (generation != _attemptGeneration || !_attemptActive || _closed)
+                    return;
+                if (State is not (HeTuSessionState.Connecting
+                    or HeTuSessionState.Bootstrapping))
+                    return;
+                // 超时按临时失败处理（见 IsTransientBootstrapFault）：计一次失败，照常退避
+                _activeStepPromise?.TryFail(new TimeoutException(
+                    "Reconnect attempt did not finish connecting and bootstrapping within " +
+                    $"{_attemptTimeout.TotalSeconds:F0}s."));
+            });
+        }
+
+        private void DisposeAttemptTimer()
+        {
+            _attemptTimer?.Dispose();
+            _attemptTimer = null;
         }
 
         private Future ConnectTransport()
@@ -802,9 +845,12 @@ namespace HeTu
             return p.Future;
         }
 
-        private Future RestoreAllSubscriptions()
+        private Future RestoreAllSubscriptions(int generation)
         {
             if (_closed) return Future.Completed;
+            // 恢复订阅不设总时限（一个接一个发，订阅多、延迟高时总时长本来就可能超过 30 秒），每个
+            // 恢复请求各自受 requestTimeout 限制，见 RestoreOne
+            DisposeAttemptTimer();
             SetState(HeTuSessionState.RestoringSubscriptions);
 
             var p = new Promise();
@@ -815,28 +861,50 @@ namespace HeTu
             var subs = _subscriptions.Values.ToArray();
             var head = Future.Completed;
             foreach (var sub in subs)
-                head = head.Then(() => RestoreOne(sub));
+                head = head.Then(() => RestoreOne(sub, generation));
             head
                 .Then(() => p.TryComplete())
                 .Catch(ex => p.TryFail(ex));
             return p.Future;
         }
 
-        private Future RestoreOne(ManagedSubscriptionCore subscription)
+        private Future RestoreOne(ManagedSubscriptionCore subscription, int generation)
         {
             if (_closed) return Future.Completed;
             if (subscription.IsClosed) return Future.Completed;
+            // socket 已不是 Open：这一步直接失败。恢复请求收到 canceled 会被吞掉（见
+            // ManagedRowCore.Restore），不先看的话关了 requestTimeout 时恢复链会永远卡住
+            if (_transport == null || !_transport.IsConnected)
+                return Future.Failed(TransportGoneFault());
 
             var p = new Promise();
+            IDisposable timer = null;
+            if (_requestTimeout > TimeSpan.Zero)
+            {
+                timer = _scheduler.Schedule(_requestTimeout, () =>
+                {
+                    if (generation != _attemptGeneration)
+                        return;
+                    p.TryFail(new TimeoutException(
+                        $"No response for restoring {subscription.SubId} within " +
+                        $"{_requestTimeout.TotalSeconds:F0}s."));
+                });
+            }
+
             ((IRestorableSubscription)subscription).Restore(
                 _transport,
                 isActive =>
                 {
+                    timer?.Dispose();
                     if (!isActive)
                         UnregisterSubscription(subscription);
                     p.TryComplete();
                 },
-                ex => p.TryFail(ex));
+                ex =>
+                {
+                    timer?.Dispose();
+                    p.TryFail(ex);
+                });
             return p.Future;
         }
 
@@ -846,6 +914,8 @@ namespace HeTu
             // 清掉 _activeStepPromise——之后再来的 Closed 事件就走 HandleSessionFailure
             // 直连路径，不再尝试失败一个已完成的 step。
             _activeStepPromise = null;
+            _attemptActive = false;
+            DisposeAttemptTimer();
             BecomeReady();
             return Future.Completed;
         }
@@ -1065,6 +1135,8 @@ namespace HeTu
             // 订阅不派发，迟到的超时 / 回绝不再重入这里。FailSoon 排到下一拍的那次就不用了
             _deferredFailure = null;
             _inFailure = true;
+            _attemptActive = false;
+            DisposeAttemptTimer();
             _activeStepPromise = null;
             var closeTransport = !_transportClosedItself;
             _transportClosedItself = false;
@@ -1095,7 +1167,7 @@ namespace HeTu
                 // OperationCanceledException(取消,如退出/切场景)不当作永久拒绝。
                 if (State == HeTuSessionState.Bootstrapping
                     && closeTransport
-                    && fault is not OperationCanceledException)
+                    && !IsTransientBootstrapFault(fault))
                 {
                     EnterFaulted(fault);
                     return;
@@ -1118,6 +1190,11 @@ namespace HeTu
                 DeliverConnectionLoss(lost);
             }
         }
+
+        // bootstrap 在 socket 还活着时抛出的异常里，这些是暂时的：照常退避重连。其余（应用自己的
+        // 异常、服务端回的 err / rej）当成票据或登录被永久拒绝，直接 Faulted
+        private static bool IsTransientBootstrapFault(Exception fault) =>
+            fault is OperationCanceledException or TimeoutException;
 
         // 断线时在途调用的结算：没收到回复的报结果未知，已收到回复、还在等推送的按成功完成
         private void DeliverConnectionLoss(LostCalls lost)
@@ -1179,6 +1256,8 @@ namespace HeTu
             _closed = true;
             _scheduledReconnect?.Dispose();
             _scheduledReconnect = null;
+            _attemptActive = false;
+            DisposeAttemptTimer();
 
             // 与 Close 一致地清理 pending 与现存订阅；只是终态用 Faulted 区分
             // "用户主动关闭" 与 "重试用尽自动退出"。
@@ -1266,7 +1345,7 @@ namespace HeTu
             if (_closed)
                 return;
 
-            SetState(HeTuSessionState.Reconnecting);
+            // 先挂好计时器再切状态：用户在 StateChanged(Reconnecting) 回调里看到的状态和字段一致
             _scheduledReconnect?.Dispose();
             var delay = _currentReconnectDelay;
             // 抖动只缩短这一次实际等待的时间，不改退避序列：翻倍、封顶都按 delay 算，所以
@@ -1282,6 +1361,7 @@ namespace HeTu
                 delay.TotalMilliseconds * 2,
                 _maxReconnectDelay.TotalMilliseconds);
             _currentReconnectDelay = TimeSpan.FromMilliseconds(nextMs);
+            SetState(HeTuSessionState.Reconnecting);
         }
 
         private void CleanupTransport(bool closeTransport)
