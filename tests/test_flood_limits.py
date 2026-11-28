@@ -67,14 +67,6 @@ def test_rate_paced_sends_are_not_tripped_by_float_error():
         assert b.take(limits, 1, k * 0.1) is None, k
 
 
-def test_floor_stops_the_overdraft():
-    """给了 floor：最多扣到 floor 为止、不欠账（按 IP 的短连接限制用）"""
-    b = TokenBuckets()
-    limits = [[2, 600]]  # 每 300 秒补回 1 个
-    assert b.take(limits, 5, 0.0, floor=0.0) == 0
-    assert b.wait(limits, 1, 0.0) == pytest.approx(300)
-
-
 def test_any_tier_overdrawn_is_reported():
     """几档一起用时每一档都要满足，返回第一个透支的档的下标"""
     b = TokenBuckets()

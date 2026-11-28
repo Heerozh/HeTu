@@ -1,6 +1,7 @@
 """
-令牌桶限流，连接的收发频率上限（`ConnectionFloodChecker`）、按 IP 的短连接限制（`ShortConnectionLimiter`）共用
-（设计稿 docs/superpowers/specs/2026-11-29-flood-limits-design.md §3.1）。
+令牌桶限流，连接的收发频率上限（`ConnectionFloodChecker`）用（设计稿
+docs/superpowers/specs/2026-11-29-flood-limits-design.md §3.1）。按 IP 的短连接限制（`ShortConnectionLimiter`）的
+档位格式、语义与它相同，但为了省内存，每个 IP 只存令牌数、自己算。
 
 @author: Heerozh (Zhang Jianhao)
 @copyright: Copyright 2024-2026, Heerozh. All rights reserved.
@@ -81,20 +82,14 @@ class TokenBuckets:
         self._caps, self._rates, self._tokens = caps, rates, tokens
 
     def take(
-        self,
-        limits: Sequence[Sequence[float]],
-        count: float,
-        now: float,
-        *,
-        floor: float = -math.inf,
+        self, limits: Sequence[Sequence[float]], count: float, now: float
     ) -> int | None:
         """
         按 limits 的档位，在 now 这一刻从每个桶各扣 count 个。返回第一个透支的档的下标，都够就返回 None。
-        透支了也照扣：欠下的要先补回来；给了 floor 时最多扣到 floor 为止（0 就是不欠账）。count 为 0 只是
-        把桶补到 now（比如记下连上的时刻）。
+        透支了也照扣：欠下的要先补回来。count 为 0 只是把桶补到 now（比如记下连上的时刻）。
 
-        Take ``count`` tokens from every bucket at ``now`` (never below ``floor``); return
-        the index of the first overdrawn tier, or None.
+        Take ``count`` tokens from every bucket at ``now``; return the index of the first
+        overdrawn tier, or None.
         """
         self._refill(now)
         self._use(limits)
@@ -104,7 +99,6 @@ class TokenBuckets:
             tokens[i] -= count
             if over is None and tokens[i] < -_EPSILON:
                 over = i
-            tokens[i] = max(tokens[i], floor)
         return over
 
     def wait(

@@ -198,7 +198,7 @@ def test_refilled_ips_are_forgotten():
 
 
 def test_table_is_bounded():
-    """最多存 max_entries 个 IP：满了先删补满的，还满就删最早扣过的（再扣一次算新近的）"""
+    """最多存 max_entries 个 IP：满了删最早扣过的（再扣一次算新近的）"""
     limiter, _clock = make(max_entries=3)
     for i in range(3):
         limiter.closed(f"203.0.113.{i}", 1.0, None)
@@ -208,6 +208,26 @@ def test_table_is_bounded():
     assert "203.0.113.1" not in limiter
     for ip in ("203.0.113.0", "203.0.113.2", "203.0.113.3"):
         assert ip in limiter
+
+
+def test_full_table_does_not_scan(monkeypatch):
+    """
+    表满了之后再扣一个新 IP 是常数时间：直接删最前面的，不扫表。以前每次都整表扫一遍，10 万条时每次卡事件循环
+    约 50 ms
+    """
+    limiter, clock = make(max_entries=3)
+    for i in range(3):
+        limiter.closed(f"203.0.113.{i}", 1.0, None)
+    scans = []
+    monkeypatch.setattr(limiter, "_prune", lambda now: scans.append(now))
+    for i in range(3, 10):
+        clock[0] += 1  # 不到清理间隔
+        limiter.closed(f"203.0.113.{i}", 1.0, None)
+    assert scans == []
+    assert len(limiter) == 3
+    clock[0] += 60  # 到了清理间隔，下一次扣的时候清理一次
+    limiter.closed("203.0.113.10", 1.0, None)
+    assert len(scans) == 1
 
 
 # ============ 配置 ============

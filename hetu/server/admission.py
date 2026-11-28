@@ -18,7 +18,6 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from ..common.token_bucket import TokenBuckets
 from ..endpoint import connection
 from ..i18n import _
 from .config import rate_limits, short_connection_seconds
@@ -36,29 +35,32 @@ IPV6_PREFIX = 64
 MAX_KEY_LENGTH = 64
 # 最多每隔多少秒清理一次补满了的 IP
 PRUNE_INTERVAL = 60.0
-# 最多记多少个 IP
-MAX_ENTRIES = 100_000
+# 最多记多少个 IP（每个约两百字节）。满了直接删最早扣过的，不扫表
+MAX_ENTRIES = 10_000
+# 判断够不够 1 个、满没满时容忍的浮点误差（令牌数），同 TokenBuckets
+_EPSILON = 1e-9
 
 
 class ShortConnectionLimiter:
     """
-    每个 IP 一组令牌桶（档位 `limits`，格式同 CLIENT_SEND_LIMITS，见 `TokenBuckets`）。
+    每个 IP 一组令牌桶（档位 `limits`，格式和语义同 CLIENT_SEND_LIMITS：每档 `[n, t]` 最多攒 n 个、每秒补回 n/t
+    个，见 `TokenBuckets`）。
 
     - `closed`：一条连接断开了。活不到 `short_seconds` 秒、不是以 `EXEMPT_CLOSE_CODES`（关服）断开的、调用方也没
-      标明免记（`exempt`，连接建立之前服务器自己出错）的，从它的 IP 扣 1 个（`charge`）。扣到 0 为止、不欠账：网络抖动时一批短连接扣不出长时间的封锁，被拒最多等一个补回
-      周期。
+      标明免记（`exempt`，连接建立之前服务器自己出错）的，从它的 IP 扣 1 个（`charge`）。扣到 0 为止、不欠账：
+      网络抖动时一批短连接扣不出长时间的封锁，被拒最多等一个补回周期。
     - `retry_after`：这个 IP 的新连接现在能不能进来。能进来返回 0，不能返回还要等多少秒。只看不扣：只给短连接扣
       额度，正常玩家的长连接、NAT 后面一群人同时连、大家一起重连都不受影响。
     - 本机地址（`localhost`、回环地址，见 `connection.is_local_address`）不限，同 MAX_ANONYMOUS_CONNECTION_BY_IP；
       `limits` 为空时不限。IPv6 按 /64 前缀算一个 IP（`bucket_key`）。
 
-    表里只存还没补满的 IP：每 `PRUNE_INTERVAL` 秒最多清理一次补满了的；最多存 `max_entries` 个，满了先清理，
-    还满就删最早扣过的。每个 worker 各算一份：同一个 IP 的连接落在哪个 worker 是随机的，N 个 worker 就是 N 份
-    额度，要全局精确的限制在网关上做。
+    表里只存还没补满的 IP，每个 IP 只存 `[算到的时刻, 各档的令牌数...]`，档位的容量、补回速度整个限制器共用一份。
+    每 `PRUNE_INTERVAL` 秒最多清理一次补满了的（和新来的没区别）；最多存 `max_entries` 个，满了直接删最早扣过的，
+    不扫表。每个 worker 各算一份：同一个 IP 的连接落在哪个 worker 是随机的，N 个 worker 就是 N 份额度，要全局精确
+    的限制在网关上做。
 
-    Per-IP token buckets charged by short-lived connections that were not closed by
-    the server for its own reasons; new connections from an IP whose buckets are
-    empty are turned away before the WebSocket upgrade.
+    Per-IP token buckets charged by short-lived connections; new connections from an IP
+    whose buckets are empty are turned away before the WebSocket upgrade.
     """
 
     def __init__(
@@ -73,8 +75,10 @@ class ShortConnectionLimiter:
         self.short_seconds = short_seconds
         self.clock = clock
         self._max_entries = max_entries
-        # 按最近一次扣的先后排（再扣一次就挪到最后），满了从最前面删
-        self._buckets: dict[str, TokenBuckets] = {}
+        self._caps = tuple(float(n) for n, _t in limits)
+        self._rates = tuple(float(n) / float(t) for n, t in limits)
+        # IP -> [算到的时刻, 各档的令牌数...]。按最近一次扣的先后排（再扣一次就挪到最后），满了从最前面删
+        self._states: dict[str, list[float]] = {}
         self._last_prune = clock()
 
     @classmethod
@@ -86,13 +90,32 @@ class ShortConnectionLimiter:
         )
 
     def __len__(self) -> int:
-        return len(self._buckets)
+        return len(self._states)
 
     def __contains__(self, ip: object) -> bool:
-        return isinstance(ip, str) and bucket_key(ip) in self._buckets
+        return isinstance(ip, str) and bucket_key(ip) in self._states
 
     def _exempt(self, ip: str) -> bool:
         return not self.limits or connection.is_local_address(ip)
+
+    def _refill(self, state: list[float], now: float) -> None:
+        elapsed = now - state[0]
+        if elapsed <= 0:
+            return
+        for i, (cap, rate) in enumerate(zip(self._caps, self._rates, strict=True), 1):
+            state[i] = min(cap, state[i] + elapsed * rate)
+        state[0] = now
+
+    def _wait(self, state: list[float]) -> float:
+        """补到当前时刻之后，还要等多少秒每档才都攒够 1 个"""
+        longest = 0.0
+        for i, rate in enumerate(self._rates, 1):
+            if state[i] < 1 - _EPSILON:
+                longest = max(longest, (1 - state[i]) / rate)
+        return longest
+
+    def _full(self, state: list[float]) -> bool:
+        return all(state[i] >= cap - _EPSILON for i, cap in enumerate(self._caps, 1))
 
     def retry_after(self, ip: str) -> float:
         """
@@ -102,10 +125,11 @@ class ShortConnectionLimiter:
         """
         if self._exempt(ip):
             return 0.0
-        buckets = self._buckets.get(bucket_key(ip))
-        if buckets is None:
+        state = self._states.get(bucket_key(ip))
+        if state is None:
             return 0.0
-        return buckets.wait(self.limits, 1, self.clock())
+        self._refill(state, self.clock())
+        return self._wait(state)
 
     def closed(
         self,
@@ -131,7 +155,7 @@ class ShortConnectionLimiter:
         """
         从这个 IP 扣一次额度，扣到 0 为止。额度用完的那一刻记一条警告。
 
-        Take one token from ``ip``'s buckets, never going below zero.
+        Take one token from every bucket of ``ip``, never going below zero.
         """
         if self._exempt(ip):
             return
@@ -139,27 +163,36 @@ class ShortConnectionLimiter:
         if now - self._last_prune >= PRUNE_INTERVAL:
             self._prune(now)
         key = bucket_key(ip)
-        buckets = self._buckets.pop(key, None) or TokenBuckets()
-        self._buckets[key] = buckets
-        was_open = buckets.wait(self.limits, 1, now) == 0
-        buckets.take(self.limits, 1, now, floor=0.0)
-        if was_open and (wait := buckets.wait(self.limits, 1, now)) > 0:
+        state = self._states.pop(key, None)
+        if state is None:
+            state = [now, *self._caps]
+        else:
+            self._refill(state, now)
+        # 挪到最后：满了先删最早扣过的
+        self._states[key] = state
+        was_open = self._wait(state) == 0
+        for i in range(1, len(state)):
+            state[i] = max(0.0, state[i] - 1)
+        if was_open and (wait := self._wait(state)) > 0:
             logger.warning(
                 _(
                     "⚠️ [📡WSConnect] {ip} 的短连接太多（活不到 {seconds} 秒就断开），"
                     "暂停接收它的新连接，约 {wait:.0f} 秒后恢复"
                 ).format(ip=ip, seconds=self.short_seconds, wait=wait)
             )
-        if len(self._buckets) > self._max_entries:
-            self._prune(now)
-            while len(self._buckets) > self._max_entries:
-                del self._buckets[next(iter(self._buckets))]
+        if len(self._states) > self._max_entries:
+            del self._states[next(iter(self._states))]
 
     def _prune(self, now: float) -> None:
         """删掉补满了的 IP：和新来的没有区别"""
         self._last_prune = now
-        for ip in [ip for ip, buckets in self._buckets.items() if buckets.full(now)]:
-            del self._buckets[ip]
+        full = []
+        for key, state in self._states.items():
+            self._refill(state, now)
+            if self._full(state):
+                full.append(key)
+        for key in full:
+            del self._states[key]
 
 
 def bucket_key(ip: str) -> str:
