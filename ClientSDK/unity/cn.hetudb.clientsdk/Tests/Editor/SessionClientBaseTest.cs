@@ -2761,6 +2761,13 @@ namespace Tests.HeTu
                     onResponse(null, true, null);
                     return;
                 }
+                // 结果设成 null = 服务端回 None（force=false 时范围是空的）
+                if (RangeResults[key] == null)
+                {
+                    onResponse(null, false, null);
+                    return;
+                }
+
                 var rows = RangeResults[key].Cast<T>().ToList();
                 componentName ??= typeof(T).Name;
                 // 同服务端：带 group 的 sub_id 在单列格式后面跟 {键=值,...}（键按名字排序）
@@ -2800,6 +2807,13 @@ namespace Tests.HeTu
                     onResponse(null, true, null);
                     return;
                 }
+                // 结果设成 null = 服务端回 None（行数超上限、没了权限）
+                if (TableResults[componentName] == null)
+                {
+                    onResponse(null, false, null);
+                    return;
+                }
+
                 var rows = TableResults[componentName].Cast<T>().ToList();
                 var subId = HeTuClientBase.MakeTableSubId(componentName);
                 if (reusable != null)

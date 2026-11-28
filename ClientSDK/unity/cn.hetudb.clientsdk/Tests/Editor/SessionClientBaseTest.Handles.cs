@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using HeTu;
 using NUnit.Framework;
@@ -34,6 +35,70 @@ namespace Tests.HeTu
             Assert.IsTrue(deleted, "先照常推一次删除");
             Assert.IsTrue(sub.IsDisposed, "订阅已经不成立，句柄要被 Dispose");
             Assert.IsFalse(sub.IsStale);
+        }
+
+        [Test]
+        public void RestoreRangeGetsNone_DeletesPushedThenDisposed()
+        {
+            // 范围订阅（force:false）断线期间范围空了，重连时服务端回 None：和行订阅一样先逐行推删除、
+            // 清掉 Rows，再 Dispose 句柄。以前直接 Dispose：Rows 还是断线前的数据，OnDelete 一次都不触发
+            var key = ("owner", (object)1L, (object)1L, 10, false, false);
+            var t1 = new FakeTransport("c1");
+            t1.RangeResults[key] = new List<TestComponent>
+            {
+                new() { ID = 1, Value = 1 },
+                new() { ID = 2, Value = 2 }
+            };
+            var t2 = new FakeTransport("c2");
+            t2.RangeResults[key] = null; // 服务端回 None
+            var scheduler = new VirtualScheduler();
+            var session = CreateVirtualSession(scheduler, t1, t2);
+            session.Start();
+            t1.RaiseConnected();
+            IndexSubscription<TestComponent> sub = null;
+            session.WatchRange<TestComponent>("owner", 1L, 1L, 10, null, s => sub = s, _ => { },
+                force: false);
+            var deleted = new List<long>();
+            sub.OnDelete += (_, rowId) => deleted.Add(rowId);
+
+            t1.RaiseClosed("network");
+            scheduler.Advance(TimeSpan.FromSeconds(1));
+            t2.RaiseConnected();
+
+            Assert.AreEqual(HeTuSessionState.Ready, session.State);
+            CollectionAssert.AreEquivalent(new[] { 1L, 2L }, deleted);
+            Assert.IsEmpty(sub.Rows);
+            Assert.IsTrue(sub.IsDisposed);
+        }
+
+        [Test]
+        public void RestoreTableGetsNone_DeletesPushedThenDisposed()
+        {
+            // 整表订阅同理（重连时行数超了上限、没了权限，服务端回 None）
+            var t1 = new FakeTransport("c1");
+            t1.TableResults["TestComponent"] = new List<TestComponent>
+            {
+                new() { ID = 1, Value = 1 }
+            };
+            var t2 = new FakeTransport("c2");
+            t2.TableResults["TestComponent"] = null;
+            var scheduler = new VirtualScheduler();
+            var session = CreateVirtualSession(scheduler, t1, t2);
+            session.Start();
+            t1.RaiseConnected();
+            IndexSubscription<TestComponent> sub = null;
+            session.WatchTable<TestComponent>(null, s => sub = s, _ => { });
+            var deleted = new List<long>();
+            sub.OnDelete += (_, rowId) => deleted.Add(rowId);
+
+            t1.RaiseClosed("network");
+            scheduler.Advance(TimeSpan.FromSeconds(1));
+            t2.RaiseConnected();
+
+            Assert.AreEqual(HeTuSessionState.Ready, session.State);
+            CollectionAssert.AreEqual(new[] { 1L }, deleted);
+            Assert.IsEmpty(sub.Rows);
+            Assert.IsTrue(sub.IsDisposed);
         }
 
         [Test]
