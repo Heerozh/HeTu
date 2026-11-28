@@ -2508,6 +2508,10 @@ namespace Tests.HeTu
 
             // 非 null 时，CallSystem 当场抛出它、什么都不发（模拟参数没法序列化，编码时就抛）
             public Exception ThrowOnCall { get; set; }
+
+            // 非 null 时，WatchRow / WatchRange / WatchTable 当场抛出它、什么都不发（模拟参数没法
+            // 序列化，或同一 id 已用别的类型订过）
+            public Exception ThrowOnWatch { get; set; }
             public bool HoldWatchCallbacks { get; set; }
 
             // 为 true 时任何 watch 派发都当场回 canceled，模拟物理层已不可用但
@@ -2683,6 +2687,8 @@ namespace Tests.HeTu
                 IReadOnlyDictionary<string, object> group = null)
                 where T : IBaseComponent
             {
+                if (ThrowOnWatch != null)
+                    throw ThrowOnWatch;
                 Operations.Add("watch-row");
                 WatchedRows.Add((index, value));
                 WatchedRowGroups.Add(group);
@@ -2744,6 +2750,8 @@ namespace Tests.HeTu
                 IReadOnlyDictionary<string, object> group = null)
                 where T : IBaseComponent
             {
+                if (ThrowOnWatch != null)
+                    throw ThrowOnWatch;
                 Operations.Add("watch-range");
                 var key = (index, left, right, limit, desc, force);
                 WatchedRanges.Add(key);
@@ -2782,6 +2790,8 @@ namespace Tests.HeTu
                 StackTrace creationTrace = null)
                 where T : IBaseComponent
             {
+                if (ThrowOnWatch != null)
+                    throw ThrowOnWatch;
                 Operations.Add("watch-table");
                 componentName ??= typeof(T).Name;
                 WatchedTables.Add(componentName);

@@ -95,6 +95,61 @@ namespace Tests.HeTu
             Assert.IsTrue(t1.IsConnected);
         }
 
+        [Test]
+        public void UnserializableWatch_FailsAloneWithoutGhostInFlight()
+        {
+            // 订阅也一样：派发时当场抛（参数没法序列化、同一 id 已用别的类型订过）就是什么都没发出去，
+            // 只让这一个订阅失败、经回调报。不能留成"在途"：30 秒后它的超时会拆掉健康的连接，之后每次
+            // Ready 重新派发又抛，会话在 Ready 和 Reconnecting 之间来回转
+            var t1 = new FakeTransport("c1");
+            var scheduler = new VirtualScheduler();
+            var session = CreateVirtualSession(scheduler, t1, new FakeTransport("c2"));
+            session.Start();
+            t1.RaiseConnected();
+
+            var boom = new InvalidOperationException("cannot serialize");
+            t1.ThrowOnWatch = boom;
+            Exception failure = null;
+            Assert.DoesNotThrow(() =>
+                session.WatchRow<TestComponent>("owner", new object(), null, _ => { },
+                    ex => failure = ex));
+            Assert.AreSame(boom, failure);
+
+            t1.ThrowOnWatch = null;
+            scheduler.Advance(TimeSpan.FromSeconds(60));
+            Assert.AreEqual(HeTuSessionState.Ready, session.State);
+            Assert.IsTrue(t1.IsConnected);
+        }
+
+        [Test]
+        public void UnserializableQueuedWatch_FailsAlone_FirstConnectStillReady()
+        {
+            // 连上之前排进去的订阅，到 Ready 派发时才抛：只让它自己失败，首次连接照样 Ready、
+            // Ready 事件照样触发（以前 await Connect() 永远不返回，会话每秒重连一次）
+            var t1 = new FakeTransport("c1");
+            var scheduler = new VirtualScheduler();
+            var session = CreateVirtualSession(scheduler, t1, new FakeTransport("c2"));
+            var readyEvents = 0;
+            session.Ready += () => readyEvents++;
+            session.Start();
+
+            Exception failure = null;
+            session.WatchRange<TestComponent>("owner", new object(), new object(), 10, null,
+                _ => { }, ex => failure = ex);
+            var boom = new InvalidOperationException("cannot serialize");
+            t1.ThrowOnWatch = boom;
+            t1.RaiseConnected();
+
+            Assert.AreEqual(HeTuSessionState.Ready, session.State);
+            Assert.AreEqual(1, readyEvents);
+            Assert.AreSame(boom, failure);
+
+            t1.ThrowOnWatch = null;
+            scheduler.Advance(TimeSpan.FromSeconds(60));
+            Assert.AreEqual(HeTuSessionState.Ready, session.State);
+            Assert.AreEqual(1, readyEvents);
+        }
+
         // -------- helpers --------
 
         // 用虚拟时钟调度器建会话：退避 1 秒（不翻倍、不抖动）、请求超时 30 秒
