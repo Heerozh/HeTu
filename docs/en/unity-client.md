@@ -616,10 +616,10 @@ starts from scratch with a fresh core: a bootstrap installed with
   back for that long, the connection is considered dead and the session
   reconnects. It also bounds each subscription-restore request. Passing
   `TimeSpan.Zero` turns these protections off.
-- All of these timers run on real time and ignore `Time.timeScale`; while the
-  app is in the background the player loop stops and so do the timers, which
-  resume in the foreground (hence call [`CheckAlive`](#liveness-checkalive) on
-  resume).
+- All of these timers run on unscaled frame time (ignoring `Time.timeScale`,
+  at most 1 s per frame); when the player loop stops (a mobile app or a WebGL
+  tab in the background) so do the timers, which resume in the foreground
+  (hence call [`CheckAlive`](#liveness-checkalive) on resume).
 
 ### State machine
 

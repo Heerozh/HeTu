@@ -473,8 +473,8 @@ Awaitable Connect(
   恢复的，订阅多、延迟高时本来就可能超过 30 秒），每个恢复请求受 `requestTimeout` 限制。
 - `requestTimeout = 30s` — 单次请求的无响应超时：发出去这么久没有任何回应，就认定连接不通、走断线重连。重连时
   每个恢复订阅的请求也受它限制。传 `TimeSpan.Zero` 会关掉这些保护。
-- 这些计时都按真实时间走、不受 `Time.timeScale` 影响；应用在后台时主循环不跑，计时也停，回前台后接着计（所以
-  回前台要调 [`CheckAlive`](#探活checkalive)）。
+- 这些计时按不受 `Time.timeScale` 影响的帧时间走（单帧最多算 1 秒）；主循环停下时（移动端切后台、WebGL 标签页在
+  后台）计时也停，回前台后接着计（所以回前台要调 [`CheckAlive`](#探活checkalive)）。
 
 ### 状态机
 
