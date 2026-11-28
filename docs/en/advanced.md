@@ -417,7 +417,10 @@ What each field is for:
   the number of active `Get`, `Range` and `Table` (whole-table) subscriptions.
   `elevate()` multiplies by 50×. Tighten or widen as needed. The per-table row
   cap for table subscriptions is the global `MAX_TABLE_SUBSCRIPTION_ROWS`
-  setting, not a `ctx` field.
+  setting, not a `ctx` field. So is the per-subscription row cap for `Range`:
+  `MAX_RANGE_LIMIT` (200 by default; a `limit` above it or below 1 closes the
+  connection as an illegal request), so a connection's `Range` subscriptions
+  cover at most `max_index_sub × MAX_RANGE_LIMIT` rows.
 - **`ctx.race_count`** — current retry count for this transaction. Useful
   for backing off non-idempotent side-effects: `if ctx.race_count == 0:
   send_email(...)` runs the email only on the first attempt.

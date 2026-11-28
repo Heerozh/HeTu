@@ -275,7 +275,8 @@ client uses `HeTuClient.Instance` (one raw socket) or, preferred,
 `HeTuSessionClient.Instance` (auto-reconnect + subscription replay):
 `CallSystem(name, args...)` (or `CallSystemAwaitPush`, which returns only after
 the subscription pushes the call caused have arrived), `WatchRow<T>(index, value)`,
-`WatchRange<T>(index, lo, hi, limit)`. Subscriptions hold a server resource and
+`WatchRange<T>(index, lo, hi, limit)` (`limit` is 1..`MAX_RANGE_LIMIT`, 200 by
+default; outside that the server closes the connection). Subscriptions hold a server resource and
 **must be disposed** (`sub.AddTo(gameObject)`). See `unity-client.md`.
 `ADMIN`-permission Components are **skipped** by codegen (no C# class emitted) —
 they're server-only. A GM tool that needs one can still subscribe **untyped**

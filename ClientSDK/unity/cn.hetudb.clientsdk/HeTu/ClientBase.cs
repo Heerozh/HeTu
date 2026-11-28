@@ -615,6 +615,19 @@ namespace HeTu
         }
 
         /// <summary>
+        ///     检查 WatchRange 的 limit，订阅入口一进来就调。limit &lt; 1 抛
+        ///     <see cref="ArgumentOutOfRangeException" />，请求不会发出去：服务端会以 4002
+        ///     断开连接，会话随之进入终态。上限是服务端的 MAX_RANGE_LIMIT（默认 200），客户端
+        ///     不知道，由服务端判。
+        /// </summary>
+        internal static void CheckLimit(int limit)
+        {
+            if (limit < 1)
+                throw new ArgumentOutOfRangeException(nameof(limit), limit,
+                    "limit 至少为 1。The limit must be at least 1.");
+        }
+
+        /// <summary>
         ///     检查并拷贝复合索引的分组值 {分组列: 值}，订阅入口一进来就调。null 和空字典都返回
         ///     null（不带 group）。不合法抛 <see cref="ArgumentException" />，请求不会发出去：服务端
         ///     会以 4002 断开连接，会话随之进入终态。值只收整数类型、bool、刚好是整数（且在 64 位
@@ -924,7 +937,12 @@ namespace HeTu
         /// <param name="index">索引字段名。</param>
         /// <param name="left">范围左边界。</param>
         /// <param name="right">范围右边界。</param>
-        /// <param name="limit">最大返回条数。</param>
+        /// <param name="limit">
+        ///     最大返回条数，1 到服务端的 MAX_RANGE_LIMIT（默认 200）。小于 1 时抛
+        ///     <see cref="ArgumentOutOfRangeException" />；超过上限服务端以 4002 断开连接。
+        ///     Max rows, 1 to the server's MAX_RANGE_LIMIT (default 200). Throws below 1;
+        ///     above the cap the server closes the connection with 4002.
+        /// </param>
         /// <param name="onResponse">回调：订阅对象、是否取消、异常信息。</param>
         /// <param name="desc">是否降序。</param>
         /// <param name="force">无数据时是否仍保持订阅。</param>
@@ -948,7 +966,8 @@ namespace HeTu
             IReadOnlyDictionary<string, object> group = null)
             where T : IBaseComponent
         {
-            // 一进来就检查、拷贝 group：调用方事后改字典不影响这次订阅
+            // 一进来就检查 limit、检查并拷贝 group：调用方事后改字典不影响这次订阅
+            CheckLimit(limit);
             var groupCopy = CopyGroup(index, group);
             var creationTrace = CaptureCreationTrace();
             WatchRangeCoreSync<T>(index, left, right, limit,

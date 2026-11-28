@@ -987,6 +987,25 @@ namespace Tests.HeTu
             Assert.AreEqual(0, transport.WatchedRanges.Count);
         }
 
+        // limit < 1 在入口当场抛、不排队：发出去的话服务端以 4002 断开，会话就此终止
+        [TestCase(0)]
+        [TestCase(-1)]
+        public void WatchRangeWithNonPositiveLimit_ThrowsWithoutQueueing(int limit)
+        {
+            var transport = new FakeTransport("c1");
+            var session = CreateSession(
+                new Queue<FakeTransport>(new[] { transport }),
+                new FakeScheduler());
+            session.Start();
+
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                session.WatchRange<TestComponent>(
+                    "level", 10L, 20L, limit, null, _ => { }, _ => { }));
+            transport.RaiseConnected();
+
+            Assert.AreEqual(0, transport.WatchedRanges.Count);
+        }
+
         [Test]
         public void WatchTable_RestoresViaTableAndReplacesSnapshotAfterReconnect()
         {

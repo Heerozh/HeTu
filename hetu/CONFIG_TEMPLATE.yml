@@ -101,7 +101,8 @@ SERVER_SEND_LIMITS:
   - [ 27, 5 ]
   - [ 100, 50 ]
   - [ 300, 300 ]
-# 限制未登录客户端最大允许订阅的行数。每次 HeTuClientSDK.get 算1行；HeTuClientSDK.range 按返回的行数计入。
+# 限制未登录客户端最大允许订阅的行数。每次 HeTuClientSDK.get 算1行；HeTuClientSDK.range 不计入（算1个
+# Index订阅，单次行数由下面的 MAX_RANGE_LIMIT 限制）。
 # elevate(登录提权)会把此限制次数*50，或自己在任意System中修改 ctx.max_row_sub 值，不宜超过1000
 MAX_ROW_SUBSCRIPTION: 10
 # 限制未登录客户端最大允许订阅的Index数(HeTuClientSDK.range)。每次range订阅+1。
@@ -113,6 +114,10 @@ MAX_TABLE_SUBSCRIPTION: 1
 # 单次整表订阅允许的最大行数，超过则拒绝订阅。整表订阅只订一个频道，行数不受MAX_ROW_SUBSCRIPTION
 # 限制，但订阅者会收到该表所有写入的通知，所以只适合"行多、行小、很少变"的表（如所有玩家名字）
 MAX_TABLE_SUBSCRIPTION_ROWS: 100000
+# 客户端 range 订阅（HeTuClientSDK.range）单次最多订多少行：limit 必须在 1 到它之间，否则视为非法操作、
+# 断开连接（4002）。每个连接订阅的行数上限 = MAX_INDEX_SUBSCRIPTION × 它。服务端代码里的 repo.range
+# 不受限制（limit=-1 照旧表示不限行数）
+MAX_RANGE_LIMIT: 200
 
 # 消息流处理层，可以设置多层，按照顺序处理。
 # 如需自定义层，只要继承自hetu.server.pipeline.MessageProcessLayer，并定义alias，即可在这添加

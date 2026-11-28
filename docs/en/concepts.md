@@ -356,9 +356,11 @@ to.
 
 ### When to use a table subscription
 
-`select` and `range` subscribe to one Redis channel **per row** on the server;
-a result set of a few thousand rows means a few thousand channels, which is
-slow and eats into the per-connection quota. A table subscription takes a
+`select` and `range` subscribe to one Redis channel **per row** on the server,
+so a big result set means many channels, which is slow and eats into the
+per-connection quota. A client `range` covers at most `MAX_RANGE_LIMIT` rows
+(200 by default); a `limit` above that, or below 1, is treated as an illegal
+request and the connection is closed. A table subscription takes a
 different route: on commit, the engine publishes one extra table-level
 notification per modified table carrying the list of changed `row_id`s, and a
 table subscription listens to that single channel — it counts as one
@@ -366,8 +368,8 @@ subscription regardless of how many rows the table has.
 
 Public (not RLS-filtered) `select` and `range` subscriptions are shared within
 a worker, so those per-row channels are subscribed once per worker, not once
-per connection; for a public table of a few hundred rows, a `range` over the
-whole table is usually enough. Table subscriptions are mainly for larger
+per connection; for a public table of up to `MAX_RANGE_LIMIT` rows, a `range`
+over the whole table is usually enough. Table subscriptions are mainly for larger
 tables, and for RLS-filtered tables where every connection sees its own slice.
 
 That notification costs a Redis PUBLISH (replicated to every replica) on every
