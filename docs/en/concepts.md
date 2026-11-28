@@ -128,6 +128,10 @@ A few invariants that surprise new users:
   and `Endpoints` are loaded; `Components` from any namespace come along for the
   ride if those `Systems` reference them. To host multiple namespaces, start
   multiple servers.
+    - The exception is `namespace="global"`: its `Systems` and `Endpoints`
+      are loaded into every namespace, for code shared across projects.
+      `define_endpoint` defaults to `global` when `namespace` is omitted
+      (`define_system` defaults to `default`).
 
 ## Systems
 

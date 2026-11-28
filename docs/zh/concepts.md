@@ -41,6 +41,7 @@ class ChatMessage(hetu.BaseComponent):
     - 号可能被复用：主库故障切换丢了最后几次提交、主库崩溃后用 AOF / RDB 重启、整库从备份恢复，数据和号都会回退；易失表每次维护清空，号从 1 重来；只导入了行、或者手工删了计数器，要跑一次 `hetu upgrade` 校准。
     - 新旧版本不能混跑。旧版的服务器、`LocalApp`、按组件名连接的 headless 客户端读到带 `commit_seq` 的 schema 会报错、拒绝启动；但**传组件类连接的旧版 headless 客户端不会报错**，它会照旧写入没有号（0）的行，消费方永远看不到这些行。所以要先升级 headless 客户端，再打开 `commit_seq`。
 - **`namespace=` 只是一个标签。** 任何字符串都可以。运行中的服务器在启动时绑定到恰好一个命名空间（`--namespace`），并且只加载该命名空间的 `系统` 和 `端点`；如果这些 `系统` 引用了其他命名空间的 `组件`，则这些组件也会随之加载。要托管多个命名空间，请启动多台服务器。
+    - 例外是 `namespace="global"`：它的 `系统` 和 `端点` 会加载进每个命名空间，用于在项目间通用。`define_endpoint` 不写 `namespace` 时默认就是 `global`（`define_system` 的默认值是 `default`）。
 
 ## 系统
 
