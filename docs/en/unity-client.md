@@ -15,13 +15,16 @@ points:
 - **`HeTuClient.Instance`** — singleton over one physical WebSocket. Bare
   metal: you call `Connect`, you handle drops, you re-auth yourself.
 - **`HeTuSessionClient.Instance`** — *recommended for game clients.*
-  Singleton too. A persistent logical session built on top of `HeTuClient`:
+  A persistent logical session built on top of `HeTuClient.Instance`:
   auto-reconnect, re-runs your `bootstrap` (e.g. login), and restores every
-  live subscription on its own.
+  live subscription on its own. When you need a second connection (a social
+  server, say), `new HeTuSessionClient(name)` owns one of its own — see
+  [Multiple connections](#multiple-connections).
 
 The wire protocol, components, `CallSystem`, and `WatchRow` / `WatchRange`
-shapes are identical between the two — the session client just keeps them
-alive across network drops. Read [Connect, call, disconnect](#connect-call-disconnect)
+shapes are essentially the same between the two — the session client keeps
+them alive across network drops, and adds offline-call handling, liveness
+checks and a few more. Read [Connect, call, disconnect](#connect-call-disconnect)
 first to understand the primitives, then jump to
 [Logical session](#logical-session-hetusessionclient) for the production
 pattern.
@@ -49,9 +52,9 @@ The wizard pops automatically on first import; that's expected.
 
 ## Connect, call, disconnect
 
-The whole client is a singleton: `HeTuClient.Instance`. There is no separate
-"client builder" object — you configure callbacks on the singleton and call
-`Connect`.
+`HeTuClient.Instance` is the default connection: you configure callbacks on it
+and call `Connect`. (For more than one connection, use
+`new HeTuSessionClient(name)` — see [Multiple connections](#multiple-connections).)
 
 ```csharp
 using HeTu;
@@ -177,6 +180,11 @@ HeTuClient.Instance.SystemLocalCallbacks["move_to"] = args =>
     transform.position = new Vector3((float)args[0], 0, (float)args[1]);
 };
 ```
+
+`HeTuSessionClient` has `SystemLocalCallbacks` too, forwarded to its own
+connection (for `Instance`, that's `HeTuClient.Instance`'s). In a session, local
+callbacks run when a call is actually sent: queued calls run theirs after the
+reconnect.
 
 ## Subscriptions: `WatchRow` vs `WatchRange` vs `WatchTable`
 
@@ -499,12 +507,13 @@ Two caveats:
 
 A bare `HeTuClient` is one physical WebSocket — if it drops, your data goes
 silent until you reconnect, re-login, and re-issue every `WatchRow` /
-`WatchRange`. `HeTuSessionClient` does that bookkeeping for you. Like
-`HeTuClient`, it's a singleton (`HeTuSessionClient.Instance`) — it owns the
-underlying `HeTuClient.Instance`, reconnects on its own, replays your
-`bootstrap` (typically the login round-trip), and re-issues every still-alive
-subscription using its **original watch intent** (component + index + value /
-range).
+`WatchRange`. `HeTuSessionClient` does that bookkeeping for you: it
+reconnects on its own, replays your `bootstrap` (typically the login
+round-trip), and re-issues every still-alive subscription using its
+**original watch intent** (component + index + value / range).
+`HeTuSessionClient.Instance` runs on the underlying `HeTuClient.Instance`;
+when you need a second connection (a social server, say), use
+`new HeTuSessionClient(name)` — see [Multiple connections](#multiple-connections).
 
 ```csharp
 var session = HeTuSessionClient.Instance;
@@ -513,8 +522,8 @@ await session.Connect(
     "ws://127.0.0.1:2466/hetu/MyGame",
     bootstrap: async client =>
     {
-        // 'client' is HeTuClient.Instance — the physical connection that's
-        // being brought up. Re-auth on every (re)connect.
+        // 'client' is the physical connection this session is bringing up
+        // (HeTuClient.Instance for Instance). Re-auth on every (re)connect.
         await client.CallSystem("login", SelfID);
     });
 // session.State is now Ready.
@@ -538,7 +547,7 @@ Awaitable Connect(
     Func<HeTuClient, Awaitable> bootstrap = null,
     TimeSpan? reconnectDelay = null,        // default: 1s
     TimeSpan? maxReconnectDelay = null,     // default: 30s (exponential cap)
-    int maxReconnectAttempts = 20,          // 0 = unlimited
+    int? maxReconnectAttempts = null,       // null = keep the MaxReconnectAttempts property (initially 20); <= 0 = unlimited
     TimeSpan? connectTimeout = null,        // default: 30s
     TimeSpan? requestTimeout = null,        // default: 30s
     double? reconnectJitter = null);        // default: 0.5
@@ -552,8 +561,9 @@ What the await can do:
   initial connect (socket close, bootstrap throw, restore error) lands in
   `Faulted` terminal state on the first attempt, and the awaiter sees the
   original exception (e.g. your `CallSystem("login", ...)` exception, or
-  `InvalidOperationException("Connection closed: <reason>")`). Retries with
-  the same URL / credentials wouldn't help, so the SDK doesn't try.
+  `InvalidOperationException("Connection closed: <reason>")`). The SDK does
+  not retry the initial connect; whether to retry is up to the app — see
+  [Initial connect failures](#initial-connect-failures).
 - throw **`TimeoutException`** if `Ready` isn't reached within
   `connectTimeout` (default 30 s) — primarily a safety net for a transport
   that hangs without ever raising close/error. The `Message` and
@@ -561,11 +571,15 @@ What the await can do:
   `Close()`'d on the way out; you can `Connect(...)` again afterward.
 - throw **`OperationCanceledException`** if someone called `Close()` from
   another code path.
+- throw **`ObjectDisposedException`** when a session created with `new` has
+  been `Dispose()`d.
 
 Calling `Connect` while the session is already running throws — call
 `Close()` first if you really want to reconnect with a different URL. After
 `Close()` (or `Faulted`), you can `Connect` again and the state machine
-starts from scratch with a fresh core.
+starts from scratch with a fresh core: a bootstrap installed with
+`SetBootstrap` is not kept (pass it to `Connect` again), while the
+`MaxReconnectAttempts` and `QueueCallsWhileOffline` properties are.
 
 ### Defaults — when to override
 
@@ -579,18 +593,33 @@ starts from scratch with a fresh core.
   the same moment (server restart, gateway taking a node out) would
   otherwise all come back in the same instant, attempt after attempt, and
   every wave is another connection storm. Pass `0` for exact delays.
-- `maxReconnectAttempts = 20` — **only governs reconnects after the session
-  has reached `Ready` at least once**. With the exponential schedule above,
-  20 attempts spans roughly 4–8 minutes (1+2+4+8+16+30 × 15 ≈ 481 s
-  before jitter) of in-game retry before surrendering to `Faulted`. Long
-  maintenance windows: pass `0` (unlimited) so a player can leave the app
-  open and rejoin when the server returns. **Initial connect always uses 1
-  attempt** — there's no retry value when the credentials or URL might be
-  wrong.
-- `connectTimeout = 30s` — guards the **initial** `Connect` only; reconnects
-  after `Ready` aren't subject to it. If you set `maxReconnectAttempts > 0`,
-  consider raising or disabling this — otherwise whichever budget runs out
-  first wins.
+- `MaxReconnectAttempts = 20` — a property: kept across `Connect`, changeable
+  at any time (the `Connect` parameter of the same name writes it when given).
+  **It only governs reconnects after the session has reached `Ready` at least
+  once.** The drop itself counts as one failure, so a limit of N means "at
+  most N − 1 reconnects after the drop"; with the exponential schedule above,
+  20 spans roughly 4–8 minutes of in-game retry before surrendering to
+  `Faulted`. For long maintenance windows, or a secondary connection that
+  must not block the game, set it to `0` (unlimited). Changing it does **not**
+  reset the consecutive-failure count (`ConsecutiveFailures`): if the count is
+  already at or above the new limit, the next failure goes to `Faulted`.
+  Immediate reconnects started by [`CheckAlive`](#liveness-checkalive) are not
+  counted. **The initial connect always uses 1 attempt.**
+- `connectTimeout = 30s` — the whole budget of the initial `Connect` (on
+  expiry: `Close()` and `TimeoutException`). After `Ready`, it also bounds the
+  connect + bootstrap part of every reconnect attempt: on expiry the attempt
+  counts as one failure and backs off as usual. Restoring subscriptions has no
+  total limit (subscriptions are restored one by one; with many of them on a
+  high-latency link that can legitimately exceed 30 s) — each restore request
+  is bounded by `requestTimeout` instead.
+- `requestTimeout = 30s` — no-response timeout per request: if nothing comes
+  back for that long, the connection is considered dead and the session
+  reconnects. It also bounds each subscription-restore request. Passing
+  `TimeSpan.Zero` turns these protections off.
+- All of these timers run on real time and ignore `Time.timeScale`; while the
+  app is in the background the player loop stops and so do the timers, which
+  resume in the foreground (hence call [`CheckAlive`](#liveness-checkalive) on
+  resume).
 
 ### State machine
 
@@ -599,56 +628,277 @@ transition:
 
 | State                    | Meaning                                                                                            |
 |--------------------------|----------------------------------------------------------------------------------------------------|
-| `Stopped`                | Initial, or after `Close()` / `Dispose()`. `Connect()` moves it forward.                           |
+| `Stopped`                | Initial, or after `Close()` / `Dispose()`. `Connect()` moves it forward (a session created with `new` can't be used after `Dispose()`). |
 | `Connecting`             | WebSocket handshake in progress.                                                                   |
 | `Bootstrapping`          | Socket up; your `bootstrap` delegate is running.                                                   |
 | `RestoringSubscriptions` | Bootstrap done; re-issuing each live `WatchRow` / `WatchRange`.                                    |
-| `Ready`                  | Queued calls have been flushed; the `Ready` event fires. Steady state.                             |
-| `Reconnecting`           | Transient drop; waiting out the current back-off delay (with jitter), then back to `Connecting`.  |
-| `Faulted`                | Terminal — either an initial-connect failure (always terminal), post-Ready `maxReconnectAttempts` reached, kicked (`HeTuKickedException`, never retried), or another terminal close code such as rejected (`HeTuConnectionRejectedException`, never retried). `Faulted` event carries the last `Exception`. |
+| `Ready`                  | Queued calls and subscriptions have been sent. Steady state.                                       |
+| `Reconnecting`           | Transient drop; waiting out the current back-off delay (with jitter), then back to `Connecting`. `CheckAlive` cuts the wait short. |
+| `Faulted`                | Terminal — initial-connect failure, post-Ready reconnect attempts exhausted, bootstrap permanently rejected, kicked, or another terminal close code. See [After Faulted](#after-faulted-recovery-in-the-app). |
 
 The `Faulted` **event** is broader than the `Faulted` **state**: it fires
-once per failed attempt — pre-Ready failures fire it once then go terminal;
-post-Ready transient drops fire it on every retry. Check `session.State`
-from inside the handler to tell terminal from transient (post-Ready retry
-keeps state in `Reconnecting`).
+once per failed attempt, and it fires **before** the SDK decides between
+reconnecting and giving up — inside the handler `session.State` is still the
+pre-failure state, and calling `Connect` there throws "already running".
+**The terminal signal is `StateChanged(Faulted)`**; put app-level recovery
+there, and record the last exception from the `Faulted` event if you need
+the cause.
 
 Being kicked is the exception to retrying: when the account logs in
 elsewhere, the server closes the connection with close code `4001`, and the
 session goes straight to `Faulted` with a `HeTuKickedException` instead of
 reconnecting — a reconnect would re-run your login `bootstrap` and kick the
-other device, and the two would keep kicking each other. Check for it in the
-`Faulted` handler (or around `await Connect`) to show "logged in elsewhere".
-Any other terminal close code (4000-4999, e.g. `4002` rejected) likewise goes
-straight to `Faulted`, with a `HeTuConnectionRejectedException`: retrying the
-same request would only be rejected again. Show something like "version
-mismatch, please update".
+other device, and the two would keep kicking each other. Show "logged in
+elsewhere". Any other terminal close code (4000-4999, e.g. `4002` rejected)
+likewise goes straight to `Faulted`, with a `HeTuConnectionRejectedException`:
+retrying the same request would only be rejected again. Show something like
+"version mismatch, please update".
+
+### After Faulted: recovery in the app
+
+| Cause | Example | What apps usually do |
+|---|---|---|
+| Kicked (4001, `HeTuKickedException`) | Same account logged in on another device | Tell the player; don't reconnect |
+| Other terminal codes (4000-4999, `HeTuConnectionRejectedException`) | Client newer than the server | Ask to update |
+| Bootstrap permanently rejected after `Ready` (see below) | Expired ticket, login refused | Get fresh credentials, then `Connect` again |
+| Reconnect attempts exhausted | The limit of 20 ran out | Main connection: show a dialog; secondary: `Connect` again later |
+| Initial connect failed | Server unreachable | Retry in the app — see [Initial connect failures](#initial-connect-failures) |
+
+Once in `Faulted`, every subscription handle of the session is disposed
+(`sub.IsDisposed` is true; R3 chains get OnCompleted, plain events get
+nothing), and further calls and subscriptions throw `HeTuNotReadyException`.
+To recover, `Connect` again (a fresh core) and rebuild your subscriptions.
+The SDK does not carry subscriptions across `Faulted`: the re-login may be a
+different account, and the old subscriptions' conditions (owner = the old id,
+say) would be wrong.
+
+**How bootstrap exceptions are classified.** After `Ready`, when the bootstrap
+throws while the socket is still alive, these count as transient and the
+session backs off and reconnects as usual; anything else
+(`HeTuCallFailedException`, other `HeTuCallRejectedException`s, your own
+exceptions) counts as a permanent rejection and goes straight to `Faulted`:
+
+- `OperationCanceledException` and subclasses
+- `TimeoutException`
+- `HeTuNotReadyException`, `CallOutcomeUnknownException` (e.g. the bootstrap
+  first fetches a ticket from another session, and that one dropped)
+- `HeTuCallRejectedException` with `Code == "RATE_LIMITED"` (the built-in
+  `@rate_limit` guard)
+
+To make the SDK retry, throw `OperationCanceledException`: when the login
+System returns a transient failure such as "server busy", rethrow it as one.
+Mind the debug / release difference: when the login System raises on the
+server, debug mode replies with an `err` frame (the client throws
+`HeTuCallFailedException`, a permanent rejection) while release mode closes
+the connection with 1011 (handled as a drop and reconnected).
+
+**The bootstrap of an abandoned attempt.** When a reconnect attempt times out
+or drops, its bootstrap doesn't stop by itself; every attempt gets the same
+`HeTuClient`, so requests it sends after waking up land on the current
+connection (logging in twice, using an expired ticket). Read
+`BootstrapCancellation` once at the start of the bootstrap and check it after
+waiting on another session:
+
+```csharp
+bootstrap: async client =>
+{
+    var ct = social.BootstrapCancellation;   // read once at the start: this attempt's token
+    var ticket = await HeTuSessionClient.Instance.CallSystem("issue_social_ticket");
+    ct.ThrowIfCancellationRequested();       // this attempt was abandoned: don't log in on the current connection
+    await client.CallSystem("login_with_ticket", ticket.To<string>());
+}
+```
+
+### Initial connect failures
+
+The SDK does not retry the initial connect: when connecting or the bootstrap
+fails, the session goes to `Faulted` (`HasBeenReady == false`) and
+`await Connect` throws the original exception; when `connectTimeout` expires,
+the session is `Close()`d (`Stopped`) and `await Connect` throws
+`TimeoutException`. Where a retry makes sense (connecting to a social server
+for the first time mid-match while it's briefly unreachable, say), loop over
+`Connect` in the app with **back-off and jitter** — otherwise every client
+reconnects at the same instant the server comes back. Don't retry the
+kicked / rejected terminal cases.
+
+### Multiple connections
+
+`new HeTuSessionClient(name)` owns its own `HeTuClient` connection: connecting,
+logging in, reconnecting and closing only affect that one, independently of
+`HeTuSessionClient.Instance` and other sessions. `name` is just a label: this
+connection's logs are tagged `[HeTuClient:name]` and Inspector events carry
+it. Each session has its own URL, `authKey`, `bootstrap`, reconnect policy and
+events; if the server uses [custom pipeline layers](advanced.md#custom-message-pipeline-layers),
+call `session.SetupPipeline(...)` before `Connect`.
+
+Example: connect to the lobby server first as the main connection (a drop
+blocks the game); once a match starts the match server becomes the main
+connection, and the lobby connection only serves social features and must
+not block the game:
+
+```csharp
+var lobby = new HeTuSessionClient("lobby");   // keep it on a cross-scene owner
+await lobby.Connect(lobbyUrl, lobbyAuthKey, bootstrap: LoginLobby);
+
+// Entering a match: the match connection becomes the main one
+await HeTuSessionClient.Instance.Connect(matchUrl, matchAuthKey, bootstrap: LoginMatch);
+lobby.MaxReconnectAttempts = 0;          // reconnect forever
+lobby.QueueCallsWhileOffline = false;    // don't queue calls: throw HeTuNotReadyException while offline
+// point the game-blocking overlay at HeTuSessionClient.Instance.StateChanged (your code)
+
+// Back in the lobby: switch them back
+lobby.MaxReconnectAttempts = HeTuSessionClient.DefaultMaxReconnectAttempts;
+lobby.QueueCallsWhileOffline = true;
+```
+
+Showing Loading when the social panel opens, until connected (subscriptions
+ignore `QueueCallsWhileOffline` and always queue):
+
+```csharp
+CancellationTokenSource _cts;
+
+async void OnEnable()
+{
+    _cts = new CancellationTokenSource();
+    loading.SetActive(true);
+    _ = lobby.CheckAlive();   // a dead connection reconnects now instead of waiting out the back-off
+    try
+    {
+        _friends = await lobby.WatchRange<Friend>("owner", selfId, selfId, 100,
+            cancellationToken: _cts.Token);   // withdrawn when the panel closes; no handle for a closed panel
+    }
+    catch (OperationCanceledException)
+    {
+        return;
+    }
+    loading.SetActive(false);
+}
+
+void OnDisable()
+{
+    _cts.Cancel();
+    _friends?.Dispose();
+    _friends = null;
+}
+```
+
+Also worth knowing:
+
+- **The Editor windows only show `Instance`.** The Inspector and Post Station
+  windows only show the `HeTuClient.Instance` connection; in a project whose
+  main connection switches, one phase's main traffic is always out of view.
+  Other sessions can log their traffic to the console:
+  `lobby.ConfigureInspector(true); lobby.AddInspectorDispatcher(new LoggerInspectorTraceDispatcher());`
+  (the log lines carry the connection name).
+- **Forwarded members.** `OnCallRejected`, `SystemLocalCallbacks`, the
+  Inspector methods and `SetupPipeline` go to the session's own connection.
+  The session does not expose its `HeTuClient`: the one the bootstrap receives
+  is for login-style requests — don't keep it and `Close()` it directly, or
+  the session never hears about the close.
+- **Lifetime.** A session created with `new` is `Dispose()`d automatically
+  when Play mode or the application exits; nothing else closes it for you.
+  Keep it on a cross-scene owner and `Dispose()` it on logout. A session set
+  to reconnect forever keeps reconnecting in the background if you forget it.
+  With Domain Reload disabled in the Editor, the two properties of `Instance`
+  carry over into the next Play session.
+
+### Liveness: `CheckAlive`
+
+Back in the foreground, a connection is often **half-open**: while the phone
+was in the background the NAT mapping expired or the network changed, so the
+server's close never reached the client; the socket still looks Open and the
+session is still `Ready`, and only a request timing out (30 s) reveals it. A
+connection without traffic (a social connection, say) can stay half-open until
+the player opens the panel. `CheckAlive()` makes the session confirm the
+connection quickly and reconnect at once if it's dead:
+
+| Session state | Behavior | Result |
+|---|---|---|
+| `Ready` | Sends a probe; its reply → alive; a whole window (5 s by default) without a single frame → considered dead, goes through the normal drop handling (subscriptions suspended, restored after reconnect) | `Alive` / `Connecting` |
+| `Reconnecting` | Starts a reconnect attempt now (at most once per back-off period, not counted against the limit) | `Connecting` |
+| Connecting / bootstrapping / restoring | Does nothing (the attempt is bounded by `connectTimeout` and friends) | `Connecting` |
+| Not running | Does nothing | `NotRunning` |
+
+```csharp
+void OnApplicationPause(bool paused)
+{
+    if (!paused)
+    {
+        _ = HeTuSessionClient.Instance.CheckAlive();
+        _ = lobby.CheckAlive();
+    }
+}
+```
+
+- Call it for every session when the app returns to the foreground, and for a
+  session when a feature depending on it opens. The SDK does not hook the app
+  lifecycle itself.
+- The probe subscribes to a core table the client has no permission on; the
+  server needs no configuration, and older servers handle it too. It shows up
+  in the Inspector (a `get` on `Connection`).
+- Only the probe's own reply counts: stale frames that queued up while in the
+  background don't prove the connection is alive. Other frames arriving within
+  the window (backlogged pushes, replies queued ahead) grant one more window,
+  up to `requestTimeout` in total.
+- Probes are at least 2 s apart; calls in between merge into the next probe,
+  and every result comes from a probe sent after the call — so calling it every
+  frame won't run into the server's receive rate limit.
+- The server processes a connection's requests one at a time: a slow RPC ahead
+  of the probe that runs longer than the window makes it a false "dead" (in-flight
+  calls fail with `CallOutcomeUnknownException` and the login runs again). Apps
+  with such RPCs pass a larger window to `CheckAlive(timeout)`.
 
 ### `CallSystem` semantics
 
 Calls behave differently depending on *when* a drop hits them:
 
-- **Not yet sent (queued before `Ready`)** — held until the session is
-  `Ready`, then dispatched in order. Safe to issue from anywhere, including
-  from inside the `Ready` event.
+- **Not yet sent (queued before `Ready`)** — by default held until the session
+  is `Ready`, then dispatched in order. Safe to issue from anywhere, including
+  from inside a `StateChanged(Ready)` handler. With
+  `QueueCallsWhileOffline = false`, calls made while offline (connecting /
+  reconnecting) throw `HeTuNotReadyException` right away, guaranteed unsent;
+  during `Bootstrapping` / `RestoringSubscriptions` the connection is already
+  up, so they still queue, and if that attempt fails they fail with
+  `HeTuNotReadyException`.
 - **In-flight when the socket dropped** — fail with
   `CallOutcomeUnknownException`. The session **never auto-retries** these,
   because the server may already have applied the call's side-effects. If
   the call is idempotent, catch and retry it yourself.
+- **The session isn't running** (never `Connect`ed, after `Close()` /
+  `Faulted`, or a `new` session after `Dispose()`) — `CallSystem` and `Watch*`
+  throw `HeTuNotReadyException` synchronously (it derives from
+  `InvalidOperationException`; `State` is the session state at the time).
+  Synchronously, so a fire-and-forget `_ = session.CallSystem(...)` still
+  surfaces the error at the call site.
 
 ```csharp
 try {
-    await session.CallSystem("buy", itemId);
+    await lobby.CallSystem("send_chat", text);
+} catch (HeTuNotReadyException) {
+    toast.Show("Not connected — the message was not sent");
 } catch (CallOutcomeUnknownException) {
-    // Server may or may not have charged the player. Decide per-call.
+    // The server may or may not have applied it. Decide per call.
+    toast.Show("Connection lost — the message may have been sent");
 }
 ```
+
+The guarantee runs one way: a call that fails with `HeTuNotReadyException`
+was definitely not sent; the converse doesn't hold — a call sent into a dead
+connection whose close hasn't arrived yet fails with
+`CallOutcomeUnknownException`, and calls in flight at `Close()` fail with
+`OperationCanceledException`; either may have taken effect.
+
+Queued calls can't be withdrawn: with `QueueCallsWhileOffline = true`, a call
+the user already gave up on (the panel long closed) may run minutes or hours
+later, and periodic calls pile up and go out all at once on reconnect, possibly
+hitting the server's receive rate limit (4002). Sessions that must not block
+the game and reconnect forever should set it to `false`.
 
 ### Subscription survival
 
 `session.WatchRow<T>` / `session.WatchRange<T>` return the same
-`RowSubscription<T>` / `IndexSubscription<T>` you've seen above, with three
-extra hooks the session populates:
+`RowSubscription<T>` / `IndexSubscription<T>` you've seen above, with extra
+hooks the session populates:
 
 - **`sub.IsStale`** — `true` while the underlying socket is down. `sub.Data`
   / `sub.Rows` keep their last-known values; no updates are coming until
@@ -659,24 +909,36 @@ extra hooks the session populates:
   `OnDelete` events (and the matching R3 streams), so your handlers see a
   clean diff — not just a "everything reloaded" signal. Use it to clear
   any "stale" indicators in your UI.
+- **`sub.IsDisposed`** — `true` once you disposed it, or once the subscription
+  died (the session was `Close()`d / `Faulted`, or the row was gone when
+  restoring). A dead handle's `IsStale` is always `false`, so `IsStale` alone
+  can't tell you.
 - **De-duplication** — calling `WatchRow` / `WatchRange` twice with the
   same arguments sends one server subscription but hands each caller
   **its own** subscription object; the remote unsubscribe only happens
   when *every* one is disposed, and a reconnect restores the query once
   for all of them.
+- **Cancelling the wait** — the last parameter of `WatchRow` / `WatchRange` /
+  `WatchTable` is a `CancellationToken`: cancel it before the result arrives
+  and the await ends with `OperationCanceledException`, and the subscription
+  is withdrawn from the session (not sent if still queued; unsubscribed when
+  the reply arrives if already sent), so a late handle never reaches a closed
+  UI. Pass `destroyCancellationToken`, or the panel's own token (see the
+  example in [Multiple connections](#multiple-connections)).
 
 `RowSubscription`'s restore target is the **bound row's `ID`**, not the
 original index/value: if your call was `session.WatchRow<Player>("owner",
 userId)` and the matched row's primary key is `42`, reconnects re-subscribe
 by `id=42`. A row that stops matching the original predicate while you were
-offline is **not** swapped out — the subscription fires `Update(null)` and
-stays bound to `42`.
+offline (its owner changed, say) is **not** swapped for another row — the
+subscription stays bound to `42`; if the row was deleted, a delete is pushed
+first and then the handle is disposed.
 
 ### Shutdown
 
-`HeTuSessionClient.Instance.Close()` (or `Dispose()` — they're aliases)
-cancels in-flight calls with `OperationCanceledException`, disposes every
-subscription it owns, and tears the socket down. The singleton itself
+`HeTuSessionClient.Instance.Close()` (or `Dispose()` — for `Instance` they're
+aliases) cancels in-flight calls with `OperationCanceledException`, disposes
+every subscription it owns, and tears the socket down. The singleton itself
 survives — call `Connect(...)` again to start a fresh session.
 
 ```csharp
@@ -688,12 +950,17 @@ async void Start() {
 void OnDestroy() => HeTuSessionClient.Instance.Close();
 ```
 
+A session created with `new` can `Connect` again after `Close()`; `Dispose()`
+also releases its own connection, after which it can't be used. See the
+lifetime notes under [Multiple connections](#multiple-connections).
+
 ## Unity version notes
 
-- **Unity 6000+** — `Connect`, `CallSystem`, `WatchRow`, and `WatchRange` return
-  `Awaitable<T>`. Use `await Awaitable.WaitForSecondsAsync(...)` for delays.
-- **Unity 2022.3** — same APIs return `UniTask<T>`. Install UniTask through
-  the Setup Wizard. Use `await UniTask.Delay(ms)` for delays.
+- **Unity 6000+** — `Connect`, `CallSystem`, `WatchRow`, `WatchRange`,
+  `WatchTable` and `CheckAlive` return `Awaitable` / `Awaitable<T>`. Use
+  `await Awaitable.WaitForSecondsAsync(...)` for delays.
+- **Unity 2022.3** — same APIs return `UniTask` / `UniTask<T>`. Install UniTask
+  through the Setup Wizard. Use `await UniTask.Delay(ms)` for delays.
 
 Both code paths are compiled behind `#if UNITY_6000_0_OR_NEWER`, so your
 calling code only needs to choose one delay style.

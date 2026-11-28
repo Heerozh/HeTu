@@ -739,6 +739,8 @@ PACKET_LAYERS:
 - 是否需要握手指定（`is_handshake_required()`）决定它是否在 websocket 打开期间有机会协商参数。大多数层（压缩、分帧）返回 `False`。默认的 `crypto` 层返回 `True` 以执行 ECDH 密钥交换。
 
 Unity SDK 附带了匹配的默认值。如果你添加了自定义层，你需要一个匹配的客户端实现——线路上没有自动发现机制。
+客户端在连接之前配置：默认连接用 `HeTuClient.Instance.SetupPipeline(...)`；`new HeTuSessionClient(name)` 出来的
+会话自带一条连接，用 `session.SetupPipeline(...)`（只能在会话不在运行时调用）。层对不上时服务器会以 4002 断开握手。
 
 ## 自定义 HTTP 端点
 

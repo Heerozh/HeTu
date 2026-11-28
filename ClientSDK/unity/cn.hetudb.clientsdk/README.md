@@ -56,8 +56,11 @@ public class NetBootstrap : MonoBehaviour
 
 ### 推荐入口：逻辑会话
 
-- `HeTuSessionClient.Instance` —— 单件，和 `HeTuClient.Instance` 一样一个进程一个。
+- `HeTuSessionClient.Instance` —— 默认会话，用 `HeTuClient.Instance` 那条连接。需要第二条连接（比如社交服）时
+  `new HeTuSessionClient("lobby")`，它自带一条连接，连接、登录、重连、关闭都只管自己这条。
     - 管理持续存在的逻辑会话，而不是只管理一条当前 WebSocket。
+    - 每个会话的 `MaxReconnectAttempts`（重连上限）、`QueueCallsWhileOffline`（离线时调用排队还是当场抛
+      `HeTuNotReadyException`）可以分别设、运行中改；回前台、打开功能时调 `CheckAlive()`，连接死了就立刻重连。
     - 断线后会重新建立连接、先执行 `bootstrap`，再恢复仍然存活的订阅。
     - `WatchRow` / `WatchRange` 返回的就是普通 `RowSubscription` /
       `IndexSubscription` 句柄；同一 canonical `sub_id` 的多次订阅共用一个服务端订阅，
