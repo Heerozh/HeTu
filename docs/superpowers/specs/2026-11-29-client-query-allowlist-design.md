@@ -47,8 +47,9 @@ OWNER / RLS 表的范围订阅先按 limit 读，再按行判定筛掉看不见�
 目标：
 
 - 公开表（EVERYBODY / USER）的客户端查询默认全关，按"索引 + 查询方式"在 `property_field` 上开放。
-- OWNER 和判定为"相等"的 RLS 表不用声明：自动只放行锚定在判定列上的查询，以及最多一行的查询。
-- 判定不是"相等"的 RLS 表：锚定查询和最多一行的查询自动放行，其余同公开表，按声明开放。
+- OWNER 和判定为"相等"的 RLS 表不用声明：自动只放行锚定在判定列上的查询，以及最多一行的查询。锚定是指查询条件
+  把判定列定死成一个当前连接看得见的值（比如 owner = 自己，§4.2）；最多一行是指按 id 或 unique 索引点查（§4.3）。
+- 判定不是"相等"的 RLS 表：锚定查询和最多一行的查询自动放行，其余同公开表，按声明开放（例子见 §4.2 末尾）。
 - id 点查始终开放，id 区间查询不开放。
 - 不需要迁移：`client_query` 不进 schema。
 
@@ -153,6 +154,39 @@ admin 连接全部放行。其余连接：
 
 被拒的例子（OWNER 表）：`range(Item, "owner", 0, 300)`（判定列上的区间）、`range(Item, "price", 0, 100)`（别的
 单列索引）、`WatchRow("owner", 别人的 id)`（值通不过判定）、`range(Item, "id", 0, inf)`（id 区间）。
+
+判定不是"相等"时的例子：任务表按等级解锁，行的 `min_level` 不超过玩家等级才看得见（等级由登录 System 写进
+`ctx.user_data["level"]`）：
+
+```python
+@hetu.define_component(
+    namespace="Game",
+    permission=hetu.Permission.RLS,
+    rls_compare=("le", "min_level", "level"),  # 行.min_level <= ctx 的 level 才看得见
+)
+class Quest(hetu.BaseComponent):
+    min_level: np.int32 = hetu.property_field(0, index=True)  # 判定列
+    code: str = hetu.property_field("", dtype="U16", unique=True)  # 任务编号
+    reward: np.int32 = hetu.property_field(0, index=True)
+    priority: np.int32 = hetu.property_field(0, groupby="min_level")
+```
+
+玩家等级 30 时：
+
+| 查询 | 结果 | 原因 |
+|---|---|---|
+| `range(Quest, "min_level", 20)` | 自动放行 | 锚定：min_level 定死成 20，20 ≤ 30，结果每行都看得见 |
+| `range(Quest, "priority", 0, 9, group={"min_level": 20})` | 自动放行 | 锚定：分组值把 min_level 定死成 20 |
+| `WatchRow("code", "Q-001")`、`WatchRow("id", 123)` | 自动放行 | 最多一行（§4.3） |
+| `range(Quest, "min_level", 40)` | 看声明 | 定死的值 40 > 30，不算锚定 |
+| `range(Quest, "min_level", 0, 30)` | 看声明 | 区间，没把判定列定死成一个值 |
+| `range(Quest, "reward", 0, 100)` | 看声明 | 别的索引上的多行查询 |
+
+"看声明"和公开表一样：这个索引声明了 `client_query` 才放行，放行后照现在的先查后筛执行。`range(Quest,
+"min_level", 0, 30)` 其实没问题（min_level 都不超过 30，全看得见），但服务端认不出来（§9 不做区间锚定），要由开发者
+给 `min_level` 声明 `client_query="range"`。声明之后 `range(Quest, "min_level", 0, 100)` 也会放行，31 到 100 的行
+照样占 limit 名额、能当探针，这是开发者开放时接受的。"相等"型判定下不锚定的多行查询一定会读到别人的行，没有这种
+"其实没问题"的情况，所以不允许声明（§3.2）。
 
 ### 4.3 unique 索引点查（RLS 表）
 
