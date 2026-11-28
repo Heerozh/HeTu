@@ -2582,6 +2582,21 @@ namespace Tests.HeTu
             // 会话状态因此 stale 在 Ready。
             public void SimulateSilentDrop() => IsConnected = false;
 
+            // 为 true 时调用当场被回绝、什么都不发（模拟 client 缓存的状态已不是 Connected，
+            // CallSystemSync 的 EnsureConnected 当场以 Canceled 回调）
+            public bool CancelCallsAtDispatch { get; set; }
+
+            // HoldCallsOpen 时挂住的调用，测试用 ReleaseHeldCalls 以指定结果释放
+            private readonly List<Action<JsonObject, CallOutcome, string>> _heldCalls = new();
+
+            public void ReleaseHeldCalls(CallOutcome outcome)
+            {
+                var snapshot = _heldCalls.ToArray();
+                _heldCalls.Clear();
+                foreach (var respond in snapshot)
+                    respond(null, outcome, null);
+            }
+
             public void CallSystem(string systemName, object[] args,
                 Action<JsonObject, CallOutcome, string> onResponse,
                 bool awaitPush = false,
@@ -2589,11 +2604,20 @@ namespace Tests.HeTu
             {
                 if (ThrowOnCall != null)
                     throw ThrowOnCall;
+                if (CancelCallsAtDispatch)
+                {
+                    onResponse(null, CallOutcome.Canceled, null);
+                    return;
+                }
+
                 Calls.Add(new CallRecord(systemName, args, awaitPush));
                 if (onAnswered != null)
                     _answerers[systemName] = onAnswered;
                 if (HoldCallsOpen)
+                {
+                    _heldCalls.Add(onResponse);
                     return;
+                }
                 if (FailCallsWithReason != null)
                     onResponse(null, CallOutcome.Failed, FailCallsWithReason);
                 else
