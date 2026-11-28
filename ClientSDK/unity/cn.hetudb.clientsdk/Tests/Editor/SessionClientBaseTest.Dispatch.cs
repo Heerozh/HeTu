@@ -129,5 +129,44 @@ namespace Tests.HeTu
             Assert.NotNull(sub);
             sub.Dispose();
         }
+
+        [Test]
+        public void CallFromReadyStateChanged_GoesAfterQueuedCalls()
+        {
+            // 进 Ready 时先切状态、再发排队的调用：StateChanged(Ready) 回调里发的调用不能插到排队的
+            // 调用前面（离线时排了 buy_item，回调里发 refresh_inventory，要先 buy 后 refresh）
+            var t1 = new FakeTransport("c1");
+            var scheduler = new VirtualScheduler();
+            var session = CreateVirtualSession(scheduler, t1);
+            session.StateChanged += s =>
+            {
+                if (s == HeTuSessionState.Ready)
+                    session.CallSystem("from_ready_handler", Array.Empty<object>(), _ => { },
+                        _ => { });
+            };
+            session.Start();
+            session.CallSystem("queued_1", Array.Empty<object>(), _ => { }, _ => { });
+            session.CallSystem("queued_2", Array.Empty<object>(), _ => { }, _ => { });
+            t1.RaiseConnected();
+
+            Assert.AreEqual(HeTuSessionState.Ready, session.State);
+            CollectionAssert.AreEqual(new[] { "queued_1", "queued_2", "from_ready_handler" },
+                t1.Calls.Select(c => c.SystemName));
+        }
+
+        [Test]
+        public void CallWhileReady_WithEmptyQueue_IsSentRightAway()
+        {
+            // 队列是空的：照旧当场发出
+            var t1 = new FakeTransport("c1");
+            var scheduler = new VirtualScheduler();
+            var session = CreateVirtualSession(scheduler, t1);
+            session.Start();
+            t1.RaiseConnected();
+
+            session.CallSystem("now", Array.Empty<object>(), _ => { }, _ => { });
+
+            CollectionAssert.AreEqual(new[] { "now" }, t1.Calls.Select(c => c.SystemName));
+        }
     }
 }
