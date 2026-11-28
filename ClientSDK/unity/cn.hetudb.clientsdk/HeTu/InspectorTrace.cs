@@ -36,8 +36,8 @@ namespace HeTu
     public class LoggerInspectorTraceDispatcher : IInspectorTraceDispatcher
     {
         public void Dispatch(InspectorTraceEvent traceEvent) =>
-            // 将InspectorTraceEvent打印到控制台，注意时间用本地时间
-            Logger.Instance.Info(
+            // 将InspectorTraceEvent打印到控制台，注意时间用本地时间；tag 带上产生它的连接名
+            Logger.Instance.InfoTagged(LogScope.TagFor(traceEvent.Connection),
                 $"Inspector: {traceEvent.StartTimeUtc.ToLocalTime()} " +
                 $"| {traceEvent.Type} " +
                 $"| {traceEvent.Target} " +
@@ -84,6 +84,12 @@ namespace HeTu
     {
         public string TraceId { get; set; }
 
+        /// <summary>
+        ///     产生这个事件的连接名（<see cref="HeTuClientBase.Name" />）；默认连接为 null。
+        ///     Name of the connection that produced the event; null for the default one.
+        /// </summary>
+        public string Connection { get; set; }
+
         public DateTime StartTimeUtc { get; set; }
 
         public string Type { get; set; }
@@ -119,6 +125,7 @@ namespace HeTu
             new()
             {
                 TraceId = TraceId,
+                Connection = Connection,
                 StartTimeUtc = StartTimeUtc,
                 Type = Type,
                 Target = Target,
@@ -142,6 +149,15 @@ namespace HeTu
     {
         private const string NotAvailable = "-";
         private readonly List<IInspectorTraceDispatcher> _dispatchers = new();
+
+        // 所属连接的名字，填进每个事件的 Connection；默认连接为 null
+        private readonly string _connection;
+
+        public InspectorTraceCollector() : this(null)
+        {
+        }
+
+        internal InspectorTraceCollector(string connection) => _connection = connection;
 
         private readonly Dictionary<string, Stopwatch> _pendingStopwatches = new();
         private readonly Dictionary<string, InspectorTraceEvent> _pendingTraces = new();
@@ -207,6 +223,7 @@ namespace HeTu
                 var traceEvent = new InspectorTraceEvent
                 {
                     TraceId = traceId,
+                    Connection = _connection,
                     StartTimeUtc = DateTime.UtcNow,
                     Type = type,
                     Target = target,
@@ -290,6 +307,7 @@ namespace HeTu
                 var traceEvent = new InspectorTraceEvent
                 {
                     TraceId = Guid.NewGuid().ToString("N"),
+                    Connection = _connection,
                     StartTimeUtc = DateTime.UtcNow,
                     Type = HeTuClientBase.MessageUpdate,
                     Target = target,

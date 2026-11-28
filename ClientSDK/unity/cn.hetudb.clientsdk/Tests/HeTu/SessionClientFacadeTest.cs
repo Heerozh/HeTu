@@ -14,7 +14,7 @@ using Cysharp.Threading.Tasks;
 namespace Tests.HeTu
 {
     [TestFixture]
-    public sealed class SessionClientFacadeTest
+    public sealed partial class SessionClientFacadeTest
     {
         [UnityTest]
         public IEnumerator Connect_CompletesWhenCoreBecomesReady() =>
@@ -497,6 +497,24 @@ namespace Tests.HeTu
 
             public bool IsConnected { get; private set; }
 
+            public long ReceivedFrames { get; private set; }
+
+            // 探活：AutoReplyProbes 为 true 时当场回复
+            public bool AutoReplyProbes { get; set; } = true;
+            public int ProbeCount { get; private set; }
+
+            public bool Probe(Action<bool> onReplied)
+            {
+                ProbeCount++;
+                if (AutoReplyProbes)
+                {
+                    ReceivedFrames++;
+                    onReplied(true);
+                }
+
+                return true;
+            }
+
             public event Action Connected;
             public event Action<int, string> Closed;
 
@@ -506,13 +524,14 @@ namespace Tests.HeTu
 
             public void Close() => IsConnected = false;
 
-            public void CallSystem(string systemName, object[] args,
+            public bool CallSystem(string systemName, object[] args,
                 Action<JsonObject, CallOutcome, string> onResponse,
                 bool awaitPush = false,
                 Action<JsonObject> onAnswered = null)
             {
                 Calls.Add(new CallRecord(systemName, args, awaitPush));
                 onResponse(null, CallOutcome.Completed, null);
+                return true;
             }
 
             public void WatchRow<T>(
@@ -536,15 +555,37 @@ namespace Tests.HeTu
                     return;
                 }
 
-                onResponse(
-                    new ManagedRowCore<T>(
+                void Respond()
+                {
+                    LastIssuedRowCore = new ManagedRowCore<T>(
                         subId,
                         componentName,
                         row,
                         _remoteClient,
-                        creationTrace),
-                    false,
-                    null);
+                        creationTrace);
+                    onResponse((ManagedRowCore<T>)LastIssuedRowCore, false, null);
+                }
+
+                if (HoldWatches)
+                {
+                    _heldWatches.Add(Respond);
+                    return;
+                }
+
+                Respond();
+            }
+
+            // 为 true 时 WatchRow 的回复先挂住，测试用 ReleaseWatches 放出来
+            public bool HoldWatches { get; set; }
+            private readonly List<Action> _heldWatches = new();
+            public ManagedSubscriptionCore LastIssuedRowCore { get; private set; }
+
+            public void ReleaseWatches()
+            {
+                var snapshot = _heldWatches.ToArray();
+                _heldWatches.Clear();
+                foreach (var respond in snapshot)
+                    respond();
             }
 
             public void WatchRange<T>(

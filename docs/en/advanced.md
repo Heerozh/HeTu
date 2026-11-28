@@ -1139,7 +1139,12 @@ Three rules to keep in mind:
 
 The Unity SDK ships with the matching defaults. If you add a custom
 layer, you'll need a matching client implementation — there's no
-auto-discovery on the wire.
+auto-discovery on the wire. Configure it on the client before connecting:
+`HeTuClient.Instance.SetupPipeline(...)` for the default connection, and
+`session.SetupPipeline(...)` for a session created with
+`new HeTuSessionClient(name)`, which owns its own connection (only while the
+session isn't running). Mismatched layers make the server close the
+handshake with 4002.
 
 ## Custom HTTP endpoints
 

@@ -57,6 +57,9 @@ CLOSE_REASONS = {
 }
 
 
+# C# SDK 的探活（HeTuClientBase.TrySendProbe）订阅这张表的 id 0 行，依赖它的名字和 ADMIN 权限：
+# 非 admin 连接在读库之前就被权限挡下、回 ["sub", None, None]。改名、改权限之前先看
+# tests/test_sdk_probe_contract.py
 @define_component(namespace="core", volatile=True, permission=Permission.ADMIN)
 class Connection(BaseComponent):
     # point_sub：顶号检测 watch 的是 "owner == 本用户" 的值频道（见 ConnectionAliveChecker）

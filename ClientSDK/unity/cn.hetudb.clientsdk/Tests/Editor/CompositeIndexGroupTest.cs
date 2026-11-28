@@ -718,15 +718,19 @@ namespace Tests.HeTu
 
             public bool IsConnected => _client.IsConnected;
 
+            public long ReceivedFrames => _client.ReceivedFrames;
+
+            public bool Probe(Action<bool> onReplied) => _client.TrySendProbe(onReplied);
+
             public void Connect() => _client.Open();
 
             public void Close() => _client.Close();
 
-            public void CallSystem(string systemName, object[] args,
+            public bool CallSystem(string systemName, object[] args,
                 Action<JsonObject, CallOutcome, string> onResponse,
                 bool awaitPush = false,
                 Action<JsonObject> onAnswered = null) =>
-                _client.CallSystemSync(systemName, args, onResponse, awaitPush,
+                _client.TrySendCallSystem(systemName, args, onResponse, awaitPush,
                     onAnswered);
 
             public void WatchRow<T>(string index, object value,

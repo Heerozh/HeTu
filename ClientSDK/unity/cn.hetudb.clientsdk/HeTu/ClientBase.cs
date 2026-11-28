@@ -164,10 +164,10 @@ namespace HeTu
         internal const string MessageError = "err";
         internal const string MessageSync = "sync";
         internal const string IndexId = "id";
-        protected readonly InspectorTraceCollector InspectorCollector = new();
+        protected readonly InspectorTraceCollector InspectorCollector;
 
-        protected readonly MessagePipeline Pipeline = new();
-        protected readonly ResponseManager ResponseQueue = new();
+        protected readonly MessagePipeline Pipeline;
+        protected readonly ResponseManager ResponseQueue;
 
         protected readonly SubscriptionManager Subscriptions = new();
         protected ConnectionState State = ConnectionState.Disconnected;
@@ -191,11 +191,36 @@ namespace HeTu
         /// </summary>
         public Dictionary<string, Action<object[]>> SystemLocalCallbacks = new();
 
-        protected HeTuClientBase() => SetupPipeline(
-            new List<MessageProcessLayer>
+        protected HeTuClientBase() : this(null)
+        {
+        }
+
+        /// <param name="name">
+        ///     连接名，只是个标签：日志 tag 变成 <c>[HeTuClient:name]</c>，Inspector 事件带上它。
+        ///     null 时与默认的相同。
+        ///     Connection name, a label used in log tags and Inspector events.
+        /// </param>
+        protected HeTuClientBase(string name)
+        {
+            Name = name;
+            Log = LogScope.For(name);
+            InspectorCollector = new InspectorTraceCollector(name);
+            Pipeline = new MessagePipeline(Log);
+            ResponseQueue = new ResponseManager(Log);
+            SetupPipeline(new List<MessageProcessLayer>
             {
                 new JsonbLayer(), new ZlibLayer(), new CryptoLayer()
             });
+        }
+
+        /// <summary>
+        ///     连接名（构造时给的标签）；默认连接为 null。
+        ///     Connection name given at construction; null for the default connection.
+        /// </summary>
+        public string Name { get; }
+
+        // 本连接的日志作用域：tag 带上连接名
+        internal LogScope Log { get; }
 
         public bool IsConnected => State == ConnectionState.Connected;
 
@@ -303,10 +328,10 @@ namespace HeTu
         protected void ConnectSync(string url)
         {
             if (Pipeline.NumLayers == 0)
-                Logger.Instance.Debug("Pipeline为空，可能是忘了调用SetupPipeline");
+                Log.Debug("Pipeline为空，可能是忘了调用SetupPipeline");
 
             // 前置清理
-            Logger.Instance.Info($"正在连接到：{url}...");
+            Log.Info($"正在连接到：{url}...");
             Subscriptions.Clean();
             _pendingUnsubs.Clear();
             FinishPushCallsOnClose();
@@ -323,6 +348,7 @@ namespace HeTu
                 SendClientHandshake,
                 msg =>
                 {
+                    ReceivedFrames++;
                     if (handshakeDone)
                     {
                         OnReceived(msg);
@@ -347,7 +373,7 @@ namespace HeTu
             var serverHandshake = Pipeline.Decode(msg) as object[];
             Pipeline.Handshake(serverHandshake?.Cast<byte[]>().ToArray());
 
-            Logger.Instance.Info("<color=green>连接成功。</color>");
+            Log.Info("<color=green>连接成功。</color>");
             State = ConnectionState.Connected;
 
             OnConnected?.Invoke();
@@ -360,13 +386,13 @@ namespace HeTu
             Subscriptions.Clean();
             _pendingUnsubs.Clear();
             if (code == HeTuCloseCode.Kicked)
-                Logger.Instance.Info("连接断开：账号已在别处登录（被顶号）。");
+                Log.Info("连接断开：账号已在别处登录（被顶号）。");
             else if (code == HeTuCloseCode.Rejected)
-                Logger.Instance.Error(
+                Log.Error(
                     "连接断开：请求被服务器拒绝（调了服务器上不存在的 System、无权限、报文非法或超出" +
                     "频率上限，常见于客户端比服务器新），原因见服务器日志。");
             else if (errMsg == null)
-                Logger.Instance.Info("连接断开，收到了服务器Close消息。");
+                Log.Info("连接断开，收到了服务器Close消息。");
             OnClosed?.Invoke(errMsg);
             // 放在 OnClosed 之后：连接拆完了才跑用户代码（续体里接着 Connect / CallSystem 不会撞上
             // 拆到一半的连接）
@@ -378,10 +404,10 @@ namespace HeTu
             switch (State)
             {
                 case ConnectionState.ReadyForConnect:
-                    Logger.Instance.Error($"连接失败: {errMsg}");
+                    Log.Error($"连接失败: {errMsg}");
                     break;
                 case ConnectionState.Connected:
-                    Logger.Instance.Error($"接受消息时发生异常: {errMsg}");
+                    Log.Error($"接受消息时发生异常: {errMsg}");
                     break;
             }
         }
@@ -391,7 +417,7 @@ namespace HeTu
         /// </summary>
         public virtual void Close()
         {
-            Logger.Instance.Info("主动调用了Close");
+            Log.Info("主动调用了Close");
             FinishPushCallsOnClose();
             _pendingUnsubs.Clear();
             ResponseQueue.CancelAll("主动调用了Close");
@@ -420,7 +446,7 @@ namespace HeTu
             if (State == ConnectionState.Connected)
                 return true;
 
-            Logger.Instance.Error($"{operationName}失败，连接尚未就绪");
+            Log.Error($"{operationName}失败，连接尚未就绪");
             return false;
         }
 
@@ -449,6 +475,26 @@ namespace HeTu
                 return;
             }
 
+            SendCallSystem(systemName, args, onResponse, awaitPush, onAnswered, false);
+        }
+
+        // 会话层用：没连上时返回 false、不回调（调用没发出去，会话放回队列并重连）；参数没法
+        // 序列化时照常在编码阶段抛出（同样没发出去）。发出之后才执行本地回调，它抛的异常只记日志：
+        // 调用已经发出去了，不能让会话把它当成没发出去
+        internal bool TrySendCallSystem(string systemName, object[] args,
+            Action<JsonObject, CallOutcome, string> onResponse, bool awaitPush = false,
+            Action<JsonObject> onAnswered = null)
+        {
+            if (State != ConnectionState.Connected)
+                return false;
+            SendCallSystem(systemName, args, onResponse, awaitPush, onAnswered, true);
+            return true;
+        }
+
+        private void SendCallSystem(string systemName, object[] args,
+            Action<JsonObject, CallOutcome, string> onResponse, bool awaitPush,
+            Action<JsonObject> onAnswered, bool swallowLocalCallbackErrors)
+        {
             PendingPushCall pushCall = null;
             object[] payload;
             if (awaitPush)
@@ -525,7 +571,20 @@ namespace HeTu
             if (pushCall != null)
                 _pendingPushCalls[pushCall.SyncId] = pushCall;
             SystemLocalCallbacks.TryGetValue(systemName, out var callbacks);
-            callbacks?.Invoke(args);
+            if (!swallowLocalCallbackErrors)
+            {
+                callbacks?.Invoke(args);
+                return;
+            }
+
+            try
+            {
+                callbacks?.Invoke(args);
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"SystemLocalCallbacks[{systemName}] 抛出异常：{ex}");
+            }
         }
 
         // ["sync", sync_id]：等推送的调用引起的订阅推送都已先到。不占回复顺序，按 id 认；认不出的
@@ -1294,7 +1353,46 @@ namespace HeTu
             var traceId = InspectorCollector.InterceptRequest(CommandUnsub, subID,
                 payload, InspectorTraceCompletionMode.AfterSend);
             SendRequest(payload, null, traceId);
-            Logger.Instance.Info($"因BaseSubscription {from}，已取消订阅 {subID}");
+            Log.Info($"因BaseSubscription {from}，已取消订阅 {subID}");
+        }
+
+        // 探活用的组件：每台河图服务器都有的核心表 Connection，权限是 ADMIN（服务端有契约测试守着）
+        internal const string ProbeComponent = "Connection";
+
+        /// <summary>
+        ///     收到的帧数（含握手回复），只增不减。会话的探活比较前后差值，判断"这段时间里还有没有
+        ///     数据到"。在本客户端的协议线程上递增。
+        /// </summary>
+        internal long ReceivedFrames { get; private set; }
+
+        // 探活：订阅一张自己没权限的核心表（Connection，ADMIN）。非 admin 连接在服务端读库之前就被
+        // 权限检查挡下，回 ["sub", null, null]；admin 连接读一次副本、读不到就自己退订，同样回 null。
+        // 不登记订阅、不写 master，对现有所有服务器都成立，也就不会因为服务器版本旧而被 4002 断开。
+        // 没连上时返回 false、不回调；onReplied(true) = 收到了回复，false = 连接断了、回调被取消
+        internal bool TrySendProbe(Action<bool> onReplied)
+        {
+            if (State != ConnectionState.Connected)
+                return false;
+
+            var payload = new object[] { CommandSub, ProbeComponent, QueryGet, IndexId, 0L };
+            var traceId = InspectorCollector.InterceptRequest(QueryGet, ProbeComponent,
+                payload);
+            SendSubRequest(payload, (response, cancel) =>
+            {
+                if (cancel)
+                {
+                    InspectorCollector.CompleteRequest(traceId, "canceled");
+                    onReplied(false);
+                    return;
+                }
+
+                // 万一订上了（不该发生），立刻退掉
+                if (response is { Length: > 1 } && response[1] is string subId)
+                    UnsubscribeRemote(subId, "probe");
+                InspectorCollector.CompleteRequest(traceId, "completed");
+                onReplied(true);
+            }, traceId);
+            return true;
         }
 
         // 发 sub 请求：计入在途数；回复（或取消）处理完后看看挂着的 unsub 能不能发
@@ -1349,7 +1447,7 @@ namespace HeTu
         protected virtual void OnReceived(byte[] buffer)
         {
             // 解码消息
-            // Logger.Instance.Info($"收到消息: {decoded}");
+            // Log.Info($"收到消息: {decoded}");
             if (Pipeline.Decode(buffer, out var decodeMetrics) is not object[]
                     structuredMsg ||
                 structuredMsg.Length == 0)

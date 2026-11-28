@@ -107,7 +107,14 @@ namespace HeTu
         /// </summary>
         public bool IsStale => !IsDisposed && Core.IsStale;
 
-        internal bool IsDisposed { get; private set; }
+        /// <summary>
+        ///     句柄是否已经释放：你自己 Dispose 了，或者订阅已经失效（会话 Close / Faulted，重连恢复时
+        ///     发现行已被删除）。失效的句柄 <see cref="IsStale" /> 恒为 false，只看它看不出来；会话的
+        ///     <c>StateChanged(Faulted)</c> 仍是主要的信号。
+        ///     Whether the handle is released: disposed by you, or the subscription died
+        ///     (session closed / faulted, or the row was gone when restoring).
+        /// </summary>
+        public bool IsDisposed { get; private set; }
 
         /// <summary>
         ///     释放本句柄。Dispose应该明确调用。同一订阅的其他句柄不受影响；最后一个句柄
@@ -165,7 +172,7 @@ namespace HeTu
         internal virtual void Rebase(ManagedSubscriptionCore core) => Core = core;
 
         ~BaseSubscription() =>
-            Logger.Instance.Error(
+            (Core?.Log ?? LogScope.Default).Error(
                 "检测到资源泄漏！订阅被 GC 回收但未调用 .Dispose() 方法！订阅ID：" + SubId +
                 "\n创建时的堆栈：\n" + CreationTrace);
     }
@@ -524,6 +531,9 @@ namespace HeTu
         public string SubId { get; }
         public string ComponentName { get; }
 
+        // 所属连接的日志作用域；还没绑到连接上时用默认的
+        internal LogScope Log => _parentClient?.Log ?? LogScope.Default;
+
         // 第一次订阅时的调用栈，Inspector 用它标注推送
         public StackTrace CreationTrace { get; }
 
@@ -642,7 +652,7 @@ namespace HeTu
                 }
                 catch (Exception ex)
                 {
-                    Logger.Instance.Error($"订阅 {SubId} 的回调抛出异常：{ex}");
+                    Log.Error($"订阅 {SubId} 的回调抛出异常：{ex}");
                 }
             }
         }
@@ -892,7 +902,16 @@ namespace HeTu
                     return;
                 }
 
-                onCompleted(core != null);
+                // 服务端回 None（force=false 时范围空了、整表超了上限或没了权限）：订阅不成立了，会话随后
+                // 关闭这个核心。和行订阅一样先把现有的行逐个推成删除、清掉 Rows，界面才知道数据没了
+                if (core == null)
+                {
+                    ReplaceSnapshot(new List<T>());
+                    onCompleted(false);
+                    return;
+                }
+
+                onCompleted(true);
             }
 
             if (RestoreAsTable)

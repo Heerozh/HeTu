@@ -87,6 +87,14 @@ namespace HeTu
     {
         private readonly List<bool> _disabled = new();
         private readonly List<MessageProcessLayer> _layers = new();
+        private readonly LogScope _log;
+
+        public MessagePipeline() : this(null)
+        {
+        }
+
+        // 所属连接的日志作用域（LogScope 是 internal，带它的构造函数只能是 internal）
+        internal MessagePipeline(LogScope log) => _log = log ?? LogScope.Default;
 
         public IEnumerable<MessageProcessLayer> Layers => _layers;
 
@@ -169,7 +177,7 @@ namespace HeTu
                 j++;
             }
 
-            Logger.Instance.Info(
+            _log.Info(
                 $"客户端握手完成，握手消息总长度：{peerMessages?.Sum(m => m.Length) ?? 0}字节");
         }
 
