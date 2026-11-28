@@ -1,8 +1,8 @@
 # Unity SDK 多会话：一个进程里开多条逻辑连接 — 设计稿
 
 - 日期：2026-11-29
-- 状态：第二版草案。已过两路独立审查并按审查意见修订（见 §18），等需求方确认
-- 分支：还没建；实现时从 origin/dev 拉 `feat/sdk-multi-session`
+- 状态：已实现（实现记录见 §19）；PlayMode 用例与 Unity 2022.3 / WebGL 还没跑
+- 分支：`feat/sdk-multi-session`（从 origin/dev `b4c41217` 拉）
 - 影响范围：
   - C# SDK 运行时：`HeTu/SessionClient.cs`、`HeTu/SessionClientBase.cs`、`HeTu/ClientBase.cs`、
     `HeTu/UnityClient.cs`、`HeTu/Logger.cs`、`HeTu/Pipeline.cs`、`HeTu/Response.cs`、`HeTu/Subscription.cs`、
@@ -620,7 +620,8 @@ URL / 凭据重试也没用，所以 SDK 不会去试"那句改成：SDK 不重�
 7. `Connect` 的 `maxReconnectAttempts` 改成 `int?`，不传就沿用属性的值，不再回到 20。`Instance` 的用户 Connect 过
    一次 0 之后一直是 0；Editor 关了 Domain Reload 时还会跨 Play 保留（§5）。
 8. 恢复时发现行已删除的订阅核心会被关闭，句柄 Dispose（今天：一直 stale）（§9.4）。
-9. 参数没法序列化的调用只让它自己失败，不再留下 30 秒后误杀连接的计时器（§8.3）。
+9. 参数没法序列化的调用只让它自己失败（经回调报，不再在调用处同步抛出），不再留下 30 秒后误杀连接的计时器；会话
+   发出调用之后执行的 `SystemLocalCallbacks` 抛异常只记日志、不往外抛（§8.3、§19）。
 10. 接 Unity 控制台时不再覆盖用户先设好的 logger；`LoggerInspectorTraceDispatcher` 的输出多了连接名（§12）。
 11. `BaseSubscription.IsDisposed` 公开（§9.4）。
 12. 计时不受 timeScale 影响、后台时停止计时（今天的行为以 §13 的验证结果为准）（§13）。
@@ -797,3 +798,34 @@ PlayMode，以及只能在 Unity 里编译的（`Tests/HeTu/`）：
 - 服务端 `@define_endpoint(namespace="global")` 定义的 Endpoint 客户端调不到：`_global_endpoint_map` 只写不读，System 的
   global 会并进各个 namespace（`hetu/system/definer.py:216-218`），Endpoint 没有这一步。docstring 写的是"永远会被
   绑定并启用"（`hetu/endpoint/definer.py:122`）。另开 PR 修实现或改文档。
+
+## 19. 实现记录（2026-11-29）
+
+分支 `feat/sdk-multi-session`，按 §17 的顺序分步提交：新功能是一个带测试的 `feat` 提交，修既有缺陷是
+`test(red)` + `fix` 两个提交。验证：dotnet 跑 EditMode 用例（外部工程，最后 331 条）、`HeTu.Client.Tests`
+（headless，36 条）、ssw_re_client（Unity 6000.7）编译，服务端 `tests/test_sdk_probe_contract.py`。
+
+和设计稿不完全一样、或者设计稿没写到的地方：
+
+- §6.5：在 `StateChanged(Reconnecting)` 回调里（此时还在失败处理途中）调 `CheckAlive` 也会立即重连：
+  它只是经调度器 0 延迟重排，不重入失败处理，所以不要求"不在失败处理途中"。
+- §6.3：`requestTimeout` 为 0 时，探活的总时长上限按 30 秒算。
+- §8.3：订阅在 Ready 时派发就被底层当场回绝（今天的 `OnTransportUnresponsive` 路径）不变，仍当场走失败处理；
+  新加的"派发前看 `IsConnected`"走 `FailSoon`。
+- §8.3：参数没法序列化的调用改为经回调报这个异常（以前会话层在调用处同步抛出）。会话发出调用之后执行的
+  `SystemLocalCallbacks` 抛异常只记日志，不再往外抛（`HeTuClientBase.TrySendCallSystem`；裸 `HeTuClient` 的
+  `CallSystem` 不变）。两条都补进 §14。
+- §9.3：bootstrap 成功跑完就放掉令牌（不取消），之后的断线不会取消一个已经成功的 bootstrap 的令牌。
+- §10：内核的 `WatchRow` / `WatchRange` / `WatchTable` 返回撤回句柄（`IDisposable`），门面的 `CancellationToken`
+  用它；已经同步完成的返回空操作。
+- §11：`Logger.SetLoggerIfUnset` 是 internal 方法，EditMode 测试直接测它；`HeTuClient` 的静态构造函数调用它。
+- §4.1：`new HeTuSessionClient(null)` 在测试程序集里和 internal 的 `(HeTuSessionClientBase)` 构造函数有歧义，用户
+  看不到 internal 构造函数，不受影响。
+
+还没验证的：
+
+- PlayMode 用例（`SessionTimersTest`、`SessionClientFacadeTest` 的新用例）只在 Unity 里编译过，进 Play 模式会打断
+  编辑器，等需求方同意再跑。§13 的"今天的计时是否受 timeScale 影响"也要靠 `SessionTimersTest` 在改动前的版本上
+  跑一次才能确认；新实现的语义由该用例保证。
+- Unity 2022.3 + UniTask 的 `#else` 分支、WebGL 构建：本机没有 2022.3 工程，以后一起测。
+- 两个会话同时连真服务器的集成用例（§16）还没写。
