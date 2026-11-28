@@ -9,7 +9,7 @@ using NUnit.Framework;
 namespace Tests.HeTu
 {
     [TestFixture]
-    public sealed class SessionClientBaseTest
+    public sealed partial class SessionClientBaseTest
     {
         // 测试里没 Dispose 的订阅在这里就回收：终结器的泄漏日志落在本测试里（先静默 logger），
         // 不会在之后别的测试（如 LoggerTest 接住日志断言时）冒出来
@@ -2505,6 +2505,9 @@ namespace Tests.HeTu
 
             // 非 null 时，CallSystem 以 CallOutcome.Failed + 该原因完成（模拟服务端 err 帧）。
             public string FailCallsWithReason { get; set; }
+
+            // 非 null 时，CallSystem 当场抛出它、什么都不发（模拟参数没法序列化，编码时就抛）
+            public Exception ThrowOnCall { get; set; }
             public bool HoldWatchCallbacks { get; set; }
 
             // 为 true 时任何 watch 派发都当场回 canceled，模拟物理层已不可用但
@@ -2584,6 +2587,8 @@ namespace Tests.HeTu
                 bool awaitPush = false,
                 Action<JsonObject> onAnswered = null)
             {
+                if (ThrowOnCall != null)
+                    throw ThrowOnCall;
                 Calls.Add(new CallRecord(systemName, args, awaitPush));
                 if (onAnswered != null)
                     _answerers[systemName] = onAnswered;
