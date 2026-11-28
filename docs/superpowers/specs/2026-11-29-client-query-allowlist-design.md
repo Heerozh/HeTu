@@ -1,10 +1,10 @@
 # 客户端查询白名单（client_query）— 设计稿
 
 - 日期：2026-11-29
-- 状态：用户已确认（2026-11-29），独立审核已过，未实现。规则只有两条：少数索引默认开放点查，其余用
+- 状态：用户已确认（2026-11-29），独立审核已过；已按 §9 分三步实现，全部后端全量测试通过，待推送、开 PR。规则只有两条：少数索引默认开放点查，其余用
   `property_field(client_query=...)` 开放。运行时只查一次表，放行之后全走现有系统。非法查询在服务端打警告，不通知
   客户端。
-- 基线：dev `26563add`（已含 PR #249 的 `MAX_RANGE_LIMIT`）
+- 基线：dev `a4dba763`（写稿时是 `26563add`，实现前 rebase；已含 PR #249 的 `MAX_RANGE_LIMIT`）
 - 承接：`2026-11-29-range-limit-cap-design.md` §7.2（客户端查询白名单）、§7.4（RLS 表的查询限定）
 - 影响范围：`hetu/data/component.py`、`hetu/data/sub.py`、`hetu/cli/init.py` 的项目模板、测试、文档（zh / en、
   `SKILL.md`）、`examples/chat`、两个 benchmark 脚本。
@@ -143,13 +143,15 @@ RLS 表上给别的索引开 `"range"`（比如给 `price` 开）也允许，开
   `warp` 里的局部 `properties` 读（`:925-931`）：`load_json` 按 JSON 重建 `cls.properties_`（`:325-328`），重建出来
   的 `Property` 上 `client_query` 恒为 None。
 - `duplicate()`（`component.py:438`）用 `load_json` 建副本，同样拿不到声明，从主组件拷 `client_queries_`。
-- 从 meta 读出来的组件类（迁移、headless）没有声明，等于全关。它们不服务客户端订阅，不受影响。
+- 从 meta 读出来的组件类（迁移、headless）没有声明，只有 `id` 能点查（`BaseComponent` 上的默认值）。它们不服务
+  客户端订阅，不受影响。
 
 ## 3. 运行时
 
 ### 3.1 判断
 
-`SubscriptionBroker` 加一个判断方法，只查 `client_queries_`：
+`SubscriptionBroker` 加一个判断方法，只查 `client_queries_`。下面按"放行"写；实现里叫 `_disallowed_query`，
+被拒时打警告并返回 True，和 `_hidden_query` 是同一个写法：
 
 ```python
 def _query_allowed(self, table_ref, ctx, index_name, left, right, is_get) -> bool:
@@ -211,7 +213,9 @@ def _query_allowed(self, table_ref, ctx, index_name, left, right, is_get) -> boo
 - benchmark：
   - `benchmark/sub_budget.py:69` 的 `Actor.zone` 声明 `"point"`（客户端在 `sub_budget_ws.py:96` 按 zone 点查）；
   - `benchmark/sub_scenarios_app.py:49` 的 `ChatMessage.created_at_ms` 声明 `"range"`，`sub_scenarios_ws.py:549` 的
-    订阅和 `:964` 的结果核对都改成按 `created_at_ms`，两边查的才是同一批行。
+    订阅和 `:964` 的结果核对都改成按 `created_at_ms`，两边查的才是同一批行；chat 默认 limit 1024 改成 200；
+  - 实现时又找到两处进程内用访客 ctx 按 id 区间订阅的：`sub_fanout_chat.py`（ChatMessage 声明 `"range"`、
+    默认 limit 1024 改成 200）、`sub_servant_down.py`，都改成按 `created_at_ms`。
 
   这两个脚本只断言收到了 `sub` 回复（`sub_budget_ws.py:100`、`sub_scenarios_ws.py:554`），不改会悄悄变成在测
   "被拒"。
@@ -228,9 +232,9 @@ zh 改完手工同步 en，放在同一个提交里（不跑 translate 脚本）
   client_query="range"`），System 写入时写时间戳，limit 不超过 200。`_index.md` 现在的 limit 是 1024，PR #249 之后
   已经会被 4002 断开，一起改掉。
 - `tutorial/chat-room.md`：`created_at_ms` 声明 `"range"`，`:213-214` 的 limit 1024 改到 200 以内。
-- `unity-client.md`：`WatchRow` / `WatchRange` 的表格旁写明，按非默认开放的索引查要服务端声明 `client_query`，
-  否则返回 null，原因看服务端日志；`:236` commit_seq 消费那一条补上 `seq` 要声明 `"range"`；`:519` 的 `Player`
-  示例和项目模板保持一致。
+- `unity-client.md`：`WatchRow` / `WatchRange` 的 limit 说明后面写明，按非默认开放的索引查要服务端声明
+  `client_query`，否则返回 null，原因看服务端日志；commit_seq 消费那一节补上 `seq` 要声明 `"range"`。
+  `session.WatchRow<Player>("owner", userId)` 查的是自己，项目模板声明了 `"caller"`，不用改。
 - `advanced.md`：`ChangeLog` 的 `seq`（`:358-363`、`:437`）声明 `"range"`。
 - `hetu/skills/building-on-hetu/SKILL.md`：`property_field` 签名表加 `client_query`；`:41-44` 的 `Player` 示例和
   项目模板保持一致；Hidden columns 那条旁边加一条。
