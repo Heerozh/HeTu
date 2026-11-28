@@ -811,7 +811,7 @@ namespace HeTu
 
         // group：复合索引的分组值（见 HeTuClientBase.WatchRowSync）。一进来就检查、拷贝，排队的
         // 闭包和发出的请求都用这份，调用方事后改字典不影响。行订阅解析出行之后按 id 恢复，不带 group
-        public void WatchRow<T>(
+        public IDisposable WatchRow<T>(
             string index,
             object value,
             string componentName,
@@ -833,7 +833,7 @@ namespace HeTu
                 TryGetSubscription<ManagedRowCore<T>>(knownSubId, out var existing))
             {
                 onCompleted(existing.CreateHandle(creationTrace));
-                return;
+                return NoWaiterRegistration.Instance;
             }
 
             if (knownSubId != null &&
@@ -841,8 +841,8 @@ namespace HeTu
             {
                 if (pending is PendingWatch<RowSubscription<T>> typed)
                 {
-                    typed.AddWaiter(onCompleted, onFailed, creationTrace);
-                    return;
+                    return new WaiterRegistration(this, typed,
+                        typed.AddWaiter(onCompleted, onFailed, creationTrace));
                 }
 
                 throw new InvalidCastException(
@@ -873,14 +873,16 @@ namespace HeTu
                 onCompleted,
                 onFailed,
                 creationTrace);
+            var registration = new WaiterRegistration(this, watch, watch.FirstWaiter);
             AddPendingWatch(watch);
             DispatchPendingIfReady(watch);
+            return registration;
         }
 
         // group：复合索引的分组值（见 HeTuClientBase.WatchRangeSync）。一进来就检查、拷贝，排队
         // 的闭包、查重键和重连恢复都用这份。带 group 的查重键和服务端 sub_id 永远对不上，下面按
         // sub_id 的快路径查不到，落到 transport，由客户端的别名表认出已有的订阅（不发请求）
-        public void WatchRange<T>(
+        public IDisposable WatchRange<T>(
             string index,
             object left,
             object right,
@@ -904,15 +906,15 @@ namespace HeTu
             if (TryGetSubscription<ManagedIndexCore<T>>(subId, out var existing))
             {
                 onCompleted(existing.CreateHandle(creationTrace));
-                return;
+                return NoWaiterRegistration.Instance;
             }
 
             if (_pendingWatchesByKey.TryGetValue(subId, out var pending))
             {
                 if (pending is PendingWatch<IndexSubscription<T>> typed)
                 {
-                    typed.AddWaiter(onCompleted, onFailed, creationTrace);
-                    return;
+                    return new WaiterRegistration(this, typed,
+                        typed.AddWaiter(onCompleted, onFailed, creationTrace));
                 }
 
                 throw new InvalidCastException(
@@ -947,15 +949,17 @@ namespace HeTu
                 onCompleted,
                 onFailed,
                 creationTrace);
+            var registration = new WaiterRegistration(this, watch, watch.FirstWaiter);
             AddPendingWatch(watch);
             DispatchPendingIfReady(watch);
+            return registration;
         }
 
         /// <summary>
         ///     订阅整张表（见 HeTuClientBase.WatchTableSync）。断线重连后会自动重发 table
         ///     订阅并用新快照做 diff，订阅对象保持同一个实例。
         /// </summary>
-        public void WatchTable<T>(
+        public IDisposable WatchTable<T>(
             string componentName,
             Action<IndexSubscription<T>> onCompleted,
             Action<Exception> onFailed)
@@ -969,15 +973,15 @@ namespace HeTu
             if (TryGetSubscription<ManagedIndexCore<T>>(subId, out var existing))
             {
                 onCompleted(existing.CreateHandle(creationTrace));
-                return;
+                return NoWaiterRegistration.Instance;
             }
 
             if (_pendingWatchesByKey.TryGetValue(subId, out var pending))
             {
                 if (pending is PendingWatch<IndexSubscription<T>> typed)
                 {
-                    typed.AddWaiter(onCompleted, onFailed, creationTrace);
-                    return;
+                    return new WaiterRegistration(this, typed,
+                        typed.AddWaiter(onCompleted, onFailed, creationTrace));
                 }
 
                 throw new InvalidCastException(
@@ -1005,8 +1009,10 @@ namespace HeTu
                 onCompleted,
                 onFailed,
                 creationTrace);
+            var registration = new WaiterRegistration(this, watch, watch.FirstWaiter);
             AddPendingWatch(watch);
             DispatchPendingIfReady(watch);
+            return registration;
         }
 
         // ---------- 状态机：单条 Future 链 ----------
@@ -1364,6 +1370,13 @@ namespace HeTu
         {
             if (!IsOnline || pending.IsInFlight)
                 return;
+
+            // 等待方都撤回了（比如在途时撤回、随后断线又被标成可重投）：不再派发
+            if (pending.WaiterCount == 0)
+            {
+                RemovePendingWatch(pending);
+                return;
+            }
 
             // socket 已不是 Open：订阅留在队列里，下一拍走断线流程，重连后再派发
             if (!_transport.IsConnected)
@@ -1772,7 +1785,8 @@ namespace HeTu
             RemovePendingWatch(watch);
             // Close 后晚到的成功响应：session 已不再管理订阅，没人持有的核心必须立即
             // 关掉，否则它会成为孤儿（服务器还会持续推送）。已有别的句柄的不动。
-            if (_closed)
+            // 等待方在途中都撤回了（WaiterRegistration.Dispose）同理：不登记一个没有句柄的核心
+            if (_closed || watch.WaiterCount == 0)
             {
                 if (subscription is { HandleCount: 0 })
                     subscription.Close();
@@ -1923,6 +1937,12 @@ namespace HeTu
             public abstract void Complete(ManagedSubscriptionCore subscription);
             public abstract void Fail(Exception exception);
 
+            // 还在等结果的调用方数；全都撤回了（WaiterRegistration.Dispose）就不必再派发
+            public abstract int WaiterCount { get; }
+
+            // 撤回一个等待方：返回它这时还在不在（已经结算过的返回 false）
+            public abstract bool RemoveWaiter(object waiter);
+
             public void MarkRetryable()
             {
                 IsInFlight = false;
@@ -1952,15 +1972,28 @@ namespace HeTu
                 base(owner, key, dataType)
             {
                 _dispatch = dispatch;
-                _waiters.Add(new Waiter(firstOnCompleted, firstOnFailed,
-                    firstCreationTrace));
+                var first = new Waiter(firstOnCompleted, firstOnFailed, firstCreationTrace);
+                _waiters.Add(first);
+                FirstWaiter = first;
             }
 
-            public void AddWaiter(
+            // 构造时登记的第一个等待方（新建 PendingWatch 的那次调用）
+            public object FirstWaiter { get; }
+
+            public override int WaiterCount => _waiters.Count;
+
+            public object AddWaiter(
                 Action<TSub> onCompleted,
                 Action<Exception> onFailed,
-                StackTrace creationTrace) =>
-                _waiters.Add(new Waiter(onCompleted, onFailed, creationTrace));
+                StackTrace creationTrace)
+            {
+                var waiter = new Waiter(onCompleted, onFailed, creationTrace);
+                _waiters.Add(waiter);
+                return waiter;
+            }
+
+            public override bool RemoveWaiter(object waiter) =>
+                waiter is Waiter w && _waiters.Remove(w);
 
             public override void Dispatch(
                 HeTuSessionClientBase owner,
@@ -2022,7 +2055,8 @@ namespace HeTu
                     Owner.SafeInvokeUserCallback(waiter.OnFailed, exception);
             }
 
-            private readonly struct Waiter
+            // 引用类型：撤回时按实例找
+            private sealed class Waiter
             {
                 public Waiter(Action<TSub> onCompleted, Action<Exception> onFailed,
                     StackTrace creationTrace)
@@ -2035,6 +2069,54 @@ namespace HeTu
                 public Action<TSub> OnCompleted { get; }
                 public Action<Exception> OnFailed { get; }
                 public StackTrace CreationTrace { get; }
+            }
+        }
+
+        // Watch* 返回的撤回句柄：Dispose 撤回这个调用方的等待（结果到了也不再回调它）。等待方都撤回了
+        // 的订阅：还没派发的直接移除、不发请求；已经派发的，回复到达时关闭核心、退掉服务端订阅
+        private sealed class WaiterRegistration : IDisposable
+        {
+            private HeTuSessionClientBase _owner;
+            private readonly PendingWatch _watch;
+            private readonly object _waiter;
+
+            public WaiterRegistration(HeTuSessionClientBase owner, PendingWatch watch,
+                object waiter)
+            {
+                _owner = owner;
+                _watch = watch;
+                _waiter = waiter;
+            }
+
+            public void Dispose()
+            {
+                var owner = _owner;
+                if (owner == null)
+                    return;
+                _owner = null;
+                owner.WithdrawWaiter(_watch, _waiter);
+            }
+        }
+
+        // 已经同步完成的 Watch*（订阅早就有了）：没有可撤回的
+        private sealed class NoWaiterRegistration : IDisposable
+        {
+            public static readonly NoWaiterRegistration Instance = new();
+
+            public void Dispose()
+            {
+            }
+        }
+
+        private void WithdrawWaiter(PendingWatch watch, object waiter)
+        {
+            if (!watch.RemoveWaiter(waiter) || watch.WaiterCount > 0)
+                return;
+            // 等待方都撤回了：还没派发的直接移除；在途的等回复到达时由 CompletePending 关掉
+            if (!watch.IsInFlight)
+            {
+                RemovePendingWatch(watch);
+                watch.DisarmTimeout();
             }
         }
     }
