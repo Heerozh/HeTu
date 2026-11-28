@@ -79,6 +79,7 @@ await HeTuSessionClient.Instance.Connect(
 
 using var hp = await HeTuSessionClient.Instance
     .WatchRow<HP>("owner", userId);
+// 服务端要给 Player.room_id 声明 client_query="point"
 using var players = await HeTuSessionClient.Instance
     .WatchRange<Player>("room_id", roomId, roomId, 100);
 ```
@@ -162,6 +163,9 @@ bootstrap 被永久拒绝、被顶号 / 请求被拒都进 `Faulted` 状态。�
   ：持续观察索引范围。
 - `WatchTable<T>(componentName = null)` — 整表订阅，服务端只占一个订阅，适合"行多、行小、很少变"的表；
   服务端组件要声明 `table_sub=True`，否则返回 null。
+- 按非 `id` 的索引查（`WatchRow` / `WatchRange`），要服务端用 `property_field(client_query=...)` 开放，否则
+  返回 null（`force = true` 也是），原因只在服务端日志里。`OWNER` 组件的 `owner`（只能查自己）、判定为相等的
+  RLS 组件的判定列和 unique 索引默认能点查；`id` 只能点查，取最新 N 条请按带索引的时间戳字段查。
 - 复合索引（服务端 `property_field(groupby=...)`）按组订阅：用最后一个参数 `group`
   （`IReadOnlyDictionary<string, object>`）给出全部分组列的值。例如 `level` 按 `zone` 分组时，订阅
   zone=3 里 level 在 [10, 20] 的行：

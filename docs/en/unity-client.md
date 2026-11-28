@@ -272,7 +272,8 @@ names.OnDelete += (sub, id) => RemoveNameTag(id);
 For a composite index declared on the server with `property_field(groupby=...)`
 (see [Concepts](concepts.md)), pass the values of every group-by column in the
 last parameter, `group`, to watch just that group. Both `WatchRow` and
-`WatchRange` take it:
+`WatchRange` take it. For clients to query it, the server must also declare
+`client_query`, e.g. `level = property_field(0, groupby="zone", client_query="range")`:
 
 ```csharp
 // level grouped by zone: rows of zone 3 with level in [10, 20], ordered by level
@@ -391,6 +392,8 @@ Plain C# events. No extra dependencies.
 ```csharp
 async void SubscribeOthers()
 {
+    // The server must declare client_query="range" on Position.owner
+    // (see Concepts · What clients may query)
     var players = await HeTuClient.Instance.WatchRange<Position>(
         "owner", 1, 999, 100);
     players.AddTo(gameObject); // dispose when this GameObject is destroyed
@@ -428,6 +431,8 @@ binding to UI.
 ```csharp
 async void SubscribeOthers()
 {
+    // The server must declare client_query="range" on Position.owner
+    // (see Concepts · What clients may query)
     var players = await HeTuClient.Instance.WatchRange<Position>(
         "owner", 1, 999, 100);
     players.AddTo(gameObject);
@@ -544,6 +549,7 @@ await session.Connect(
 // session.State is now Ready.
 
 using var hp = await session.WatchRow<HP>("owner", SelfID);
+// The server must declare client_query="point" on Position.zone
 using var nearby = await session.WatchRange<Position>("zone", zone, zone, 50);
 
 await session.CallSystem("move_to", 12f, 8f);
@@ -782,6 +788,8 @@ async void OnEnable()
     _ = lobby.CheckAlive();   // a dead connection reconnects now instead of waiting out the back-off
     try
     {
+        // Your own owner: open by default on an OWNER component; a public one
+        // needs client_query="caller"
         _friends = await lobby.WatchRange<Friend>("owner", selfId, selfId, 100,
             cancellationToken: _cts.Token);   // withdrawn when the panel closes; no handle for a closed panel
     }
