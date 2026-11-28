@@ -550,6 +550,30 @@ async def test_endpoint_gm_permission(mod_test_app, tbl_mgr, new_ctx, caplog):
     assert check("ep_admin_only", caller=10, group="gm") is None
 
 
+async def test_global_endpoint_callable(mod_test_app, tbl_mgr, new_ctx):
+    """global 的 Endpoint（define_endpoint 不写 namespace 时就是 global）连到哪个 namespace 都能
+    调用。以前查找只看连接所在的 namespace，调用被当作不存在的 Endpoint、连接被断开"""
+    from hetu.common import Permission
+    from hetu.endpoint.definer import EndpointDefines, define_endpoint
+    from hetu.endpoint.response import ResponseToClient
+
+    @define_endpoint(permission=Permission.EVERYBODY, force=True)
+    async def ep_global_echo(ctx, value):
+        return ResponseToClient([value])
+
+    try:
+        executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+        await executor.initialize("")
+        try:
+            ok, rtn = await executor.execute("ep_global_echo", 7)
+        finally:
+            await executor.terminate()
+        assert ok and isinstance(rtn, ResponseToClient) and rtn.message == [7]
+    finally:
+        # global 表 _clear() 不清，用完拿掉，免得并进后面测试的 namespace
+        EndpointDefines()._global_endpoint_map.pop("ep_global_echo", None)
+
+
 # ============ 服务端发送限流（SERVER_SEND_LIMITS，防订阅攻击） ============
 
 
