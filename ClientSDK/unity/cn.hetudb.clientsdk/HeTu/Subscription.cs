@@ -902,7 +902,16 @@ namespace HeTu
                     return;
                 }
 
-                onCompleted(core != null);
+                // 服务端回 None（force=false 时范围空了、整表超了上限或没了权限）：订阅不成立了，会话随后
+                // 关闭这个核心。和行订阅一样先把现有的行逐个推成删除、清掉 Rows，界面才知道数据没了
+                if (core == null)
+                {
+                    ReplaceSnapshot(new List<T>());
+                    onCompleted(false);
+                    return;
+                }
+
+                onCompleted(true);
             }
 
             if (RestoreAsTable)
