@@ -203,12 +203,18 @@ Drop it for `DictComponent`, a string-keyed `Dictionary` you index manually.
 initial query returns zero rows, so newly-inserted rows still trigger
 `OnInsert` / `ObserveAdd`. Set `force=false` if you not want subscript an empty query.
 
+`WatchRange`'s `limit` must be between 1 and the server's `MAX_RANGE_LIMIT`
+(200 by default): below 1 the SDK throws `ArgumentOutOfRangeException` without
+sending anything; above the cap the server treats it as an illegal request and
+closes the connection with 4002, and the SDK does not reconnect. For more rows,
+page through several windows; for a whole "many rows, small rows, rarely
+change" table, use `WatchTable`.
+
 `WatchTable` returns the very same `IndexSubscription<T>` as `WatchRange`, with
 identical events and R3 streams. The difference is on the server: `WatchRange`
-subscribes to one channel per row in the result set (thousands of rows means
-thousands of channels), while `WatchTable` listens to a single table-level
-channel no matter how many rows there are, so it does not count against the
-row-subscription quota. The trade-off is that **every** write to that table
+subscribes to one channel per row in the result set, at most `MAX_RANGE_LIMIT`
+rows at a time, while `WatchTable` listens to a single table-level channel no
+matter how many rows there are. The trade-off is that **every** write to that table
 triggers a notification (filtered by permission before it reaches you), so keep
 using `WatchRange` for hot tables such as positions or HP. The server component
 must be declared with `table_sub=True` (see

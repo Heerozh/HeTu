@@ -81,6 +81,11 @@ var sub = await client.WatchRange<Hp>("owner", 0, long.MaxValue, 100);
 sub.AddTo(gameObject);
 ```
 
+`limit` must be 1..the server's `MAX_RANGE_LIMIT` (200 by default): below 1 throws
+`ArgumentOutOfRangeException` before sending; above the cap the server closes with 4002
+(terminal). For more rows page through several windows, or use `WatchTable` for a whole
+"many rows, small rows, rarely change" table.
+
 A composite index (server `property_field(groupby="zone")`) is watched one group at a time:
 pass every group-by column in `group:`. Bad value types (or a `group` on `id`) throw
 `ArgumentException` before sending; a misspelled column makes the server close with 4002

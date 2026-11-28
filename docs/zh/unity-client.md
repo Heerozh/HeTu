@@ -160,9 +160,13 @@ HeTuClient.Instance.SystemLocalCallbacks["move_to"] = args =>
 `WatchRange` 的 `force=true`（默认值）即使初始查询返回零行也会保持订阅活跃，因此新插入的行仍然会触发
 `OnInsert` / `ObserveAdd`。如果你不希望订阅空查询，请设置 `force=false`。
 
+`WatchRange` 的 `limit` 要在 1 到服务端的 `MAX_RANGE_LIMIT`（默认 200）之间：小于 1 时 SDK 当场抛
+`ArgumentOutOfRangeException`，请求不会发出去；超过上限的，服务端当作非法操作，以 4002 断开连接，
+SDK 不会重连。要看的行更多，就分页订多个窗口；"行多、行小、很少变"的整张表用 `WatchTable`。
+
 `WatchTable` 返回的对象和 `WatchRange` 是同一个 `IndexSubscription<T>`，事件与 R3 流用法完全一样，
-区别在服务端：`WatchRange` 为结果集里的每一行各订阅一个频道，几千行就是几千个频道；`WatchTable`
-不管多少行都只订一个表级频道，所以不计入行订阅配额。代价是该表**任何**写入都会触发一次
+区别在服务端：`WatchRange` 为结果集里的每一行各订阅一个频道，一次最多 `MAX_RANGE_LIMIT` 行；
+`WatchTable` 不管多少行都只订一个表级频道。代价是该表**任何**写入都会触发一次
 通知（服务端按权限过滤后再推），所以高频写入的表（位置、血量）请用 `WatchRange`。
 服务端组件要声明 `table_sub=True`（见[概念 · 订阅](concepts.md#何时用整表订阅)），没声明的表、
 以及行数超过 `MAX_TABLE_SUBSCRIPTION_ROWS`（默认 10 万）的表都会拒绝整表订阅，此时返回 `null`。
