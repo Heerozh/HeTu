@@ -149,6 +149,49 @@ def test_limits_changed_in_place_are_noticed():
     assert burst(b, limits, 0.0) == 90
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [10, 0],  # 以前 t 为 0 的档就是不生效；令牌桶下会除零
+        [10, -1],
+        [10, float("inf")],
+        [0, 1],
+        [-5, 1],
+        [10, float("nan")],
+        [10],
+        [10, 1, 2],
+        ["10", 1],
+        [True, 1],
+        None,
+        "x",
+    ],
+)
+def test_malformed_tier_is_ignored(bad, caplog):
+    """System 里把档位改错了：这一档不生效、记一条错误，别的档照常，也不抛异常"""
+    b = TokenBuckets()
+    limits = [[10, 1], bad]
+    assert burst(b, limits, 0.0) == 10
+    # 照常按第一档补回：0.5 秒补回 5 个，先还上第一次连发时透支的那 1 个
+    assert burst(b, limits, 0.5) == 4
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1  # 档位没变就不再记
+
+
+def test_limits_that_are_not_a_list_are_ignored(caplog):
+    b = TokenBuckets()
+    assert b.take(5, 1000, 0.0) is None
+    assert b.wait(5, 1000, 0.0) == 0
+    assert len([r for r in caplog.records if r.levelname == "ERROR"]) == 1
+
+
+def test_fixed_tier_starts_full():
+    """档位从不生效改成合法的：从满的开始"""
+    b = TokenBuckets()
+    for _ in range(5):
+        b.take([[10, 0]], 1, 0.0)
+    assert burst(b, [[10, 1]], 0.0) == 10
+
+
 def test_wait_until_enough_tokens():
     b = TokenBuckets()
     limits = [[30, 600]]  # 每 20 秒补回 1 个

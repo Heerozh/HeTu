@@ -11,11 +11,37 @@ docs/superpowers/specs/2026-11-29-flood-limits-design.md §3.1）。按 IP 的�
 Token buckets for rate limiting.
 """
 
+import copy
+import logging
 import math
-from collections.abc import Sequence
+from typing import Any
+
+from ..i18n import _
+
+logger = logging.getLogger("HeTu.root")
 
 # 判透支、判够不够时容忍的浮点误差（令牌数）：按补回速率卡点发的，不能因为 0.7 - 0.5 算成 0.19999… 被判超限
 _EPSILON = 1e-9
+
+
+def _is_number(value: Any) -> bool:
+    # bool 是 int 的子类，True 不能当成 1
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def parse_tier(tier: Any) -> tuple[float, float] | None:
+    """
+    一档 `[n, t]` 的容量（n）和每秒补回多少（n/t）。格式不对（不是两个数，n、t 不是有限的正数）返回 None。
+
+    Capacity and refill rate of tier ``[n, t]``, or None if it is malformed.
+    """
+    try:
+        n, t = tier
+    except TypeError, ValueError:
+        return None
+    if not (_is_number(n) and _is_number(t) and 0 < n < math.inf and 0 < t < math.inf):
+        return None
+    return float(n), float(n) / float(t)
 
 
 class TokenBuckets:
@@ -26,8 +52,9 @@ class TokenBuckets:
 
     档位每次调用都要给（调用方现读，比如 `ctx.client_limits`），可以随时换：按下标对应，已经用掉、还没补回来的
     量照记（新的令牌数 = 新容量 - 已用量），新容量比已用量还小就直接透支；多出来的档从满的开始，少了的档丢掉。
-    档位按值比较，就地改了列表里的数也认。时刻 `now` 由调用方给（`time.monotonic` 一类的时钟），往回走的时刻
-    当作没走。
+    档位按值比较，就地改了列表里的数也认。格式不对的档（System 里改错了，比如 t 为 0）不生效、记一条错误，同以前
+    t 为 0 的档；整个不是列表的话所有档都不生效。时刻 `now` 由调用方给（`time.monotonic` 一类的时钟），往回走的
+    时刻当作没走。
 
     A set of token buckets: tier ``[n, t]`` holds up to n tokens and refills n/t per
     second. Every bucket starts full; ``take`` overdraws when any bucket goes below zero.
@@ -36,8 +63,9 @@ class TokenBuckets:
     __slots__ = ("_caps", "_limits", "_rates", "_stamp", "_tokens")
 
     def __init__(self) -> None:
-        # 现在用着的档位（原样的 (n, t)，比较用）、各档的容量、每秒补回多少、令牌数
-        self._limits: list[tuple[float, float]] = []
+        # 现在用着的档位（调用方给的原样拷一份，比较用）、各档的容量、每秒补回多少、令牌数。不生效的档容量和令牌数
+        # 是无穷大、补回 0
+        self._limits: Any = []
         self._caps: list[float] = []
         self._rates: list[float] = []
         self._tokens: list[float] = []
@@ -55,35 +83,44 @@ class TokenBuckets:
         if stamp is None or now > stamp:
             self._stamp = now
 
-    def _same_limits(self, limits: Sequence[Sequence[float]]) -> bool:
-        current = self._limits
-        if len(limits) != len(current):
-            return False
-        for (n, t), (n0, t0) in zip(limits, current, strict=True):
-            if n != n0 or t != t0:
-                return False
-        return True
-
-    def _use(self, limits: Sequence[Sequence[float]]) -> None:
-        """换成 limits 的档位，没变就什么也不做。调用前要先 _refill 到当前时刻"""
-        if self._same_limits(limits):
+    def _use(self, limits: Any) -> None:
+        """换成 limits 的档位，没变就什么也不做（按值比较，任何内容都不抛异常）。调用前要先 _refill 到当前时刻"""
+        if limits == self._limits:
             return
+        try:
+            tiers = list(limits)
+        except TypeError:
+            tiers = None
         old_caps, old_tokens = self._caps, self._tokens
         caps, rates, tokens = [], [], []
-        for i, (n, t) in enumerate(limits):
-            cap = float(n)
+        bad = []
+        for i, tier in enumerate(tiers or ()):
+            parsed = parse_tier(tier)
+            if parsed is None:
+                bad.append(tier)
+                caps.append(math.inf)
+                rates.append(0.0)
+                tokens.append(math.inf)
+                continue
+            cap, rate = parsed
             caps.append(cap)
-            rates.append(cap / float(t))
-            # 已经用掉、还没补回来的量照记
-            tokens.append(
-                cap - (old_caps[i] - old_tokens[i]) if i < len(old_caps) else cap
+            rates.append(rate)
+            if i < len(old_caps) and old_caps[i] < math.inf:
+                # 已经用掉、还没补回来的量照记
+                tokens.append(cap - (old_caps[i] - old_tokens[i]))
+            else:
+                tokens.append(cap)
+        if bad or tiers is None:
+            logger.error(
+                _(
+                    "❌ [📞Endpoint] 频率上限的档位格式不对，这几档不生效：{bad}"
+                    "（每档要是 [n, t]，n、t 都是正数）。档位：{limits!r}"
+                ).format(bad=bad if tiers is not None else limits, limits=limits)
             )
-        self._limits = [(n, t) for n, t in limits]
+        self._limits = copy.deepcopy(limits)
         self._caps, self._rates, self._tokens = caps, rates, tokens
 
-    def take(
-        self, limits: Sequence[Sequence[float]], count: float, now: float
-    ) -> int | None:
+    def take(self, limits: Any, count: float, now: float) -> int | None:
         """
         按 limits 的档位，在 now 这一刻从每个桶各扣 count 个。返回第一个透支的档的下标，都够就返回 None。
         透支了也照扣：欠下的要先补回来。count 为 0 只是把桶补到 now（比如记下连上的时刻）。
@@ -101,9 +138,7 @@ class TokenBuckets:
                 over = i
         return over
 
-    def wait(
-        self, limits: Sequence[Sequence[float]], count: float, now: float
-    ) -> float:
+    def wait(self, limits: Any, count: float, now: float) -> float:
         """
         从 now 起还要等多少秒，每个桶才都攒够 count 个（已经够了返回 0，某档的容量比 count 还小时永远等不到，
         返回 inf）。不扣。

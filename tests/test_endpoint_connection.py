@@ -680,6 +680,18 @@ def test_scaled_limits_after_login_keep_what_was_used():
     assert _recv_until_flood(checker, ctx) == 96
 
 
+def test_malformed_limits_set_by_a_system_do_not_raise():
+    """
+    System 里把 ctx.client_limits 改错了（t 为 0、三个数）：这几档不生效，不抛异常。以前 t 为 0 的档就是不生效；
+    令牌桶下会除零，每条消息都以 1011 断开、SDK 重连再登录又改一遍，循环
+    """
+    checker, ctx, _set_time = _flood_checker(client_limits=[[10, 1]])
+    ctx.client_limits = [[10, 0], [5, 1, 2]]
+    for _ in range(100):
+        checker.received()
+        assert checker.recv_limit_reached(ctx, "test") is False
+
+
 def test_recv_and_send_are_counted_separately():
     checker, ctx, _set_time = _flood_checker(
         client_limits=[[10, 1]], server_limits=[[10, 1]]
