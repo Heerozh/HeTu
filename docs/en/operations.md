@@ -126,6 +126,43 @@ population while staying consistent.
   error (backend unreachable, a System raised). Everything in 4000-4999 is
   terminal and the SDK does not reconnect; 1011 and network loss (1006, no
   close frame) reconnect with backoff. The details are only in the server log.
+- **Send-rate limits** (`CLIENT_SEND_LIMITS` / `SERVER_SEND_LIMITS`): each
+  tier `[n, t]` is a token bucket — at most n messages in one burst, then n/t
+  more per second, and every tier must hold; exceeding one disconnects with
+  `4002`. With the template defaults an anonymous connection may burst 10
+  messages and sustain 1 per second, ten times that after login. If your client
+  sends hundreds of messages at once (say, subscribing to hundreds of rows on a
+  scene change), raise the first tier of both settings: every request gets a
+  reply, and replies count toward `SERVER_SEND_LIMITS` (a push carries all of
+  one subscription's changes in a single frame, which counts once).
+- **Per-IP limit on short connections**: every connection that closes within
+  `SHORT_CONNECTION_SECONDS` (default 60) — unless it was closed for a
+  shutdown, or the server failed before the connection was set up — uses one
+  token of its IP's allowance (`SHORT_CONNECTION_LIMITS_BY_IP`, by default up
+  to 30, refilling one every 20 s). An IPv6 /64 prefix counts as one IP;
+  loopback addresses (`127.0.0.1`, `::1` and the like) are not limited. Once
+  the allowance is used up, new connections from that IP get HTTP
+  `429` (with `Retry-After`) before the WebSocket upgrade: no handshake, no
+  database work. This stops clients that reconnect to refresh their send-rate
+  allowance or to load the database; long-lived connections, many players
+  behind one NAT connecting together, and everyone reconnecting after a restart
+  use none of it. The SDK treats a 429 as a failed connect: terminal on the
+  first connect, retried with backoff after `Ready`. Like
+  `MAX_ANONYMOUS_CONNECTION_BY_IP` it relies on the real client address (see
+  `PROXIES_COUNT` under "Load balancing"), but it is counted in each worker's
+  memory: with N workers an IP effectively gets N allowances. For an exact
+  global rate limit use the gateway or your cloud provider's WAF; the official
+  Caddy image used by the reference deployment has no rate limiting, it needs
+  the `caddy-ratelimit` module built in with xcaddy.
+- **Shared outgoing IPs**: behind a carrier NAT, an internet café, an office
+  network or CI / test machines sharing one exit, everyone's short connections
+  (a phone going to the background, restarting the client during development)
+  share one allowance, and together more than about one per worker every 20 s
+  means intermittent 429s. If the server log warns about too many short
+  connections from such an IP and players there occasionally fail to connect,
+  loosen `SHORT_CONNECTION_LIMITS_BY_IP` first (a larger n holds more, a
+  smaller t refills faster) or lower `SHORT_CONNECTION_SECONDS`; development
+  and LAN test servers can simply set it to `[]`.
 - `servants` is optional. Leaving it empty puts you in single-master mode —
   fine for small games.
 - Set Redis `client-output-buffer-limit` on the servants conservatively;

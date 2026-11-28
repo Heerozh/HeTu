@@ -407,12 +407,16 @@ What each field is for:
   `Systems`/`Endpoints`, and otherwise reads data like an ordinary player
   (RLS still filters its subscriptions, no `ADMIN` `Components`). Set
   `ctx.group = "gm"` in the login `System` after `elevate`.
-- **`ctx.client_limits` / `ctx.server_limits`** — list of `[max_count,
-  window_seconds]` pairs. The engine tears the connection down once any
-  pair is exceeded. `elevate()` automatically multiplies these limits by
-  10×, so post-login users get the headroom that anonymous connections
-  don't. Override per-connection in your own logic if you need a custom
-  budget for, say, a bot account.
+- **`ctx.client_limits` / `ctx.server_limits`** — receive / send rate
+  limits: a list of `[n, t]` tiers, each a token bucket — at most n messages
+  in one burst, then n/t more per second. The engine disconnects with `4002`
+  as soon as any tier runs out. `elevate()` multiplies each n by 10× (both
+  the burst and the refill rate), so post-login users get the headroom that
+  anonymous connections don't. Override per-connection in your own logic if
+  you need a custom budget for, say, a bot account (every connection has its
+  own copy, so this doesn't affect other connections): when the tiers change
+  mid-connection, what was already used is carried over, and a malformed tier
+  (such as `t` = 0) is ignored and logged as an error on the server.
 - **`ctx.max_row_sub` / `ctx.max_index_sub` / `ctx.max_table_sub`** — caps on
   the number of active `Get`, `Range` and `Table` (whole-table) subscriptions.
   `elevate()` multiplies by 50×. Tighten or widen as needed. The per-table row

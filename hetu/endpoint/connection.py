@@ -5,6 +5,7 @@
 @email: heeroz@gmail.com
 """
 
+import ipaddress
 import logging
 import time
 from collections.abc import Callable
@@ -15,6 +16,7 @@ import numpy as np
 from hetu.data.backend import RaceCondition
 from hetu.data.backend.base import RowFormat, literal_bound_
 
+from ..common.token_bucket import TokenBuckets
 from ..data import BaseComponent, Permission, define_component, property_field
 from ..i18n import _
 from ..safelogging.filter import ContextFilter
@@ -73,6 +75,26 @@ class Connection(BaseComponent):
     last_active: np.double = property_field(0)  # 最后活跃时间
 
 
+def is_local_address(address: str) -> bool:
+    """
+    是不是本机地址：`localhost`，或者回环地址（127.0.0.0/8、`::1`，也认 IPv4 映射的 `::ffff:127.0.0.1`），IPv6 带不带
+    方括号都行（代理头里取到的带方括号）。服务器自己的连接（future call 之类）、本机调试不按 IP 限制：匿名连接数
+    上限、按 IP 的短连接限制（hetu/server/admission.py）都不管它们。
+
+    Whether ``address`` is ``localhost`` or a loopback address (IPv4-mapped included,
+    brackets allowed). Such connections are not limited per IP.
+    """
+    if address == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(address.strip("[]"))
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped.is_loopback
+    return ip.is_loopback
+
+
 class TooManyAnonymousConnections(RuntimeError):
     """
     同一 IP 的匿名连接数到了 MAX_ANONYMOUS_CONNECTION_BY_IP，新连接被拒。这时还没插入 Connection 行。
@@ -100,7 +122,7 @@ async def new_connection(
     async with table.session() as session:
         repo = session.using(Connection)
         # 服务器自己的（future call之类的localhost）连接不应该受IP限制
-        if MAX_ANONYMOUS_CONNECTION_BY_IP and address not in ["localhost", "127.0.0.1"]:
+        if MAX_ANONYMOUS_CONNECTION_BY_IP and not is_local_address(address):
             # 粗略计数，不做区间校验：同 IP 并发连接不能互相判竞态（这里不重试）。按字面查：
             # 代理头给的 IPv6 带方括号，开头的 [ 会被 range 当成闭区间标记剥掉，查不到
             same_ips = await repo.range(
@@ -310,62 +332,64 @@ class ConnectionAliveChecker:
 
 
 class ConnectionFloodChecker:
-    def __init__(self):
-        self.received_msgs = 0  # 收到的消息数, 用来判断flooding攻击
-        self.received_start_time = time.time()
-        self.sent_msgs = 0  # 发送的消息数，用来判断订阅攻击
-        self.sent_start_time = time.time()
+    """
+    一个连接的收、发频率上限。档位每次都现读：收看 `ctx.client_limits`（配置项 CLIENT_SEND_LIMITS），发看
+    `ctx.server_limits`（SERVER_SEND_LIMITS），登录后 `elevate` 把每档的 n 乘 10。每档 `[n, t]` 是一个令牌桶：
+    最多连发 n 条，每秒补回 n/t 条，几档都要满足（`TokenBuckets`，设计稿
+    docs/superpowers/specs/2026-11-29-flood-limits-design.md §3）。超了就判为 flood / 订阅攻击、记警告，调用方
+    据此断开连接。
+
+    每收（发）一条先 `received()`（`sent()`）记下，再调 `recv_limit_reached`（`send_limit_reached`）。clock 是
+    计时用的时钟，测试可以换成假的。
+
+    Per-connection receive / send rate limits, one token bucket per tier ``[n, t]``.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self._clock = clock
+        self._recv = TokenBuckets()
+        self._received = 0  # 记下了、还没从桶里扣的收到的消息数
+        self._send = TokenBuckets()
+        self._sent = 0
 
     def received(self, count=1):
-        self.received_msgs += count
+        self._received += count
 
     def sent(self, count=1):
-        self.sent_msgs += count
+        self._sent += count
 
-    def send_limit_reached(self, ctx: Context, info: str):
-        if not ctx.server_limits:
+    def send_limit_reached(self, ctx: Context, info: str) -> bool:
+        count, self._sent = self._sent, 0
+        limits = ctx.server_limits
+        if not limits:
             return False
-        now = time.time()
-        sent_elapsed = now - self.sent_start_time
-        for limit in ctx.server_limits:
-            if self.sent_msgs > limit[0] and sent_elapsed < limit[1]:
-                err_msg = _(
-                    "⚠️ [📞Endpoint] [非法操作] "
-                    "发送消息数过多({sent_msgs} in {sent_elapsed}s)，"
-                    "可能是订阅攻击，将断开连接。调用：{info}"
-                ).format(
-                    sent_msgs=self.sent_msgs,
-                    sent_elapsed=f"{sent_elapsed:0.2f}",
-                    info=info,
-                )
-                replay.info(err_msg)
-                logger.warning(err_msg)
-                return True
-        if sent_elapsed > ctx.server_limits[-1][1]:
-            self.sent_msgs = 0
-            self.sent_start_time = now
-        return False
+        tier = self._send.take(limits, count, self._clock())
+        if tier is None:
+            return False
+        n, t = limits[tier]
+        err_msg = _(
+            "⚠️ [📞Endpoint] [非法操作] "
+            "发送消息的频率超过第{tier}档上限 [{n}, {t}]（最多连发{n}条，每{t}秒补回{n}条），"
+            "可能是订阅攻击，将断开连接。调用：{info}"
+        ).format(tier=tier + 1, n=n, t=t, info=info)
+        replay.info(err_msg)
+        logger.warning(err_msg)
+        return True
 
-    def recv_limit_reached(self, ctx: Context, info: str):
-        if not ctx.client_limits:
+    def recv_limit_reached(self, ctx: Context, info: str) -> bool:
+        count, self._received = self._received, 0
+        limits = ctx.client_limits
+        if not limits:
             return False
-        now = time.time()
-        received_elapsed = now - self.received_start_time
-        for limit in ctx.client_limits:
-            if self.received_msgs > limit[0] and received_elapsed < limit[1]:
-                err_msg = _(
-                    "⚠️ [📞Endpoint] [非法操作] "
-                    "收到消息数过多({received_msgs} in {received_elapsed}s)，"
-                    "可能是flood攻击，将断开连接。调用：{info}"
-                ).format(
-                    received_msgs=self.received_msgs,
-                    received_elapsed=f"{received_elapsed:0.2f}",
-                    info=info,
-                )
-                replay.info(err_msg)
-                logger.warning(err_msg)
-                return True
-        if received_elapsed > ctx.client_limits[-1][1]:
-            self.received_msgs = 0
-            self.received_start_time = now
-        return False
+        tier = self._recv.take(limits, count, self._clock())
+        if tier is None:
+            return False
+        n, t = limits[tier]
+        err_msg = _(
+            "⚠️ [📞Endpoint] [非法操作] "
+            "收到消息的频率超过第{tier}档上限 [{n}, {t}]（最多连发{n}条，每{t}秒补回{n}条），"
+            "可能是flood攻击，将断开连接。调用：{info}"
+        ).format(tier=tier + 1, n=n, t=t, info=info)
+        replay.info(err_msg)
+        logger.warning(err_msg)
+        return True

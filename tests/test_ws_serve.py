@@ -17,6 +17,7 @@ from fixtures.backends import REDIS_BACKENDS, SQLITE_BACKENDS
 from hetu.endpoint import connection
 from hetu.endpoint.connection import Connection
 from hetu.server import websocket as websocket_server
+from hetu.server.admission import ShortConnectionLimiter
 from hetu.server.conn import ConnectionClosed, Draining, next_conn_id
 from hetu.server.pipeline import JSONBinaryLayer, MessagePipeline, ServerMessagePipeline
 from hetu.server.runtime import WorkerRuntime, setup_message_pipeline
@@ -320,6 +321,72 @@ async def test_disconnect_before_handshake(mod_runtime):
 
 
 # ==== 各种断开原因的 close 码 ====
+
+
+# 报文里字段的类型不对：客户端代码的确定性错误，重连后照样再错。以前这些值传进去，在深处抛 TypeError（或者
+# 干脆没被发现），按服务端出错（1011）断开、记带堆栈的 ERROR，客户端退避重连
+MALFORMED_MESSAGES = [
+    ("Endpoint 名是列表", ["rpc", []]),
+    ("Endpoint 名是字典", ["rpc", {"a": 1}]),
+    ("Endpoint 名是 null", ["rpc", None]),
+    ("rpcs 的 Endpoint 名是列表", ["rpcs", 1, []]),
+    ("组件名是列表", ["sub", [], "get", "id", 1]),
+    ("组件名是 null", ["sub", None, "table"]),
+    ("get 的索引名是列表", ["sub", "IndexComp1", "get", [], 1]),
+    ("get 的值是列表", ["sub", "IndexComp1", "get", "value", []]),
+    ("按 id get 的值是 null", ["sub", "IndexComp1", "get", "id", None]),
+    ("get 的分组值不是字典", ["sub", "IndexComp1", "get", "value", 1, "x"]),
+    ("get 的分组值里有列表", ["sub", "IndexComp1", "get", "value", 1, {"g": []}]),
+    ("range 的索引名是列表", ["sub", "IndexComp1", "range", [], 0, 10]),
+    ("range 的左端是列表", ["sub", "IndexComp1", "range", "value", [], 10]),
+    ("range 的右端是字典", ["sub", "IndexComp1", "range", "value", 0, {}]),
+    ("range 的 limit 是字符串", ["sub", "IndexComp1", "range", "value", 0, 10, "5"]),
+    ("range 的 limit 是 bool", ["sub", "IndexComp1", "range", "value", 0, 10, True]),
+    ("range 的 desc 是列表", ["sub", "IndexComp1", "range", "value", 0, 10, 5, []]),
+    (
+        "range 的 force 是字符串",
+        ["sub", "IndexComp1", "range", "value", 0, 10, 5, False, "y"],
+    ),
+    (
+        "range 的分组值不是字典",
+        ["sub", "IndexComp1", "range", "value", 0, 10, 5, False, True, []],
+    ),
+    ("unsub 的 id 是列表", ["unsub", []]),
+    ("unsub 的 id 是整数", ["unsub", 5]),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "message"), MALFORMED_MESSAGES, ids=[m[0] for m in MALFORMED_MESSAGES]
+)
+async def test_malformed_message_closes_with_rejected(
+    mod_runtime, caplog, label, message
+):
+    """报文里字段的类型不对：按非法封包以 4002 断开（客户端别重连），只记警告、不打堆栈"""
+    caplog.set_level(logging.INFO, logger="HeTu.root")
+    client, task = await _connect(mod_runtime)
+    client.send(message)
+    await _finished(task, 5)
+    assert client.conn.close_code == connection.CLOSE_REJECTED, label
+    errors = [
+        r
+        for r in caplog.records
+        if r.name == "HeTu.root" and r.levelno >= logging.ERROR
+    ]
+    assert errors == [], label
+    assert any("[非法操作] 封包" in r.getMessage() for r in caplog.records), label
+
+
+async def test_wellformed_messages_still_work(mod_runtime):
+    """类型都对的报文照常处理：range 不给右端、不存在的订阅 unsub 什么也不做"""
+    client, task = await _connect(mod_runtime)
+    client.send(["sub", "IndexComp1", "range", "value", 0])
+    reply = await client.recv()
+    assert reply[0] == "sub"
+    client.send(["unsub", "not-subscribed"])
+    assert await client.call("report_ctx_timestamp") == ["rsp", "ok"]
+    client.conn.disconnect()
+    await _finished(task, 5)
 
 
 async def test_recv_flooding_closes_with_rejected(monkeypatch, mod_runtime):
@@ -776,3 +843,203 @@ async def test_motd_is_sent_as_text(mod_runtime):
     assert await client.call("echo_response", ["after motd"]) == ["rsp", ["after motd"]]
     client.conn.disconnect()
     await _finished(task, 5)
+
+
+# ==== 按 IP 限短连接：断开时扣不扣（设计稿 2026-11-29-flood-limits §4.3）====
+
+
+@pytest.fixture
+def limiter(monkeypatch, mod_runtime) -> ShortConnectionLimiter:
+    """本用例自己的限制器：每个 IP 2 次额度、每 300 秒补回 1 次，活不到 60 秒算短连接"""
+    lim = ShortConnectionLimiter([[2, 600]], 60)
+    monkeypatch.setattr(mod_runtime, "short_connections", lim)
+    return lim
+
+
+def _charges(lim: ShortConnectionLimiter, ip: str) -> int:
+    """这个 IP 被扣了几次（额度 2 次，扣到 0 为止，所以最多数到 2）"""
+    if ip not in lim:
+        return 0
+    return 1 if lim.retry_after(ip) == 0 else 2
+
+
+async def test_short_connection_closed_by_peer_is_charged(limiter, mod_runtime):
+    conn = FakeWsConnection(client_ip="10.7.0.1")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    conn.disconnect()
+    await _finished(task, 5)
+    assert conn.close_code is None
+    assert _charges(limiter, "10.7.0.1") == 1
+
+
+async def test_rejected_connection_is_charged(monkeypatch, limiter, mod_runtime):
+    """客户端越界被断开（握手超时，4002）：扣"""
+    monkeypatch.setattr(websocket_server, "HANDSHAKE_TIMEOUT", 0.05)
+    conn = FakeWsConnection(client_ip="10.7.0.2")
+    await _finished(_serve(mod_runtime, conn), 5)
+    assert conn.close_code == connection.CLOSE_REJECTED
+    assert _charges(limiter, "10.7.0.2") == 1
+
+
+async def test_init_failure_is_not_charged(monkeypatch, limiter, mod_runtime):
+    """
+    连接建立之前服务器自己出错（初始化失败，以 1011 断开）：不扣，否则服务端出故障时玩家的出口 IP 都会被挡住
+    """
+
+    class BrokenBroker:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("broker boom")
+
+    monkeypatch.setattr(websocket_server, "SubscriptionBroker", BrokenBroker)
+    conn = FakeWsConnection(client_ip="10.7.0.3")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    await _finished(task, 5)
+    assert conn.close_code == connection.CLOSE_INTERNAL_ERROR
+    assert _charges(limiter, "10.7.0.3") == 0
+
+
+@pytest.mark.parametrize(
+    ("label", "message", "code"),
+    [
+        # 报文格式错：按非法封包以 4002 断开
+        ("Endpoint 名不是字符串", ["rpc", []], connection.CLOSE_REJECTED),
+        # System 抛异常（这里是参数类型不对）：按服务端出错以 1011 断开
+        (
+            "System 的参数类型不对",
+            ["rpc", "login", {"x": 1}],
+            connection.CLOSE_INTERNAL_ERROR,
+        ),
+    ],
+)
+async def test_client_triggered_close_during_session_is_charged(
+    limiter, mod_runtime, label, message, code
+):
+    """
+    会话中途客户端发一条消息就能要到的断开都照扣，包括 1011：System 抛异常就是 1011，按码豁免的话，每条连接用完
+    额度就发一条，限制就失效了
+    """
+    ip = "10.7.0.7"
+    for _ in range(2):
+        conn = FakeWsConnection(client_ip=ip)
+        task = _serve(mod_runtime, conn)
+        client = FakeClient(conn)
+        await client.handshake()
+        client.send(message)
+        await _finished(task, 5)
+        assert conn.close_code == code, label
+    assert _charges(limiter, ip) == 2, label
+
+
+async def test_unexpected_exception_is_not_charged(monkeypatch, limiter, mod_runtime):
+    """serve_connection 抛出意外的异常是服务器的问题（适配层随后以 1011 断开）：不扣，异常照常往外抛"""
+
+    class BrokenCaller:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("caller boom")
+
+    monkeypatch.setattr(websocket_server, "SystemCaller", BrokenCaller)
+    conn = FakeWsConnection(client_ip="10.7.0.8")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    done, _pending = await asyncio.wait({task}, timeout=5)
+    assert done
+    assert isinstance(task.exception(), RuntimeError)
+    assert _charges(limiter, "10.7.0.8") == 0
+
+
+async def test_drain_before_handshake_is_not_charged(limiter, mod_runtime):
+    """握手之前就开始排空（关服）：不扣"""
+    conn = FakeWsConnection(client_ip="10.7.0.9")
+    conn.stop_receiving()
+    await _finished(_serve(mod_runtime, conn), 2)
+    assert conn.close_code is None
+    assert _charges(limiter, "10.7.0.9") == 0
+
+
+async def test_drained_connection_is_not_charged(limiter, mod_runtime):
+    """关服排空断开（1001）：不扣"""
+    conn = FakeWsConnection(client_ip="10.7.0.4")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    conn.stop_receiving()
+    await _finished(task, 5)
+    assert conn.close_code == connection.CLOSE_GOING_AWAY
+    assert _charges(limiter, "10.7.0.4") == 0
+
+
+async def test_anonymous_limit_rejection_is_not_charged(
+    monkeypatch, limiter, mod_runtime
+):
+    """
+    匿名连接数超限被拒（带 1011 断开）不扣：NAT 后面一群人同时重连时，超过上限的那些会被这样拒掉、退避重连，
+    扣的话整个出口 IP 都会被 429 拖慢
+    """
+    monkeypatch.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 1)
+    first = FakeWsConnection(client_ip="10.7.0.5")
+    first_task = _serve(mod_runtime, first)
+    first_client = FakeClient(first)
+    await first_client.handshake()
+    # 回了 rsp 说明 initialize 已经走完，这条匿名连接已经落库
+    assert await first_client.call("report_ctx_timestamp") == ["rsp", "ok"]
+
+    for _ in range(3):
+        second = FakeWsConnection(client_ip="10.7.0.5")
+        second_task = _serve(mod_runtime, second)
+        await FakeClient(second).handshake()
+        await _finished(second_task, 5)
+        assert second.close_code == connection.CLOSE_INTERNAL_ERROR
+    assert _charges(limiter, "10.7.0.5") == 0
+
+    # 建立起来的那条照常记账
+    first.disconnect()
+    await _finished(first_task, 5)
+    assert _charges(limiter, "10.7.0.5") == 1
+
+
+async def test_each_connection_gets_its_own_limit_lists(monkeypatch, mod_runtime):
+    """
+    每个连接拿一份自己的收发档位列表：elevate 换档、System 里就地改都只影响本连接。以前直接把配置里的列表对象
+    给了每个连接，System 就地改会改到所有连接
+    """
+    from hetu.system.context import SystemContext
+
+    contexts: list[SystemContext] = []
+
+    class SpyContext(SystemContext):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            contexts.append(self)
+
+    monkeypatch.setattr(websocket_server, "SystemContext", SpyContext)
+    monkeypatch.setitem(mod_runtime.config, "CLIENT_SEND_LIMITS", [[10, 1], [300, 300]])
+    monkeypatch.setitem(mod_runtime.config, "SERVER_SEND_LIMITS", [[20, 1]])
+    tasks = []
+    for _ in range(2):
+        client, task = await _connect(mod_runtime)
+        assert await client.call("report_ctx_timestamp") == ["rsp", "ok"]
+        tasks.append((client, task))
+    first, second = contexts
+    assert first.client_limits == second.client_limits == [[10, 1], [300, 300]]
+    assert first.server_limits == [[20, 1]]
+    # 就地改一个连接的，别的连接、配置里那一份都不变
+    first.client_limits[0][0] = 99
+    first.server_limits[0][0] = 99
+    assert second.client_limits == [[10, 1], [300, 300]]
+    assert mod_runtime.config["CLIENT_SEND_LIMITS"] == [[10, 1], [300, 300]]
+    assert mod_runtime.config["SERVER_SEND_LIMITS"] == [[20, 1]]
+    for client, task in tasks:
+        client.conn.disconnect()
+        await _finished(task, 5)
+
+
+async def test_long_lived_connection_is_not_charged(limiter, mod_runtime):
+    limiter.short_seconds = 0.1
+    conn = FakeWsConnection(client_ip="10.7.0.6")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    await asyncio.sleep(0.2)
+    conn.disconnect()
+    await _finished(task, 5)
+    assert _charges(limiter, "10.7.0.6") == 0

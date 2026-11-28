@@ -54,10 +54,10 @@ class Context:
     """每连接的 guard 私有状态（如 rate_limit 的窗口计数）；纯内存、不跨连接。"""
 
     client_limits: list[list[int]] = field(default_factory=list)
-    """客户端消息发送限制（次数）。"""
+    """客户端发消息的频率上限，每项 ``[n, t]`` 是一个令牌桶（见 `configure`）。"""
 
     server_limits: list[list[int]] = field(default_factory=list)
-    """服务端消息发送限制（次数）。"""
+    """服务端发消息的频率上限，每项 ``[n, t]`` 是一个令牌桶（见 `configure`）。"""
 
     max_row_sub: int = 0
     """行订阅数量限制。"""
@@ -101,12 +101,12 @@ class Context:
         Parameters
         ----------
         client_limits: list[list[int]]
-            客户端向服务端发送消息的频率限制。每项格式为
-            ``[最大消息数, 统计时间(秒)]``；空列表表示不限制。
-            一般对应配置项 `CLIENT_SEND_LIMITS`。
+            客户端向服务端发送消息的频率限制。每项 ``[n, t]`` 是一个令牌桶：
+            最多连发 n 条，每秒补回 n/t 条；几项都要满足，空列表表示不限制。
+            超了按 flood 攻击断开连接。一般对应配置项 `CLIENT_SEND_LIMITS`。
         server_limits: list[list[int]]
-            服务端向客户端发送消息的频率限制。每项格式同上；
-            一般对应配置项 `SERVER_SEND_LIMITS`。
+            服务端向客户端发送消息的频率限制。每项格式同上，超了按订阅攻击
+            断开连接；一般对应配置项 `SERVER_SEND_LIMITS`。
         max_row_sub: int
             当前连接允许的最大行订阅数量。一般对应配置项
             `MAX_ROW_SUBSCRIPTION`。
@@ -119,9 +119,9 @@ class Context:
 
         Notes
         -----
-        本方法只负责保存传入值，不做校验、排序或拷贝。
-        `client_limits` 和 `server_limits` 应按统计时间从小到大排列，
-        因为后续限流检查会使用最后一项的时间窗口作为计数重置基准。
+        本方法只负责保存传入值，不做校验或拷贝。连接运行中换掉
+        `client_limits` / `server_limits`（比如 `elevate` 登录后把每项的 n 乘 10）
+        时，已经用掉、还没补回来的量照记。
         """
         self.client_limits = client_limits
         self.server_limits = server_limits

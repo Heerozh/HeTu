@@ -23,7 +23,7 @@ from ..endpoint.executor import EndpointExecutor
 from ..i18n import _
 from ..system.caller import SystemCaller
 from ..system.context import SystemContext
-from .config import max_range_limit
+from .config import max_range_limit, rate_limits
 from .conn import ConnectionClosed, Draining
 from .pipeline import ServerMessagePipeline
 from .receiver import PUSH_CLOSE, PUSH_DRAINED, client_handler, close_connection
@@ -81,8 +81,34 @@ async def serve_connection(
     handler_cancellation）时照常拆完再返回，取消不往外抛；拆连接的任务受 shield 保护，本协程再被
     取消也会跑完。
 
+    不管从哪里结束（握手失败、初始化失败、正常拆完），最后都按这条连接活了多久、本端用什么码断开的，给按 IP 的
+    短连接限制记账（`runtime.short_connections`，设计稿 docs/superpowers/specs/2026-11-29-flood-limits-design.md
+    §4.3）。
+
     Serve one WebSocket connection after the framework finished the opening handshake.
     Returns once the connection is torn down.
+    """
+    limiter = runtime.short_connections
+    started = limiter.clock()
+    exempt = False
+    try:
+        exempt = await _serve_connection(runtime, conn, instance)
+    except Exception:
+        # 意外的异常是服务器的问题（适配层随后以 1011 断开），不扣。取消（CancelledError）照常记账
+        exempt = True
+        raise
+    finally:
+        limiter.closed(
+            conn.client_ip, limiter.clock() - started, conn.close_code, exempt=exempt
+        )
+
+
+async def _serve_connection(
+    runtime: WorkerRuntime, conn: WsConnection, instance: str
+) -> bool:
+    """
+    serve_connection 的本体：握手、建连接上下文、跑收发、拆连接。返回这条连接要不要免于按 IP 的短连接记账：
+    关服（握手前就排空了），或者连接建立之前服务器自己出错（初始化失败），客户端左右不了，返回真；其余返回假
     """
     conn_id = conn.conn_id
     current_task = asyncio.current_task()
@@ -99,28 +125,28 @@ async def serve_connection(
         handshake_msg = await conn.recv(timeout=HANDSHAKE_TIMEOUT)
     except Draining:
         logger.info("New Connect Error: server shutting down before handshake")
-        return
+        return True  # 关服，不计入短连接
     except ConnectionClosed:
         logger.info("New Connect Error: closed before handshake")
-        return
+        return False
     if handshake_msg is None:
         logger.info("New Connect Error: handshake timeout")
         close_connection(conn, connection.CLOSE_REJECTED)
-        return
+        return False
     if not isinstance(handshake_msg, (bytes, bytearray)):
         logger.info("New Connect Error: Invalid handshake message type")
         close_connection(conn, connection.CLOSE_REJECTED)
-        return
+        return False
     try:
         handshake_msg = msg_pipe.decode(None, handshake_msg)
     except Exception as e:  # noqa: BLE001 握手包来自客户端，解不开都算格式错
         logger.info(f"New Connect Error: undecodable handshake message: {e}")
         close_connection(conn, connection.CLOSE_REJECTED)
-        return
+        return False
     if not isinstance(handshake_msg, list):
         logger.info("New Connect Error: Invalid handshake message format")
         close_connection(conn, connection.CLOSE_REJECTED)
-        return
+        return False
 
     # 进行握手处理，获得连接上下文
     if len(handshake_msg) != msg_pipe.num_handshake_layers:
@@ -129,7 +155,7 @@ async def serve_connection(
             "does not match server pipeline"
         )
         close_connection(conn, connection.CLOSE_REJECTED)
-        return
+        return False
 
     # 在客户端握手后，才返回实例是否存在的错误，防止暴露实例信息给扫描器
     if instance not in runtime.table_managers:
@@ -139,7 +165,7 @@ async def serve_connection(
             )
         )
         close_connection(conn, connection.CLOSE_REJECTED)
-        return
+        return False
     tbl_mgr = runtime.table_managers[instance]
 
     # 返回握手结果
@@ -148,7 +174,7 @@ async def serve_connection(
         await conn.send(reply)
     except ConnectionClosed:
         logger.info("New Connect Error: closed during handshake")
-        return
+        return False
     except Exception as e:  # noqa: BLE001 握手包来自客户端，出什么异常都只断开该连接
         logger.info(f"New Connect Error: handshake failed: {e}")
         try:
@@ -156,7 +182,7 @@ async def serve_connection(
                 await conn.send(msg_pipe.encode(None, []))
         finally:
             close_connection(conn, connection.CLOSE_REJECTED)
-        return
+        return False
 
     # 初始化Context，一个连接一个Context
     context = SystemContext(
@@ -169,10 +195,12 @@ async def serve_connection(
         request=conn.request,
         systems=None,  # type: ignore
     )
-    default_limits = []  # [[10, 1], [27, 5], [100, 50], [300, 300]]
+    # 收发频率上限（令牌桶，见 ConnectionFloodChecker），建 runtime 时已经校验过。每个连接一份新的列表：elevate
+    # 换档、System 里就地改，都只影响本连接，不会改到配置里那一份。运行中把配置改坏了的话这里抛异常，按服务器
+    # 出错处理（不计入短连接）
     context.configure(
-        client_limits=runtime.config.get("CLIENT_SEND_LIMITS", default_limits),
-        server_limits=runtime.config.get("SERVER_SEND_LIMITS", default_limits),
+        client_limits=rate_limits(runtime.config, "CLIENT_SEND_LIMITS"),
+        server_limits=rate_limits(runtime.config, "SERVER_SEND_LIMITS"),
         max_row_sub=runtime.config.get("MAX_ROW_SUBSCRIPTION", 1000),
         max_index_sub=runtime.config.get("MAX_INDEX_SUBSCRIPTION", 50),
         max_table_sub=runtime.config.get("MAX_TABLE_SUBSCRIPTION", 20),
@@ -194,6 +222,7 @@ async def serve_connection(
     # 关服时要等本连接拆完再关后端，见 WorkerRuntime.wait_connections_closed
     runtime.live_connections.add(current_task)
     current_task.add_done_callback(runtime.live_connections.discard)
+    exempt = False
     try:
         # 落库本连接的 Connection 行。从这里起不管哪一步失败或被取消（客户端在初始化期间断线、
         # pubsub 订阅失败……），都必须走到 finally 里的 terminate() 把它删掉，落库本身被取消时
@@ -312,12 +341,17 @@ async def serve_connection(
 
         # 删除当前长连接用不上的临时变量
         del namespace
-        del default_limits
     except connection.TooManyAnonymousConnections:
-        # 同一 IP 的匿名连接太多，被拒：new_connection 已经记过警告，不再打堆栈
+        # 同一 IP 的匿名连接太多，被拒：new_connection 已经记过警告，不再打堆栈。不计入短连接：NAT 后面一群人
+        # 同时重连时，超过匿名连接数上限的那些会被这样拒掉、退避重连，扣额度的话整个出口 IP 都会被 429 拖慢。
+        # 代价是占满匿名名额再猛连的客户端不受短连接限制，每次花一次握手和一次读（不写 master），同这个限制
+        # 加上之前（设计稿 2026-11-29-flood-limits §5.3 的第三步把匿名计数挪进内存后能在升级之前就拒）
+        exempt = True
         close_connection(conn, connection.CLOSE_INTERNAL_ERROR)
     except Exception as e:
-        # 初始化失败只能断开，finally 里会把可能已落库的 Connection 行清掉
+        # 初始化失败只能断开，finally 里会把可能已落库的 Connection 行清掉。这是服务器自己的问题（后端连不上
+        # 之类），客户端左右不了：不计入短连接
+        exempt = True
         err_msg = _("❌ [📡WSConnect] 连接初始化异常：{err}").format(
             err=f"{type(e).__name__}:{e}"
         )
@@ -366,6 +400,7 @@ async def serve_connection(
         runtime.cleanup_tasks.add(cleanup_task)  # 保持引用免得被 gc
         cleanup_task.add_done_callback(runtime.cleanup_tasks.discard)
         await asyncio.shield(cleanup_task)
+    return exempt
 
 
 def _drained(recv_task: asyncio.Task) -> bool:

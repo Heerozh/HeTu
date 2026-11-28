@@ -52,6 +52,51 @@ def check_length(name, data: list, left, right):
         )
 
 
+# 订阅查询里的值（索引值、区间两端、分组值）能用的类型：msgpack 带得来的标量（bool 是 int 的子类，也收）
+QUERY_VALUE_TYPES = (str, int, float, bytes)
+
+
+def check_field(name: str, value: Any, types: type | tuple[type, ...]) -> None:
+    """
+    报文里一个字段的类型不对时抛 ValueError：按非法封包以 4002 断开，客户端别重连。这是客户端代码的确定性错误，
+    重连后照样再错。以前这类值（列表、字典、null）传进去，在深处抛 TypeError，按服务端出错（1011）断开、记带堆栈
+    的 ERROR，客户端退避重连
+    """
+    if not isinstance(value, types):
+        # 有意抛 ValueError 而不是 TypeError：接收协程按 ValueError 认出非法封包
+        raise ValueError(  # noqa: TRY004
+            f"Invalid {name}: {type(value).__name__} {value!r:.100}"
+        )
+
+
+def check_group(value: Any) -> None:
+    """复合索引的分组值：不给是 None，给的话是 {列名: 标量}"""
+    if value is None:
+        return
+    check_field("group", value, dict)
+    for column, group_value in value.items():
+        check_field("group column", column, str)
+        check_field("group value", group_value, QUERY_VALUE_TYPES)
+
+
+def _check_range_fields(data: list) -> None:
+    """["sub", comp, "range", index, left, right, limit, desc, force, group]，后面几项可以不给"""
+    check_field("range index", data[3], str)
+    check_field("range left", data[4], QUERY_VALUE_TYPES)
+    if len(data) > 5 and data[5] is not None:
+        check_field("range right", data[5], QUERY_VALUE_TYPES)
+    # bool 是 int 的子类，True 不能当成 1
+    if len(data) > 6 and (isinstance(data[6], bool) or not isinstance(data[6], int)):
+        raise ValueError(
+            f"Invalid range limit: {type(data[6]).__name__} {data[6]!r:.100}"
+        )
+    for i, name in ((7, "range desc"), (8, "range force")):
+        if len(data) > i:
+            check_field(name, data[i], int)  # bool 是 int 的子类，SDK 发的就是 bool
+    if len(data) > 9:
+        check_group(data[9])
+
+
 def close_connection(conn: WsConnection, code: int) -> None:
     """按 close 码断开连接，原因只给该码固定的那句。已经在关了就什么也不做"""
     conn.fail(code, connection.CLOSE_REASONS[code])
@@ -70,6 +115,7 @@ async def rpc(
     """
     # print(executor.context, 'rpc', data)
     check_length("rpc", data, 2, 100)
+    check_field("rpc endpoint", data[1], str)
     ok, res = await executor.execute(data[1], *data[2:])
     # 如果关闭了replay，为了速度，不执行下面的字符串序列化
     if replay.isEnabledFor(logging.INFO):
@@ -202,6 +248,7 @@ async def sub_call(
     ctx = executor.context
     # print(executor.context, 'sub', data)
     check_length("sub", data, 3, 100)
+    check_field("sub component", data[1], str)
     table = executor.tbl_mgr.get_table(data[1])
     if table is None:
         err_msg = _(
@@ -216,9 +263,14 @@ async def sub_call(
         case "get":
             # sub comp get index value [group]：group 是复合索引的分组值 {分组列: 值}
             check_length("get", data, 5, 6)
+            check_field("get index", data[3], str)
+            check_field("get value", data[4], QUERY_VALUE_TYPES)
+            if len(data) > 5:
+                check_group(data[5])
         case "range":
             # sub comp range index left [right limit desc force group]
             check_length("range", data, 5, 10)
+            _check_range_fields(data)
         case "table":  # sub component_name table
             check_length("table", data, 3, 3)
         case "logic_query":
@@ -365,6 +417,7 @@ async def client_handler(
                             return
                 case "unsub":  # unsub sub_id
                     check_length("unsub", last_data, 2, 2)
+                    check_field("unsub id", last_data[1], str)
                     await broker.unsubscribe(last_data[1])
                 case "motd":
                     await conn.send(f"👋 Welcome to HeTu Database! v{hetu.__version__}")
