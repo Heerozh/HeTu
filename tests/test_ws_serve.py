@@ -816,8 +816,10 @@ async def test_rejected_connection_is_charged(monkeypatch, limiter, mod_runtime)
     assert _charges(limiter, "10.7.0.2") == 1
 
 
-async def test_server_error_is_not_charged(monkeypatch, limiter, mod_runtime):
-    """服务器自己出错断开（1011）：不扣，否则服务端出故障时玩家的出口 IP 都会被挡住"""
+async def test_init_failure_is_not_charged(monkeypatch, limiter, mod_runtime):
+    """
+    连接建立之前服务器自己出错（初始化失败，以 1011 断开）：不扣，否则服务端出故障时玩家的出口 IP 都会被挡住
+    """
 
     class BrokenBroker:
         def __init__(self, *args, **kwargs):
@@ -830,6 +832,58 @@ async def test_server_error_is_not_charged(monkeypatch, limiter, mod_runtime):
     await _finished(task, 5)
     assert conn.close_code == connection.CLOSE_INTERNAL_ERROR
     assert _charges(limiter, "10.7.0.3") == 0
+
+
+@pytest.mark.parametrize(
+    ("label", "message"),
+    [
+        ("Endpoint 名不是字符串", ["rpc", []]),
+        ("System 的参数类型不对", ["rpc", "login", {"x": 1}]),
+    ],
+)
+async def test_internal_error_during_session_is_charged(
+    limiter, mod_runtime, label, message
+):
+    """
+    会话中途以 1011 断开的照扣：处理消息时出了意外的异常也是 1011，客户端发一条这样的消息就能要到。按码豁免的话，
+    每条连接用完额度就发一条，限制就失效了
+    """
+    ip = "10.7.0.7"
+    for _ in range(2):
+        conn = FakeWsConnection(client_ip=ip)
+        task = _serve(mod_runtime, conn)
+        client = FakeClient(conn)
+        await client.handshake()
+        client.send(message)
+        await _finished(task, 5)
+        assert conn.close_code == connection.CLOSE_INTERNAL_ERROR, label
+    assert _charges(limiter, ip) == 2, label
+
+
+async def test_unexpected_exception_is_not_charged(monkeypatch, limiter, mod_runtime):
+    """serve_connection 抛出意外的异常是服务器的问题（适配层随后以 1011 断开）：不扣，异常照常往外抛"""
+
+    class BrokenCaller:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("caller boom")
+
+    monkeypatch.setattr(websocket_server, "SystemCaller", BrokenCaller)
+    conn = FakeWsConnection(client_ip="10.7.0.8")
+    task = _serve(mod_runtime, conn)
+    await FakeClient(conn).handshake()
+    done, _pending = await asyncio.wait({task}, timeout=5)
+    assert done
+    assert isinstance(task.exception(), RuntimeError)
+    assert _charges(limiter, "10.7.0.8") == 0
+
+
+async def test_drain_before_handshake_is_not_charged(limiter, mod_runtime):
+    """握手之前就开始排空（关服）：不扣"""
+    conn = FakeWsConnection(client_ip="10.7.0.9")
+    conn.stop_receiving()
+    await _finished(_serve(mod_runtime, conn), 2)
+    assert conn.close_code is None
+    assert _charges(limiter, "10.7.0.9") == 0
 
 
 async def test_drained_connection_is_not_charged(limiter, mod_runtime):

@@ -1,7 +1,7 @@
 """
 按 IP 限短连接（设计稿 docs/superpowers/specs/2026-11-29-flood-limits-design.md §4）：活不到
-SHORT_CONNECTION_SECONDS 秒就断开、而且不是服务器出错或关服断开的连接，每条从它的 IP 扣一次额度；额度用完之前，
-这个 IP 的新连接在升级 WebSocket 之前就被拒（HTTP 429）。只在本 worker 的内存里算，不碰后端。与 Web 框架无关：
+SHORT_CONNECTION_SECONDS 秒就断开的连接（关服断开的、连接建立之前服务器自己出错的不算），每条从它的 IP 扣一次
+额度；额度用完之前，这个 IP 的新连接在升级 WebSocket 之前就被拒（HTTP 429）。只在本 worker 的内存里算，不碰后端。与 Web 框架无关：
 适配层在升级之前查 `retry_after`，`serve_connection` 断开时调 `closed`。
 
 @author: Heerozh (Zhang Jianhao)
@@ -24,11 +24,10 @@ from .config import rate_limits, short_connection_seconds
 
 logger = logging.getLogger("HeTu.root")
 
-# 服务器自己断开的 close 码：出错（1011）、关服（1001）。这样断开的连接不扣额度：服务端出故障时所有玩家的连接都
-# 很短，扣了的话故障恢复后 NAT 出口反而被挡住
-SERVER_SIDE_CLOSE_CODES = frozenset(
-    {connection.CLOSE_INTERNAL_ERROR, connection.CLOSE_GOING_AWAY}
-)
+# 按 close 码免记的只有关服（1001）：是服务器要关。服务器出错（1011）不按码免记：处理消息时出了意外的异常也是
+# 1011，客户端发一条畸形的消息、给 System 传个类型不对的参数就能要到。连接建立之前服务器自己出错（初始化失败），
+# 由 serve_connection 用 exempt 标明
+EXEMPT_CLOSE_CODES = frozenset({connection.CLOSE_GOING_AWAY})
 # 最多每隔多少秒清理一次补满了的 IP
 PRUNE_INTERVAL = 60.0
 # 最多记多少个 IP
@@ -39,8 +38,8 @@ class ShortConnectionLimiter:
     """
     每个 IP 一组令牌桶（档位 `limits`，格式同 CLIENT_SEND_LIMITS，见 `TokenBuckets`）。
 
-    - `closed`：一条连接断开了。活不到 `short_seconds` 秒、而且不是以 `SERVER_SIDE_CLOSE_CODES` 断开的，从它的
-      IP 扣 1 个（`charge`）。扣到 0 为止、不欠账：网络抖动时一批短连接扣不出长时间的封锁，被拒最多等一个补回
+    - `closed`：一条连接断开了。活不到 `short_seconds` 秒、不是以 `EXEMPT_CLOSE_CODES`（关服）断开的、调用方也没
+      标明免记（`exempt`，连接建立之前服务器自己出错）的，从它的 IP 扣 1 个（`charge`）。扣到 0 为止、不欠账：网络抖动时一批短连接扣不出长时间的封锁，被拒最多等一个补回
       周期。
     - `retry_after`：这个 IP 的新连接现在能不能进来。能进来返回 0，不能返回还要等多少秒。只看不扣：只给短连接扣
       额度，正常玩家的长连接、NAT 后面一群人同时连、大家一起重连都不受影响。
@@ -101,15 +100,23 @@ class ShortConnectionLimiter:
             return 0.0
         return buckets.wait(self.limits, 1, self.clock())
 
-    def closed(self, ip: str, lifetime: float, close_code: int | None) -> None:
+    def closed(
+        self,
+        ip: str,
+        lifetime: float,
+        close_code: int | None,
+        *,
+        exempt: bool = False,
+    ) -> None:
         """
         一条连接断开了：活了 lifetime 秒，本端第一次 fail 用的 close 码是 close_code（对端先断开、断网的是
-        None）。是客户端造成的短连接就从它的 IP 扣一次。
+        None）。exempt 为真表示调用方确认不该算到客户端头上（关服、连接建立之前服务器自己出错）。其余的短连接
+        从它的 IP 扣一次。
 
-        Record a closed connection; charge its IP if it was short-lived and not closed
-        by the server for its own reasons.
+        Record a closed connection; charge its IP if it was short-lived, was not closed
+        for a shutdown and is not marked ``exempt``.
         """
-        if lifetime >= self.short_seconds or close_code in SERVER_SIDE_CLOSE_CODES:
+        if exempt or lifetime >= self.short_seconds or close_code in EXEMPT_CLOSE_CODES:
             return
         self.charge(ip)
 

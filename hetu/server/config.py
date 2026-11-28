@@ -49,7 +49,7 @@ DEFAULTS: dict[str, Any] = {
     # 客户端 range 订阅单次最多订多少行：limit 要在 1 到它之间，否则按非法操作断开（设计稿
     # docs/superpowers/specs/2026-11-29-range-limit-cap-design.md）。服务端的 repo.range 不受它限制
     "MAX_RANGE_LIMIT": 200,
-    # 按 IP 限短连接：活不到 SHORT_CONNECTION_SECONDS 秒就断开（服务器出错、关服断开的不算）的连接，每条从它的
+    # 按 IP 限短连接：活不到 SHORT_CONNECTION_SECONDS 秒就断开（关服、连接建立前服务器出错的不算）的连接，每条从它的
     # IP 扣一次额度，扣完之前这个 IP 的新连接在升级 WebSocket 之前就被拒（HTTP 429）。每档 [n, t] 是令牌桶，
     # 默认最多攒 30 次、每 20 秒补回 1 次；每个 worker 各算一份（设计稿
     # docs/superpowers/specs/2026-11-29-flood-limits-design.md §4）

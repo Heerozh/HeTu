@@ -134,8 +134,9 @@ population while staying consistent.
   sends hundreds of messages at once (say, subscribing to hundreds of rows on a
   scene change), raise the first tier.
 - **Per-IP limit on short connections**: every connection that closes within
-  `SHORT_CONNECTION_SECONDS` (default 60) — unless the server closed it for
-  its own error or a shutdown — uses one token of its IP's allowance
+  `SHORT_CONNECTION_SECONDS` (default 60) — unless it was closed for a
+  shutdown, or the server failed before the connection was set up — uses one
+  token of its IP's allowance
   (`SHORT_CONNECTION_LIMITS_BY_IP`, by default up to 30, refilling one every
   20 s). Once the allowance is used up, new connections from that IP get HTTP
   `429` (with `Retry-After`) before the WebSocket upgrade: no handshake, no

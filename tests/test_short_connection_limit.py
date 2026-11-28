@@ -71,21 +71,35 @@ def test_long_lived_connections_are_not_charged():
 
 
 @pytest.mark.parametrize(
-    "code", [connection.CLOSE_INTERNAL_ERROR, connection.CLOSE_GOING_AWAY]
+    ("code", "exempt"),
+    [
+        (connection.CLOSE_GOING_AWAY, False),  # 关服
+        (None, True),  # 调用方标明免记：握手前排空、连接建立之前服务器出错
+        (connection.CLOSE_INTERNAL_ERROR, True),
+    ],
 )
-def test_server_side_closes_are_not_charged(code):
-    """服务器出错（1011）、关服（1001）断开的不扣：服务端出故障时所有玩家的连接都很短"""
+def test_shutdown_and_exempt_closes_are_not_charged(code, exempt):
+    """关服（1001）断开的、调用方标明免记的不扣"""
     limiter, _clock = make()
     for _ in range(10):
-        limiter.closed(IP, 1.0, code)
+        limiter.closed(IP, 1.0, code, exempt=exempt)
     assert limiter.retry_after(IP) == 0
 
 
 @pytest.mark.parametrize(
-    "code", [None, connection.CLOSE_REJECTED, connection.CLOSE_KICKED]
+    "code",
+    [
+        None,
+        connection.CLOSE_REJECTED,
+        connection.CLOSE_KICKED,
+        connection.CLOSE_INTERNAL_ERROR,
+    ],
 )
 def test_client_side_closes_are_charged(code):
-    """对端先断开（None）、客户端越界（4002）、被顶号（4001）都扣"""
+    """
+    对端先断开（None）、客户端越界（4002）、被顶号（4001）都扣。没标明免记的 1011 也扣：处理消息时出了意外的
+    异常也是 1011，客户端发一条畸形消息就能要到
+    """
     limiter, _clock = make()
     for _ in range(2):
         limiter.closed(IP, 1.0, code)
