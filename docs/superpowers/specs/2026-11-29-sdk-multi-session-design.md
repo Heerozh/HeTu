@@ -305,12 +305,16 @@ new 出来的会话也要能用。做法是门面转发，不公开它的 `HeTuC
 ### 6.8 考虑过、没选的方案
 
 - 应用在服务端定义一个空的 ping Endpoint（第一版的方案）：
-  - 照着写很容易错：没给 namespace 时 Endpoint 落在 `global`，而服务端的 global Endpoint 只登记、不绑定，客户端
-    根本调不到（`hetu/endpoint/definer.py:53` 只查连接所在的 namespace，`:90` 登记的 `_global_endpoint_map`
-    没有任何地方读）。这是服务端的既有问题，另开 PR 处理（§18）。
-  - 调到不存在的 Endpoint，release 模式下会被 4002 断开、会话直接 `Faulted`；debug 模式回 `err`，开发期看不出来。
-  - 名字可能和游戏自己的 Endpoint 撞上（游戏里常见的 `ping` 是地图标记）。
+  - 要应用自己配置，漏了就出事：调到不存在的 Endpoint，release 模式下会被 4002 断开、会话直接 `Faulted`；debug
+    模式回 `err`，开发期看不出来。
+  - 旧服务器上照着写也调不到：没给 namespace 时 Endpoint 落在 `global`，而 PR #250 之前服务端的 global Endpoint
+    只登记、不绑定（只查连接所在的 namespace，登记的 `_global_endpoint_map` 没有任何地方读）。PR #250（2026-11-29
+    合并进 dev）已修：global 的 Endpoint 在每个 namespace 都能调用（§18）。
+  - 名字可能和游戏自己的 Endpoint 撞上（游戏里常见的 `ping` 是地图标记）；PR #250 之后 global 与 namespace 同名
+    启动报错，服务器直接起不来。
   - 每次都会写一次 `last_active`（master 写，按 `ENDPOINT_CALL_IDLE_TIMEOUT / 5` 节流），订阅探活没有这个开销。
+- 服务端内置一个 global 的探活 Endpoint（PR #250 之后可行）：连旧服务器时和新增协议命令一样调不到、release 下
+  4002；每次也写 `last_active`。订阅探活对所有版本的服务器都成立。
 - WebSocket 的 ping 帧：.NET `ClientWebSocket` 只能发 Text、Binary、Close 三种消息；浏览器的 WebSocket 没有
   ping 接口；UnityWebSocket 两边都没暴露。
 - `motd`：回复用 `conn.send` 发裸文本帧，不经过 pipeline（`hetu/server/receiver.py:369`），开了加密的客户端
@@ -755,7 +759,8 @@ PlayMode，以及只能在 Unity 里编译的（`Tests/HeTu/`）：
 
 - 探活改为订阅 `Connection`（§6.2）。原因：第一版要应用定义 ping Endpoint，照文档写的示例（没给 namespace）落在
   `global`，而 global Endpoint 客户端调不到，release 下第一次探活就 4002 进 `Faulted`；debug 下回 `err` 还被算作活着，
-  开发期发现不了。订阅探活不用配置，对现有所有服务器都成立。
+  开发期发现不了。订阅探活不用配置，对现有所有服务器都成立。（2026-11-29 补记：global Endpoint 调不到已由 PR #250
+  修掉；订阅探活不用配置、连旧服务器也成立，保留不变，见 §6.8。）
 - 立即重连不在调用方的栈上跑、同一时刻最多一轮、`ScheduleReconnect` 先挂计时器再切状态（§6.5）。原因：在
   `StateChanged(Reconnecting)` 里调用会并行起两轮重连。
 - `_inFailure` 覆盖整个失败处理，判死经调度器下一拍处理（§6.7、§8.4）。原因：在 `Faulted` 事件里调 `CheckAlive`
@@ -796,14 +801,18 @@ PlayMode，以及只能在 Unity 里编译的（`Tests/HeTu/`）：
 顺带发现、不在本稿范围内的既有问题：
 
 - 服务端 `@define_endpoint(namespace="global")` 定义的 Endpoint 客户端调不到：`_global_endpoint_map` 只写不读，System 的
-  global 会并进各个 namespace（`hetu/system/definer.py:216-218`），Endpoint 没有这一步。docstring 写的是"永远会被
-  绑定并启用"（`hetu/endpoint/definer.py:122`）。另开 PR 修实现或改文档。
+  global 会并进各个 namespace，Endpoint 没有这一步（`define_endpoint` 不写 namespace 时默认就是 `global`）。已由
+  PR #250 修复（2026-11-29 合并进 dev）：查找时回退到 global，global 的 Endpoint 在每个 namespace 都能调用；建簇前
+  检查所有 namespace，global 与 namespace 同名（System 比 System；Endpoint 比 Endpoint，带 permission 的 System
+  生成的 Endpoint 也算）启动报错。探活设计不受影响（§6.8）。
 
 ## 19. 实现记录（2026-11-29）
 
 分支 `feat/sdk-multi-session`，按 §17 的顺序分步提交：新功能是一个带测试的 `feat` 提交，修既有缺陷是
 `test(red)` + `fix` 两个提交。验证：dotnet 跑 EditMode 用例（外部工程，最后 331 条）、`HeTu.Client.Tests`
-（headless，36 条）、ssw_re_client（Unity 6000.7）编译，服务端 `tests/test_sdk_probe_contract.py`。
+（headless，36 条）、ssw_re_client（Unity 6000.7）编译，服务端 `tests/test_sdk_probe_contract.py`。PR #250
+合并之后，在 origin/dev（`26563add`）上和 `tests/test_global_namespace.py` 放在同一进程里重跑，都过（新加的
+同名启动检查不影响契约测试的定义）。
 
 和设计稿不完全一样、或者设计稿没写到的地方：
 
