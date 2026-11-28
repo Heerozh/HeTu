@@ -186,6 +186,20 @@ def test_logs_once_when_an_ip_runs_out(caplog):
     assert len(warnings) == 1 and warnings[0].levelno == logging.WARNING
 
 
+def test_warns_at_most_every_10_minutes_per_ip(caplog):
+    """
+    一直在刷的 IP 每次补回 1 个、又被扣空都会再空一次（这里每 300 秒一次）：同一个 IP 最多每 10 分钟记一条警告
+    """
+    caplog.set_level(logging.INFO, logger="HeTu.root")
+    limiter, clock = make()  # 2 次额度、每 300 秒补回 1 次
+    limiter.closed(IP, 1.0, None)
+    for _ in range(7):  # t = 0, 300, ..., 1800 各扣空一次
+        limiter.closed(IP, 1.0, None)
+        clock[0] += 300
+    warned_at = [r.created for r in caplog.records if IP in r.getMessage()]
+    assert len(warned_at) == 4  # t = 0、600、1200、1800
+
+
 def test_refilled_ips_are_forgotten():
     """补满了的 IP（和新来的没区别）不再留着：表里只存还欠着额度的"""
     limiter, clock = make()

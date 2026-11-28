@@ -37,8 +37,12 @@ MAX_KEY_LENGTH = 64
 PRUNE_INTERVAL = 60.0
 # 最多记多少个 IP（每个约两百字节）。满了直接删最早扣过的，不扫表
 MAX_ENTRIES = 10_000
+# 同一个 IP 的"短连接太多"警告最多每隔这么多秒记一条：一直在刷的 IP 每次补回 1 个又被扣空都会再空一次
+WARN_INTERVAL = 600.0
 # 判断够不够 1 个、满没满时容忍的浮点误差（令牌数），同 TokenBuckets
 _EPSILON = 1e-9
+# 每个 IP 的状态 [算到的时刻, 上次警告的时刻, 各档的令牌数...] 里令牌数从这一项开始
+_TOKENS = 2
 
 
 class ShortConnectionLimiter:
@@ -54,7 +58,8 @@ class ShortConnectionLimiter:
     - 本机地址（`localhost`、回环地址，见 `connection.is_local_address`）不限，同 MAX_ANONYMOUS_CONNECTION_BY_IP；
       `limits` 为空时不限。IPv6 按 /64 前缀算一个 IP（`bucket_key`）。
 
-    表里只存还没补满的 IP，每个 IP 只存 `[算到的时刻, 各档的令牌数...]`，档位的容量、补回速度整个限制器共用一份。
+    表里只存还没补满的 IP，每个 IP 只存 `[算到的时刻, 上次警告的时刻, 各档的令牌数...]`，档位的容量、补回速度整个
+    限制器共用一份。额度用完时记警告，同一个 IP 最多每 `WARN_INTERVAL` 秒一条。
     每 `PRUNE_INTERVAL` 秒最多清理一次补满了的（和新来的没区别）；最多存 `max_entries` 个，满了直接删最早扣过的，
     不扫表。每个 worker 各算一份：同一个 IP 的连接落在哪个 worker 是随机的，N 个 worker 就是 N 份额度，要全局精确
     的限制在网关上做。
@@ -77,7 +82,8 @@ class ShortConnectionLimiter:
         self._max_entries = max_entries
         self._caps = tuple(float(n) for n, _t in limits)
         self._rates = tuple(float(n) / float(t) for n, t in limits)
-        # IP -> [算到的时刻, 各档的令牌数...]。按最近一次扣的先后排（再扣一次就挪到最后），满了从最前面删
+        # IP -> [算到的时刻, 上次警告的时刻, 各档的令牌数...]。按最近一次扣的先后排（再扣一次就挪到最后），满了从
+        # 最前面删
         self._states: dict[str, list[float]] = {}
         self._last_prune = clock()
 
@@ -102,20 +108,22 @@ class ShortConnectionLimiter:
         elapsed = now - state[0]
         if elapsed <= 0:
             return
-        for i, (cap, rate) in enumerate(zip(self._caps, self._rates, strict=True), 1):
+        rates = zip(self._caps, self._rates, strict=True)
+        for i, (cap, rate) in enumerate(rates, _TOKENS):
             state[i] = min(cap, state[i] + elapsed * rate)
         state[0] = now
 
     def _wait(self, state: list[float]) -> float:
         """补到当前时刻之后，还要等多少秒每档才都攒够 1 个"""
         longest = 0.0
-        for i, rate in enumerate(self._rates, 1):
+        for i, rate in enumerate(self._rates, _TOKENS):
             if state[i] < 1 - _EPSILON:
                 longest = max(longest, (1 - state[i]) / rate)
         return longest
 
     def _full(self, state: list[float]) -> bool:
-        return all(state[i] >= cap - _EPSILON for i, cap in enumerate(self._caps, 1))
+        caps = enumerate(self._caps, _TOKENS)
+        return all(state[i] >= cap - _EPSILON for i, cap in caps)
 
     def retry_after(self, ip: str) -> float:
         """
@@ -153,7 +161,7 @@ class ShortConnectionLimiter:
 
     def charge(self, ip: str) -> None:
         """
-        从这个 IP 扣一次额度，扣到 0 为止。额度用完的那一刻记一条警告。
+        从这个 IP 扣一次额度，扣到 0 为止。额度用完的那一刻记一条警告（同一个 IP 最多每 `WARN_INTERVAL` 秒一条）。
 
         Take one token from every bucket of ``ip``, never going below zero.
         """
@@ -165,15 +173,20 @@ class ShortConnectionLimiter:
         key = bucket_key(ip)
         state = self._states.pop(key, None)
         if state is None:
-            state = [now, *self._caps]
+            state = [now, -WARN_INTERVAL, *self._caps]
         else:
             self._refill(state, now)
         # 挪到最后：满了先删最早扣过的
         self._states[key] = state
         was_open = self._wait(state) == 0
-        for i in range(1, len(state)):
+        for i in range(_TOKENS, len(state)):
             state[i] = max(0.0, state[i] - 1)
-        if was_open and (wait := self._wait(state)) > 0:
+        if (
+            was_open
+            and now - state[1] >= WARN_INTERVAL
+            and (wait := self._wait(state)) > 0
+        ):
+            state[1] = now
             logger.warning(
                 _(
                     "⚠️ [📡WSConnect] {ip} 的短连接太多（活不到 {seconds} 秒就断开），"
