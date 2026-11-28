@@ -83,6 +83,31 @@ namespace HeTu
     }
 
     /// <summary>
+    ///     请求没有发出去：会话不在运行（从没 Connect 过、Close / Faulted 之后、已 Dispose），或者
+    ///     <c>QueueCallsWhileOffline</c> 为 false 时会话离线（连接中 / 重连中）。报这个异常的请求
+    ///     <b>保证没有发出去</b>，界面可以放心提示"没发出去"。反过来不成立：发出去之后才断线的调用报
+    ///     <see cref="CallOutcomeUnknownException" />。
+    ///     The request was not sent: the session is not running, or it is offline while
+    ///     QueueCallsWhileOffline is false. A request that fails with this exception was
+    ///     guaranteed not to be sent.
+    /// </summary>
+    public sealed class HeTuNotReadyException : InvalidOperationException
+    {
+        public HeTuNotReadyException(HeTuSessionState state) :
+            base($"会话没有连上（{state}），请求没有发出去。" +
+                 $"The session is not connected ({state}); the request was not sent.")
+        {
+            State = state;
+        }
+
+        /// <summary>
+        ///     报错时会话的状态：从没 Connect 过、Close、Dispose 之后都是 Stopped。
+        ///     Session state when the request was refused.
+        /// </summary>
+        public HeTuSessionState State { get; }
+    }
+
+    /// <summary>
     ///     内部信号：一次 watch 派发被底层取消（连接在飞行中断开，或派发那一刻
     ///     物理层已不可用）。不会外泄给调用方，只用来把"取消"和"失败"区分开。
     /// </summary>
@@ -178,7 +203,8 @@ namespace HeTu
 
         // 所属连接的日志作用域（用户回调抛异常时记日志用）
         private readonly LogScope _log;
-        private readonly int _maxReconnectAttempts;
+        private int _maxReconnectAttempts;
+        private bool _queueCallsWhileOffline = true;
         private readonly TimeSpan _requestTimeout;
         private readonly IHeTuSessionScheduler _scheduler;
         // sub_id → 共享核心。同一订阅的多个调用方各拿一个句柄，核心只有一份、只恢复一次
@@ -260,6 +286,54 @@ namespace HeTu
         ///     用来区分 "首次连接没成功" 和 "进游戏后断线"——前者不重试，后者才重试。
         /// </summary>
         internal bool HasBeenReady => _hasBeenReady;
+
+        /// <summary>
+        ///     Ready 之后连续失败多少次就进 Faulted；≤ 0 = 不限。随时可改，下一次失败时按新值判断；
+        ///     改它不清零 <see cref="ConsecutiveFailures" />。
+        /// </summary>
+        public int MaxReconnectAttempts
+        {
+            get => _maxReconnectAttempts;
+            set => _maxReconnectAttempts = value;
+        }
+
+        /// <summary>Ready 之后的连续失败次数（断线那一次也算），Ready 时清零。</summary>
+        public int ConsecutiveFailures => _consecutiveFailures;
+
+        /// <summary>
+        ///     离线（连接中 / 重连中 / 失败处理途中）时调用是排队（true，默认）还是当场抛
+        ///     <see cref="HeTuNotReadyException" />（false）。Bootstrapping / RestoringSubscriptions
+        ///     时连接已经通了、马上 Ready，照样排队；那一轮失败时，false 下这些调用报 NotReady。
+        ///     改成 false 时如果正离线，队列里的调用当场报 NotReady。订阅不受影响，始终排队。
+        /// </summary>
+        public bool QueueCallsWhileOffline
+        {
+            get => _queueCallsWhileOffline;
+            set
+            {
+                _queueCallsWhileOffline = value;
+                if (!value && !_closed && IsOfflineForCalls)
+                    FailQueuedCallsNotReady();
+            }
+        }
+
+        // 离线：没有连接、或者正在拆。Bootstrapping / RestoringSubscriptions 不算（连接已通）；
+        // 还没 Start 的 Stopped 也不算（Start 之后才连，照旧排队）
+        private bool IsOfflineForCalls =>
+            _inFailure || State is HeTuSessionState.Connecting or HeTuSessionState.Reconnecting;
+
+        // 报给 HeTuNotReadyException 的状态：失败处理途中状态还没切过去，按 Reconnecting 报
+        private HeTuSessionState ReportedState =>
+            _inFailure && !_closed ? HeTuSessionState.Reconnecting : State;
+
+        // 队列里的调用都没发出去：逐个报 NotReady
+        private void FailQueuedCallsNotReady()
+        {
+            while (_pendingCalls.Count > 0)
+                SafeInvokeUserCallback<Exception>(
+                    _pendingCalls.Dequeue().OnFailed,
+                    new HeTuNotReadyException(ReportedState));
+        }
 
         public event Action Ready;
         public event Action<HeTuSessionState> StateChanged;
@@ -435,6 +509,9 @@ namespace HeTu
                 DispatchCall(pending);
                 return;
             }
+
+            if (!_queueCallsWhileOffline && IsOfflineForCalls)
+                throw new HeTuNotReadyException(ReportedState);
 
             _pendingCalls.Enqueue(pending);
         }
@@ -933,6 +1010,9 @@ namespace HeTu
             finally
             {
                 _inFailure = false;
+                // 不排队时，这一轮 Bootstrapping / RestoringSubscriptions 期间排进去的调用没发出去
+                if (!_queueCallsWhileOffline && !_closed)
+                    FailQueuedCallsNotReady();
                 // 在途调用的结算放在会话切到 Reconnecting / Faulted 之后：续体里接着发的调用
                 // 排队等重连，而不是发进被拆到一半的连接（或被它当场回绝）
                 DeliverConnectionLoss(lost);
@@ -1209,10 +1289,12 @@ namespace HeTu
             watch.Fail(exception);
         }
 
+        // 会话不在运行（Close / Faulted 之后）：请求当场同步抛 HeTuNotReadyException，保证没发出去。
+        // 同步抛而不是经回调报：不 await 的写法（_ = CallSystem(...)）也能在调用处看到错误
         private void ThrowIfClosed()
         {
             if (_closed)
-                throw new ObjectDisposedException(nameof(HeTuSessionClientBase));
+                throw new HeTuNotReadyException(State);
         }
 
         private void SetState(HeTuSessionState state)

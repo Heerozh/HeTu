@@ -1288,7 +1288,7 @@ namespace Tests.HeTu
             transport.RaiseConnected();
             session.Close();
 
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.CallSystem("noop", Array.Empty<object>(),
                     _ => { }, _ => { }));
         }
@@ -1305,7 +1305,7 @@ namespace Tests.HeTu
             transport.RaiseConnected();
             session.Close();
 
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.WatchRow<TestComponent>("id", 1L, null,
                     _ => { }, _ => { }));
         }
@@ -1322,7 +1322,7 @@ namespace Tests.HeTu
             transport.RaiseConnected();
             session.Close();
 
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.WatchRange<TestComponent>("value", 0, 10, 10, null,
                     _ => { }, _ => { }));
         }
@@ -1647,7 +1647,7 @@ namespace Tests.HeTu
             Assert.NotNull(callFailure, "queued CallSystem must fail when entering Faulted");
             Assert.NotNull(watchFailure, "queued WatchRow must fail when entering Faulted");
 
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.CallSystem("noop", Array.Empty<object>(),
                     _ => { }, _ => { }));
         }
@@ -1911,7 +1911,7 @@ namespace Tests.HeTu
             var f = session.WaitForReady(TimeSpan.FromSeconds(5));
             Assert.IsTrue(f.IsFailed);
             Assert.IsInstanceOf<HeTuKickedException>(f.Exception);
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.CallSystem("noop", Array.Empty<object>(), _ => { }, _ => { }));
         }
 
