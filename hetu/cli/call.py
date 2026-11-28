@@ -233,10 +233,8 @@ def list_systems_and_endpoints(namespace: str) -> dict:
             }
         )
     endpoints = []
-    try:
-        ep_map = EndpointDefines().get_endpoints(namespace)
-    except KeyError:
-        ep_map = {}
+    # 含 global 的 Endpoint：它们在每个 namespace 都能调用
+    ep_map = EndpointDefines().get_endpoints(namespace)
     for name, ep in sorted(ep_map.items()):
         if name in sys_map:
             continue

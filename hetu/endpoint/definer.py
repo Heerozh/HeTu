@@ -42,7 +42,8 @@ class EndpointDefines(metaclass=Singleton):
     def __init__(self) -> None:
         # 所有endpoint定义表，按namespace分类
         self._endpoint_map: dict[str, dict[str, EndpointDefine]] = {}
-        # @endpoint(namespace="global") 定义的所有endpoint
+        # @endpoint(namespace="global") 定义的所有endpoint，每个namespace都能调用（查找时回退
+        # 到这里）。和 SystemClusters 的 _global_system_map 一样，_clear() 不清它
         self._global_endpoint_map: dict[str, EndpointDefine] = {}
         # 方便快速访问主namespace的endpoint定义
         self._main_namespace: str = ""
@@ -51,10 +52,38 @@ class EndpointDefines(metaclass=Singleton):
         self._endpoint_map = {}
 
     def get_endpoint(self, namespace: str, endpoint_name: str) -> EndpointDefine | None:
-        return self._endpoint_map[namespace].get(endpoint_name, None)
+        """namespace 下的 Endpoint，namespace 自己没有就找 global 的。
+
+        Look up an endpoint in ``namespace``, falling back to the global ones.
+        """
+        ep = self._endpoint_map.get(namespace, {}).get(endpoint_name)
+        if ep is None:
+            ep = self._global_endpoint_map.get(endpoint_name)
+        return ep
 
     def get_endpoints(self, namespace: str) -> dict[str, EndpointDefine]:
-        return self._endpoint_map[namespace]
+        """namespace 能调用的全部 Endpoint，含 global 的。返回副本。
+
+        All endpoints callable in ``namespace``, global ones included (a copy).
+        """
+        return {**self._global_endpoint_map, **self._endpoint_map.get(namespace, {})}
+
+    def namespaces(self) -> set[str]:
+        """登记过 Endpoint 的 namespace，含 "global"
+
+        Namespaces that have endpoints registered, "global" included.
+        """
+        return set(self._endpoint_map)
+
+    def names_of(self, namespace: str) -> set[str]:
+        """namespace 自己登记的 Endpoint 名，不含 global 的；namespace 为 "global" 时是 global
+        的全部 Endpoint。
+
+        Names of the endpoints ``namespace`` registered itself, without the global ones.
+        """
+        if namespace == "global":
+            return set(self._global_endpoint_map)
+        return set(self._endpoint_map.get(namespace, {}))
 
     def add(
         self,
@@ -119,7 +148,9 @@ def define_endpoint(
     ----------
     namespace: str
         是你的项目名，服务器启动时，一个网络地址只能绑定一个namespace下的Endpoint们。
-        定义为"global"的Endpoint永远会被绑定并启用，用于在项目间通用。
+        定义为"global"（默认值）的Endpoint永远会被绑定并启用，在每个namespace都能调用，
+        用于在项目间通用。它不能和namespace自己的Endpoint（含带permission的System生成的）
+        同名，否则启动时报错。
     force: bool
         遇到重复定义是否强制覆盖前一个, 单元测试用
     permission: Permission
