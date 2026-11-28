@@ -13,7 +13,7 @@ import operator
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, ClassVar, cast, overload
+from typing import Any, ClassVar, Literal, cast, overload
 
 import numpy as np
 
@@ -89,7 +89,7 @@ def property_field(
     hidden: bool = False,
     groupby: str | tuple[str, ...] | list[str] = (),
     commit_seq: bool = False,
-    client_query: str | None = None,
+    client_query: Literal["point", "range", "caller"] | None = None,
 ) -> Any:
     """
     Define a Component field declaration helper.
