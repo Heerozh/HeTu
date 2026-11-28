@@ -323,6 +323,72 @@ async def test_disconnect_before_handshake(mod_runtime):
 # ==== 各种断开原因的 close 码 ====
 
 
+# 报文里字段的类型不对：客户端代码的确定性错误，重连后照样再错。以前这些值传进去，在深处抛 TypeError（或者
+# 干脆没被发现），按服务端出错（1011）断开、记带堆栈的 ERROR，客户端退避重连
+MALFORMED_MESSAGES = [
+    ("Endpoint 名是列表", ["rpc", []]),
+    ("Endpoint 名是字典", ["rpc", {"a": 1}]),
+    ("Endpoint 名是 null", ["rpc", None]),
+    ("rpcs 的 Endpoint 名是列表", ["rpcs", 1, []]),
+    ("组件名是列表", ["sub", [], "get", "id", 1]),
+    ("组件名是 null", ["sub", None, "table"]),
+    ("get 的索引名是列表", ["sub", "IndexComp1", "get", [], 1]),
+    ("get 的值是列表", ["sub", "IndexComp1", "get", "value", []]),
+    ("按 id get 的值是 null", ["sub", "IndexComp1", "get", "id", None]),
+    ("get 的分组值不是字典", ["sub", "IndexComp1", "get", "value", 1, "x"]),
+    ("get 的分组值里有列表", ["sub", "IndexComp1", "get", "value", 1, {"g": []}]),
+    ("range 的索引名是列表", ["sub", "IndexComp1", "range", [], 0, 10]),
+    ("range 的左端是列表", ["sub", "IndexComp1", "range", "value", [], 10]),
+    ("range 的右端是字典", ["sub", "IndexComp1", "range", "value", 0, {}]),
+    ("range 的 limit 是字符串", ["sub", "IndexComp1", "range", "value", 0, 10, "5"]),
+    ("range 的 limit 是 bool", ["sub", "IndexComp1", "range", "value", 0, 10, True]),
+    ("range 的 desc 是列表", ["sub", "IndexComp1", "range", "value", 0, 10, 5, []]),
+    (
+        "range 的 force 是字符串",
+        ["sub", "IndexComp1", "range", "value", 0, 10, 5, False, "y"],
+    ),
+    (
+        "range 的分组值不是字典",
+        ["sub", "IndexComp1", "range", "value", 0, 10, 5, False, True, []],
+    ),
+    ("unsub 的 id 是列表", ["unsub", []]),
+    ("unsub 的 id 是整数", ["unsub", 5]),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "message"), MALFORMED_MESSAGES, ids=[m[0] for m in MALFORMED_MESSAGES]
+)
+async def test_malformed_message_closes_with_rejected(
+    mod_runtime, caplog, label, message
+):
+    """报文里字段的类型不对：按非法封包以 4002 断开（客户端别重连），只记警告、不打堆栈"""
+    caplog.set_level(logging.INFO, logger="HeTu.root")
+    client, task = await _connect(mod_runtime)
+    client.send(message)
+    await _finished(task, 5)
+    assert client.conn.close_code == connection.CLOSE_REJECTED, label
+    errors = [
+        r
+        for r in caplog.records
+        if r.name == "HeTu.root" and r.levelno >= logging.ERROR
+    ]
+    assert errors == [], label
+    assert any("[非法操作] 封包" in r.getMessage() for r in caplog.records), label
+
+
+async def test_wellformed_messages_still_work(mod_runtime):
+    """类型都对的报文照常处理：range 不给右端、不存在的订阅 unsub 什么也不做"""
+    client, task = await _connect(mod_runtime)
+    client.send(["sub", "IndexComp1", "range", "value", 0])
+    reply = await client.recv()
+    assert reply[0] == "sub"
+    client.send(["unsub", "not-subscribed"])
+    assert await client.call("report_ctx_timestamp") == ["rsp", "ok"]
+    client.conn.disconnect()
+    await _finished(task, 5)
+
+
 async def test_recv_flooding_closes_with_rejected(monkeypatch, mod_runtime):
     """收到的消息超过频率上限：CLOSE_REJECTED，Connection 行删掉"""
     monkeypatch.setitem(mod_runtime.config, "CLIENT_SEND_LIMITS", [[2, 60]])
@@ -835,18 +901,24 @@ async def test_init_failure_is_not_charged(monkeypatch, limiter, mod_runtime):
 
 
 @pytest.mark.parametrize(
-    ("label", "message"),
+    ("label", "message", "code"),
     [
-        ("Endpoint 名不是字符串", ["rpc", []]),
-        ("System 的参数类型不对", ["rpc", "login", {"x": 1}]),
+        # 报文格式错：按非法封包以 4002 断开
+        ("Endpoint 名不是字符串", ["rpc", []], connection.CLOSE_REJECTED),
+        # System 抛异常（这里是参数类型不对）：按服务端出错以 1011 断开
+        (
+            "System 的参数类型不对",
+            ["rpc", "login", {"x": 1}],
+            connection.CLOSE_INTERNAL_ERROR,
+        ),
     ],
 )
-async def test_internal_error_during_session_is_charged(
-    limiter, mod_runtime, label, message
+async def test_client_triggered_close_during_session_is_charged(
+    limiter, mod_runtime, label, message, code
 ):
     """
-    会话中途以 1011 断开的照扣：处理消息时出了意外的异常也是 1011，客户端发一条这样的消息就能要到。按码豁免的话，
-    每条连接用完额度就发一条，限制就失效了
+    会话中途客户端发一条消息就能要到的断开都照扣，包括 1011：System 抛异常就是 1011，按码豁免的话，每条连接用完
+    额度就发一条，限制就失效了
     """
     ip = "10.7.0.7"
     for _ in range(2):
@@ -856,7 +928,7 @@ async def test_internal_error_during_session_is_charged(
         await client.handshake()
         client.send(message)
         await _finished(task, 5)
-        assert conn.close_code == connection.CLOSE_INTERNAL_ERROR, label
+        assert conn.close_code == code, label
     assert _charges(limiter, ip) == 2, label
 
 
