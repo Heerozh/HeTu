@@ -570,6 +570,10 @@ namespace HeTu
         // IsConnected：后者在断线事件没派发时会 stale,会让会话误判连接还活着。
         public bool IsConnected => _client.IsConnectionAlive;
 
+        public long ReceivedFrames => _client.ReceivedFrames;
+
+        public bool Probe(Action<bool> onReplied) => _client.TrySendProbe(onReplied);
+
         public event Action Connected;
         public event Action<int, string> Closed;
 

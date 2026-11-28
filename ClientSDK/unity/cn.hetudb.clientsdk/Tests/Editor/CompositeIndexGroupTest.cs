@@ -718,6 +718,10 @@ namespace Tests.HeTu
 
             public bool IsConnected => _client.IsConnected;
 
+            public long ReceivedFrames => _client.ReceivedFrames;
+
+            public bool Probe(Action<bool> onReplied) => _client.TrySendProbe(onReplied);
+
             public void Connect() => _client.Open();
 
             public void Close() => _client.Close();

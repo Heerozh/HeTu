@@ -2586,6 +2586,58 @@ namespace Tests.HeTu
             // CallSystemSync 的 EnsureConnected 当场以 Canceled 回调）
             public bool CancelCallsAtDispatch { get; set; }
 
+            // ---- 帧计数与探活 ----
+
+            public long ReceivedFrames { get; private set; }
+
+            // 模拟收到别的帧（推送、别的回复）
+            public void SimulateFrames(int count = 1) => ReceivedFrames += count;
+
+            public int ProbeCount { get; private set; }
+
+            // 为 true 时探活当场被回绝、什么都不发
+            public bool RejectProbes { get; set; }
+
+            // 为 true 时探活当场回复；否则挂住，测试用 ReplyProbes / CancelProbes 释放
+            public bool AutoReplyProbes { get; set; }
+
+            private readonly List<Action<bool>> _heldProbes = new();
+
+            public bool Probe(Action<bool> onReplied)
+            {
+                if (RejectProbes)
+                    return false;
+                ProbeCount++;
+                if (AutoReplyProbes)
+                {
+                    ReceivedFrames++;
+                    onReplied(true);
+                    return true;
+                }
+
+                _heldProbes.Add(onReplied);
+                return true;
+            }
+
+            public void ReplyProbes()
+            {
+                var snapshot = _heldProbes.ToArray();
+                _heldProbes.Clear();
+                foreach (var respond in snapshot)
+                {
+                    ReceivedFrames++;
+                    respond(true);
+                }
+            }
+
+            public void CancelProbes()
+            {
+                var snapshot = _heldProbes.ToArray();
+                _heldProbes.Clear();
+                foreach (var respond in snapshot)
+                    respond(false);
+            }
+
             // HoldCallsOpen 时挂住的调用，测试用 ReleaseHeldCalls 以指定结果释放
             private readonly List<Action<JsonObject, CallOutcome, string>> _heldCalls = new();
 

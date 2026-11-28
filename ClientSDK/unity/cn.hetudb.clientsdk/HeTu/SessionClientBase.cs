@@ -27,6 +27,27 @@ namespace HeTu
     }
 
     /// <summary>
+    ///     <c>CheckAlive</c> 的结果。Result of CheckAlive.
+    /// </summary>
+    public enum CheckAliveResult
+    {
+        /// <summary>探活收到了回复：连接还活着。The probe was answered.</summary>
+        Alive,
+
+        /// <summary>
+        ///     会话正在（重新）连接：探活判定连接已死、已开始重连，或者本来就在连接 / 重连中。
+        ///     The session is (re)connecting.
+        /// </summary>
+        Connecting,
+
+        /// <summary>
+        ///     会话不在运行：从没 Connect 过、Close / Faulted 之后、已 Dispose。
+        ///     The session is not running.
+        /// </summary>
+        NotRunning
+    }
+
+    /// <summary>
     ///     调用已发送，但在收到响应前连接丢失，结果无法判定。
     /// </summary>
     public sealed class CallOutcomeUnknownException : Exception
@@ -131,8 +152,15 @@ namespace HeTu
 
         bool IsConnected { get; }
 
+        // 收到的帧数，只增不减（见 HeTuClientBase.ReceivedFrames）
+        long ReceivedFrames { get; }
+
         void Connect();
         void Close();
+
+        // 发探活（见 HeTuClientBase.TrySendProbe）。false = 没发出去；onReplied(true) = 收到回复，
+        // onReplied(false) = 连接断了、回调被取消
+        bool Probe(Action<bool> onReplied);
 
         // awaitPush：等推送的调用（rpcs）；onAnswered：它收到 rsp、还在等 sync 时通知一次。
         // 见 HeTuClientBase.CallSystemSync。返回 false = 没发出去（底层已经不是 Connected），这时
@@ -217,6 +245,24 @@ namespace HeTu
         private bool _attemptActive;
         private IDisposable _attemptTimer;
         private CancellationTokenSource _bootstrapCts;
+
+        // CheckAlive 在 Reconnecting 时的立即重连：每个退避周期最多一次（由计时器发起的那一轮开始时
+        // 清零）；这样发起的一轮失败了不计入重连上限、也不翻倍退避
+        private bool _immediateRetryUsed;
+        private bool _currentAttemptIsImmediate;
+
+        // 探活：在途的一次、等着发的下一次（在途或间隔之内到来的调用合并进去），两次之间的间隔
+        private ProbeRound _probe;
+        private ProbeRound _nextProbe;
+        private bool _probeCooldown;
+        private IDisposable _probeCooldownTimer;
+
+        // 两次探活之间至少隔这么久（按调度器的计时）：每帧都调也只是每 2 秒一个探活，在服务端的
+        // 收包频率上限之内（超限会被 4002 断开、会话直接 Faulted）
+        internal static readonly TimeSpan ProbeMinInterval = TimeSpan.FromSeconds(2);
+
+        // 探活总时长上限：requestTimeout 为 0 时用它
+        private static readonly TimeSpan ProbeFallbackCap = TimeSpan.FromSeconds(30);
         private readonly IHeTuSessionScheduler _scheduler;
         // sub_id → 共享核心。同一订阅的多个调用方各拿一个句柄，核心只有一份、只恢复一次
         private readonly Dictionary<string, ManagedSubscriptionCore> _subscriptions =
@@ -420,6 +466,7 @@ namespace HeTu
             CleanupTransport(closeTransport: true);
             SetState(HeTuSessionState.Stopped);
             CancelBootstrap();
+            StopProbes();
             CompleteAnswered(answered);
         }
 
@@ -520,6 +567,212 @@ namespace HeTu
             }
 
             return p.Future;
+        }
+
+        /// <summary>
+        ///     尽快确认连接还活着、死了就立刻重连。回前台、打开依赖这个会话的功能时调。
+        ///     <list type="bullet">
+        ///         <item>在线：发探活（订阅一张没权限的表，见 HeTuClientBase.TrySendProbe）。只认它自己的
+        ///             回复：收到 → Alive。一整个 <paramref name="timeout" /> 窗口一帧都没收到 → 判定已死、
+        ///             走断线流程（订阅挂起、重连后恢复）→ Connecting；窗口里收到了别的帧就再给一个窗口，
+        ///             总时长不超过 requestTimeout。</item>
+        ///         <item>Reconnecting：立即开始一轮重连（每个退避周期最多一次，不计入重连上限）→ Connecting。</item>
+        ///         <item>正在连接 / 登录 / 恢复订阅、失败处理途中：不做事 → Connecting。</item>
+        ///         <item>不在运行：→ NotRunning。</item>
+        ///     </list>
+        ///     每次的结果都来自这次调用之后才发出的探活；两次探活至少隔 2 秒，期间到来的调用合并成下一次，
+        ///     合并时 timeout 取最大的。
+        /// </summary>
+        public void CheckAlive(TimeSpan timeout, Action<CheckAliveResult> onResult)
+        {
+            if (timeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeout), timeout,
+                    "CheckAlive 的 timeout 必须大于 0");
+
+            if (_closed || State == HeTuSessionState.Stopped)
+            {
+                SafeInvokeUserCallback(onResult, CheckAliveResult.NotRunning);
+                return;
+            }
+
+            if (State == HeTuSessionState.Reconnecting && !_attemptActive)
+            {
+                TriggerImmediateRetry();
+                SafeInvokeUserCallback(onResult, CheckAliveResult.Connecting);
+                return;
+            }
+
+            if (!IsOnline)
+            {
+                SafeInvokeUserCallback(onResult, CheckAliveResult.Connecting);
+                return;
+            }
+
+            (_nextProbe ??= new ProbeRound()).AddWaiter(onResult, timeout);
+            TryStartProbe();
+        }
+
+        // Reconnecting 时立即重连：不在调用方的栈上跑（取消退避计时器，经调度器 0 延迟重排），
+        // 在 StateChanged 回调里调也安全。每个退避周期最多一次
+        private void TriggerImmediateRetry()
+        {
+            if (_immediateRetryUsed)
+                return;
+            _immediateRetryUsed = true;
+            _scheduledReconnect?.Dispose();
+            _scheduledReconnect = _scheduler.Schedule(TimeSpan.Zero,
+                () => RunSessionLifecycle(immediate: true));
+        }
+
+        private void TryStartProbe()
+        {
+            if (_probe != null || _probeCooldown || _nextProbe == null)
+                return;
+
+            var round = _nextProbe;
+            _nextProbe = null;
+            if (!IsOnline)
+            {
+                FinishProbeWaiters(round,
+                    _closed ? CheckAliveResult.NotRunning : CheckAliveResult.Connecting);
+                return;
+            }
+
+            _probe = round;
+            // socket 已不是 Open：不用等，直接判死
+            if (!_transport.IsConnected)
+            {
+                ProbeDead(round);
+                return;
+            }
+
+            round.Baseline = _transport.ReceivedFrames;
+            bool sent;
+            try
+            {
+                sent = _transport.Probe(replied => OnProbeReply(round, replied));
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"sending the liveness probe threw: {ex}");
+                sent = false;
+            }
+
+            if (!sent)
+            {
+                ProbeDead(round);
+                return;
+            }
+
+            if (!round.Done)
+                ArmProbeWindow(round);
+        }
+
+        private void ArmProbeWindow(ProbeRound round) =>
+            round.Timer = _scheduler.Schedule(round.Timeout, () => OnProbeWindow(round));
+
+        // 一个窗口到点：这期间收到过别的帧（积压的推送、排在前面的回复），连接是活的、探活回复只是
+        // 晚到，再给一个窗口；一帧都没收到就判死。积压的旧帧（断线之前收到、回前台才派发）只在开头
+        // 那一两帧里到，最多多给一个窗口
+        private void OnProbeWindow(ProbeRound round)
+        {
+            if (round.Done || round != _probe)
+                return;
+
+            round.Elapsed += round.Timeout;
+            var cap = _requestTimeout > TimeSpan.Zero ? _requestTimeout : ProbeFallbackCap;
+            var frames = _transport?.ReceivedFrames ?? round.Baseline;
+            if (frames != round.Baseline && round.Elapsed < cap)
+            {
+                round.Baseline = frames;
+                ArmProbeWindow(round);
+                return;
+            }
+
+            ProbeDead(round);
+        }
+
+        private void OnProbeReply(ProbeRound round, bool replied)
+        {
+            // 被取消（连接断了）：断线流程会结算等待方
+            if (round.Done || !replied)
+                return;
+            FinishProbe(round, CheckAliveResult.Alive);
+        }
+
+        // 判定已死：先标成失败处理中、下一拍走断线流程（同请求超时），再结算等待方
+        private void ProbeDead(ProbeRound round)
+        {
+            FailSoon(new TimeoutException(
+                "No reply to the liveness probe; the connection is considered dead."));
+            FinishProbe(round, CheckAliveResult.Connecting);
+        }
+
+        private void FinishProbe(ProbeRound round, CheckAliveResult result)
+        {
+            if (round.Done)
+                return;
+            if (_probe == round)
+                _probe = null;
+            // 间隔：下一次探活至少隔 ProbeMinInterval，期间到来的调用合并进 _nextProbe
+            _probeCooldown = true;
+            _probeCooldownTimer?.Dispose();
+            _probeCooldownTimer = _scheduler.Schedule(ProbeMinInterval, () =>
+            {
+                _probeCooldown = false;
+                _probeCooldownTimer = null;
+                TryStartProbe();
+            });
+            FinishProbeWaiters(round, result);
+        }
+
+        private void FinishProbeWaiters(ProbeRound round, CheckAliveResult result)
+        {
+            round.Done = true;
+            round.Timer?.Dispose();
+            round.Timer = null;
+            foreach (var waiter in round.Waiters)
+                SafeInvokeUserCallback(waiter, result);
+            round.Waiters.Clear();
+        }
+
+        // 会话结束（Close、Faulted）：探活等待方报 NotRunning，间隔计时器也撤掉
+        private void StopProbes()
+        {
+            _probeCooldownTimer?.Dispose();
+            _probeCooldownTimer = null;
+            _probeCooldown = false;
+            AbortProbes(CheckAliveResult.NotRunning);
+        }
+
+        // 会话离开在线（断线、Close、Faulted）：在途和等着发的探活都立即结算，不会挂起
+        private void AbortProbes(CheckAliveResult result)
+        {
+            var probe = _probe;
+            var next = _nextProbe;
+            _probe = null;
+            _nextProbe = null;
+            if (probe is { Done: false })
+                FinishProbeWaiters(probe, result);
+            if (next != null)
+                FinishProbeWaiters(next, result);
+        }
+
+        private sealed class ProbeRound
+        {
+            public List<Action<CheckAliveResult>> Waiters { get; } = new();
+            public TimeSpan Timeout { get; private set; }
+            public long Baseline { get; set; }
+            public TimeSpan Elapsed { get; set; }
+            public IDisposable Timer { get; set; }
+            public bool Done { get; set; }
+
+            public void AddWaiter(Action<CheckAliveResult> waiter, TimeSpan timeout)
+            {
+                Waiters.Add(waiter);
+                if (timeout > Timeout)
+                    Timeout = timeout;
+            }
         }
 
         public void CallSystem(
@@ -764,10 +1017,15 @@ namespace HeTu
         // MarkReady 之后 _activeStepPromise 设回 null，断线走 HandleSessionFailure
         // 直连路径。
         // 同一时刻最多一轮：每一轮一个代次号，各轮的计时器到点先核对代次，不是本轮就什么也不做
-        private void RunSessionLifecycle()
+        private void RunSessionLifecycle(bool immediate = false)
         {
             if (_closed || _attemptActive) return;
             _attemptActive = true;
+            // CheckAlive 发起的立即重连不计入上限、失败也不翻倍退避；由计时器发起的一轮开始时，
+            // 新的退避周期又允许一次立即重连
+            _currentAttemptIsImmediate = immediate;
+            if (!immediate)
+                _immediateRetryUsed = false;
             var generation = ++_attemptGeneration;
             ArmAttemptTimer(generation);
             ConnectTransport()
@@ -935,6 +1193,7 @@ namespace HeTu
             // 直连路径，不再尝试失败一个已完成的 step。
             _activeStepPromise = null;
             _attemptActive = false;
+            _currentAttemptIsImmediate = false;
             DisposeAttemptTimer();
             BecomeReady();
             return Future.Completed;
@@ -970,6 +1229,7 @@ namespace HeTu
             // maxReconnectAttempts 也按 "本次会话期内连续失败" 重新计数。
             _currentReconnectDelay = _reconnectDelay;
             _consecutiveFailures = 0;
+            _immediateRetryUsed = false;
             // 标记 "本 core 至少 Ready 过一次"——之后的 close / restore 失败才走 reconnect。
             _hasBeenReady = true;
             SetState(HeTuSessionState.Ready);
@@ -1156,6 +1416,9 @@ namespace HeTu
             _deferredFailure = null;
             _inFailure = true;
             _attemptActive = false;
+            // CheckAlive 发起的立即重连失败了：不计入重连上限、不翻倍退避
+            var immediateAttempt = _currentAttemptIsImmediate;
+            _currentAttemptIsImmediate = false;
             DisposeAttemptTimer();
             _activeStepPromise = null;
             var closeTransport = !_transportClosedItself;
@@ -1192,12 +1455,12 @@ namespace HeTu
                     EnterFaulted(fault);
                     return;
                 }
-                if (ExhaustedRetries())
+                if (!immediateAttempt && ExhaustedRetries())
                 {
                     EnterFaulted(fault);
                     return;
                 }
-                ScheduleReconnect();
+                ScheduleReconnect(advanceBackoff: !immediateAttempt);
             }
             finally
             {
@@ -1209,6 +1472,7 @@ namespace HeTu
                 // 排队等重连，而不是发进被拆到一半的连接（或被它当场回绝）
                 DeliverConnectionLoss(lost);
                 CancelBootstrap();
+                AbortProbes(_closed ? CheckAliveResult.NotRunning : CheckAliveResult.Connecting);
             }
         }
 
@@ -1347,6 +1611,7 @@ namespace HeTu
             CleanupTransport(closeTransport: true);
             SetState(HeTuSessionState.Faulted);
             CancelBootstrap();
+            StopProbes();
             CompleteAnswered(answered);
         }
 
@@ -1392,7 +1657,9 @@ namespace HeTu
             public List<PendingCall> Unknown { get; } = new();
         }
 
-        private void ScheduleReconnect()
+        // advanceBackoff：CheckAlive 发起的立即重连失败了时为 false，退避序列只由计时器发起的
+        // 重连推进
+        private void ScheduleReconnect(bool advanceBackoff = true)
         {
             if (_closed)
                 return;
@@ -1406,13 +1673,17 @@ namespace HeTu
                 ? TimeSpan.FromMilliseconds(
                     delay.TotalMilliseconds * (1 - _reconnectJitter * _random()))
                 : delay;
-            _scheduledReconnect = _scheduler.Schedule(wait, RunSessionLifecycle);
+            _scheduledReconnect = _scheduler.Schedule(wait, () => RunSessionLifecycle());
             // 指数退避：下一次失败时使用翻倍的延迟，封顶在 _maxReconnectDelay。
             // BecomeReady 会把 _currentReconnectDelay 重置回 _reconnectDelay。
-            var nextMs = Math.Min(
-                delay.TotalMilliseconds * 2,
-                _maxReconnectDelay.TotalMilliseconds);
-            _currentReconnectDelay = TimeSpan.FromMilliseconds(nextMs);
+            if (advanceBackoff)
+            {
+                var nextMs = Math.Min(
+                    delay.TotalMilliseconds * 2,
+                    _maxReconnectDelay.TotalMilliseconds);
+                _currentReconnectDelay = TimeSpan.FromMilliseconds(nextMs);
+            }
+
             SetState(HeTuSessionState.Reconnecting);
         }
 

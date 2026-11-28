@@ -497,6 +497,24 @@ namespace Tests.HeTu
 
             public bool IsConnected { get; private set; }
 
+            public long ReceivedFrames { get; private set; }
+
+            // 探活：AutoReplyProbes 为 true 时当场回复
+            public bool AutoReplyProbes { get; set; } = true;
+            public int ProbeCount { get; private set; }
+
+            public bool Probe(Action<bool> onReplied)
+            {
+                ProbeCount++;
+                if (AutoReplyProbes)
+                {
+                    ReceivedFrames++;
+                    onReplied(true);
+                }
+
+                return true;
+            }
+
             public event Action Connected;
             public event Action<int, string> Closed;
 

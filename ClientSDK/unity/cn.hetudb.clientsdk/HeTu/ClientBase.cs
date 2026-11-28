@@ -348,6 +348,7 @@ namespace HeTu
                 SendClientHandshake,
                 msg =>
                 {
+                    ReceivedFrames++;
                     if (handshakeDone)
                     {
                         OnReceived(msg);
@@ -1353,6 +1354,45 @@ namespace HeTu
                 payload, InspectorTraceCompletionMode.AfterSend);
             SendRequest(payload, null, traceId);
             Log.Info($"因BaseSubscription {from}，已取消订阅 {subID}");
+        }
+
+        // 探活用的组件：每台河图服务器都有的核心表 Connection，权限是 ADMIN（服务端有契约测试守着）
+        internal const string ProbeComponent = "Connection";
+
+        /// <summary>
+        ///     收到的帧数（含握手回复），只增不减。会话的探活比较前后差值，判断"这段时间里还有没有
+        ///     数据到"。在本客户端的协议线程上递增。
+        /// </summary>
+        internal long ReceivedFrames { get; private set; }
+
+        // 探活：订阅一张自己没权限的核心表（Connection，ADMIN）。非 admin 连接在服务端读库之前就被
+        // 权限检查挡下，回 ["sub", null, null]；admin 连接读一次副本、读不到就自己退订，同样回 null。
+        // 不登记订阅、不写 master，对现有所有服务器都成立，也就不会因为服务器版本旧而被 4002 断开。
+        // 没连上时返回 false、不回调；onReplied(true) = 收到了回复，false = 连接断了、回调被取消
+        internal bool TrySendProbe(Action<bool> onReplied)
+        {
+            if (State != ConnectionState.Connected)
+                return false;
+
+            var payload = new object[] { CommandSub, ProbeComponent, QueryGet, IndexId, 0L };
+            var traceId = InspectorCollector.InterceptRequest(QueryGet, ProbeComponent,
+                payload);
+            SendSubRequest(payload, (response, cancel) =>
+            {
+                if (cancel)
+                {
+                    InspectorCollector.CompleteRequest(traceId, "canceled");
+                    onReplied(false);
+                    return;
+                }
+
+                // 万一订上了（不该发生），立刻退掉
+                if (response is { Length: > 1 } && response[1] is string subId)
+                    UnsubscribeRemote(subId, "probe");
+                InspectorCollector.CompleteRequest(traceId, "completed");
+                onReplied(true);
+            }, traceId);
+            return true;
         }
 
         // 发 sub 请求：计入在途数；回复（或取消）处理完后看看挂着的 unsub 能不能发
