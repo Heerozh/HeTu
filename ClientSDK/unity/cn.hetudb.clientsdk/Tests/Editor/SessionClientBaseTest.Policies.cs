@@ -298,6 +298,100 @@ namespace Tests.HeTu
             Assert.IsInstanceOf<InvalidOperationException>(ex);
         }
 
+        [Test]
+        public void QueueCallsWhileOfflineFalse_QueuedDuringAttemptThatFaults_FailsNotReadyWithCause()
+        {
+            // 这一轮以 Faulted 结束（Ready 过之后 bootstrap 被永久拒绝，比如票据过期）：这一轮排进去
+            // 的调用同样没发出去，报 NotReady、原因放 InnerException，不能报成登录那次的异常
+            var t1 = new FakeTransport("c1");
+            var t2 = new FakeTransport("c2");
+            var scheduler = new VirtualScheduler();
+            var logins = new Queue<Promise>(new[] { new Promise(), new Promise() });
+            var current = (Promise)null;
+            var session = CreateVirtualSessionWith(scheduler, new[] { t1, t2 },
+                bootstrap: _ =>
+                {
+                    current = logins.Dequeue();
+                    return current.Future;
+                });
+            session.QueueCallsWhileOffline = false;
+            session.Start();
+            t1.RaiseConnected();
+            current.TryComplete();
+            t1.RaiseClosed("network");
+            scheduler.Advance(TimeSpan.FromSeconds(1));
+            t2.RaiseConnected();
+            Assert.AreEqual(HeTuSessionState.Bootstrapping, session.State);
+
+            Exception failure = null;
+            session.CallSystem("chat", Array.Empty<object>(), _ => { }, ex => failure = ex);
+            var rejected = new HeTuCallFailedException("login", "STALE_TICKET");
+            current.TryFail(rejected);
+
+            Assert.AreEqual(HeTuSessionState.Faulted, session.State);
+            Assert.IsInstanceOf<HeTuNotReadyException>(failure);
+            Assert.AreEqual(HeTuSessionState.Faulted, ((HeTuNotReadyException)failure).State);
+            Assert.AreSame(rejected, failure.InnerException);
+            Assert.IsEmpty(t2.Calls);
+        }
+
+        [Test]
+        public void QueuedCall_SessionFaults_FailsNotReadyWithCause()
+        {
+            // 默认模式也一样：排着队、没发出去的调用在会话进 Faulted 时报 NotReady，原因放
+            // InnerException（以前报的是那次失败本身的异常）
+            var t1 = new FakeTransport("c1");
+            var scheduler = new VirtualScheduler();
+            var session = CreateVirtualSession(scheduler, t1);
+            session.Start();
+            Exception failure = null;
+            session.CallSystem("chat", Array.Empty<object>(), _ => { }, ex => failure = ex);
+            t1.RaiseClosed("bad url"); // 首次 Ready 前 → Faulted
+
+            Assert.AreEqual(HeTuSessionState.Faulted, session.State);
+            Assert.IsInstanceOf<HeTuNotReadyException>(failure);
+            Assert.AreEqual(HeTuSessionState.Faulted, ((HeTuNotReadyException)failure).State);
+            Assert.IsNotNull(failure.InnerException);
+            Assert.IsEmpty(t1.Calls);
+        }
+
+        [Test]
+        public void QueuedCall_FirstConnectTimesOut_FailsNotReadyWithTimeout()
+        {
+            // 首次连接超时（SDK 自己 Close）：排着队的调用没发出去，报 NotReady，原因是那个超时
+            var t1 = new FakeTransport("c1"); // 一直连不上
+            var scheduler = new VirtualScheduler();
+            var session = CreateVirtualSession(scheduler, t1);
+            session.Start();
+            var connect = session.WaitForReady(TimeSpan.FromSeconds(5));
+            Exception failure = null;
+            session.CallSystem("chat", Array.Empty<object>(), _ => { }, ex => failure = ex);
+
+            scheduler.Advance(TimeSpan.FromSeconds(5));
+
+            Assert.IsTrue(connect.IsFailed);
+            Assert.IsInstanceOf<HeTuNotReadyException>(failure);
+            Assert.IsInstanceOf<TimeoutException>(failure.InnerException);
+            Assert.IsEmpty(t1.Calls);
+        }
+
+        [Test]
+        public void QueuedCall_UserCloses_FailsCanceled()
+        {
+            // 用户自己 Close：排着队的调用仍报取消
+            var t1 = new FakeTransport("c1");
+            var scheduler = new VirtualScheduler();
+            var session = CreateVirtualSession(scheduler, t1);
+            session.Start();
+            Exception failure = null;
+            session.CallSystem("chat", Array.Empty<object>(), _ => { }, ex => failure = ex);
+
+            session.Close();
+
+            Assert.IsInstanceOf<OperationCanceledException>(failure);
+            Assert.IsEmpty(t1.Calls);
+        }
+
         private static HeTuSessionClientBase CreateVirtualSessionWith(
             VirtualScheduler scheduler,
             FakeTransport[] transports,
