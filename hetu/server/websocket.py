@@ -14,7 +14,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from ..data.sub import SubscriptionBroker
@@ -29,6 +29,7 @@ from .pipeline import ServerMessagePipeline
 from .receiver import PUSH_CLOSE, PUSH_DRAINED, client_handler, close_connection
 
 if TYPE_CHECKING:
+    from .admission import AnonymousSlot
     from .conn import WsConnection
     from .runtime import WorkerRuntime
 
@@ -70,10 +71,16 @@ class PushQueue(asyncio.Queue[Any]):
 
 
 async def serve_connection(
-    runtime: WorkerRuntime, conn: WsConnection, instance: str
+    runtime: WorkerRuntime,
+    conn: WsConnection,
+    instance: str,
+    *,
+    anonymous_slot: AnonymousSlot | None = None,
 ) -> None:
     """
     处理一个 ws 连接，适配层在 ws 握手（HTTP upgrade）完成之后调用，instance 是路径里的实例名。
+    anonymous_slot 是适配层在升级之前给这条连接占的匿名名额（`runtime.anonymous_connections`），登录成功时在这里
+    还掉；连接结束时由适配层还（重复还没关系）。
 
     握手、建连接上下文之后，收、发各起一个协程，任意一边结束就拆连接（停收发协程、断线 System、
     删 Connection 行、退订）；关服排空时接收那一边先停，等发送那一边发完回复再拆。返回时连接已经
@@ -92,7 +99,7 @@ async def serve_connection(
     started = limiter.clock()
     exempt = False
     try:
-        exempt = await _serve_connection(runtime, conn, instance)
+        exempt = await _serve_connection(runtime, conn, instance, anonymous_slot)
     except Exception:
         # 意外的异常是服务器的问题（适配层随后以 1011 断开），不扣。取消（CancelledError）照常记账
         exempt = True
@@ -104,7 +111,10 @@ async def serve_connection(
 
 
 async def _serve_connection(
-    runtime: WorkerRuntime, conn: WsConnection, instance: str
+    runtime: WorkerRuntime,
+    conn: WsConnection,
+    instance: str,
+    anonymous_slot: AnonymousSlot | None,
 ) -> bool:
     """
     serve_connection 的本体：握手、建连接上下文、跑收发、拆连接。返回这条连接要不要免于按 IP 的短连接记账：
@@ -247,6 +257,7 @@ async def _serve_connection(
         # 不会有通知，要等下次调用时按 CONNECTION_ALIVE_RECHECK_INTERVAL 兜底重查。
         # 频道名与 hub 必须是同一个后端，否则保持每次都查
         conn_tbl = tbl_mgr.get_table(connection.Connection)
+        watch_owner: Callable[[int], Awaitable[None]] | None = None
         if conn_tbl is not None and conn_tbl.backend is runtime.default_backend:
             alive_checker = endpoint_executor.alive_checker
             mark_dirty = alive_checker.enable_notify_mode()
@@ -281,7 +292,7 @@ async def _serve_connection(
                 mark_dirty()
                 runtime.tasks.spawn(recheck_alive())
 
-            async def watch_owner(user_id: int):
+            async def watch_owner_(user_id: int) -> None:
                 # 登录的那次调用返回前订上；订阅生效之前就被顶号的话收不到通知，订上后在后台核一次，
                 # 不拖慢登录的回复
                 assert broker is not None
@@ -293,7 +304,16 @@ async def _serve_connection(
                 )
                 runtime.tasks.spawn(recheck_alive())
 
-            endpoint_executor.on_elevated = watch_owner
+            watch_owner = watch_owner_
+
+        async def on_elevated(user_id: int) -> None:
+            # 登录钩子总是挂上：登录了就不再算匿名连接，先还名额（订通知失败也还掉），通知模式下再订顶号通知
+            if anonymous_slot is not None:
+                anonymous_slot.release()
+            if watch_owner is not None:
+                await watch_owner(user_id)
+
+        endpoint_executor.on_elevated = on_elevated
 
         # 初始化push消息队列
         push_queue = PushQueue(PUSH_QUEUE_SIZE)
@@ -345,13 +365,6 @@ async def _serve_connection(
 
         # 删除当前长连接用不上的临时变量
         del namespace
-    except connection.TooManyAnonymousConnections:
-        # 同一 IP 的匿名连接太多，被拒：new_connection 已经记过警告，不再打堆栈。不计入短连接：NAT 后面一群人
-        # 同时重连时，超过匿名连接数上限的那些会被这样拒掉、退避重连，扣额度的话整个出口 IP 都会被 429 拖慢。
-        # 代价是占满匿名名额再猛连的客户端不受短连接限制，每次花一次握手和一次读（不写 master），同这个限制
-        # 加上之前（设计稿 2026-11-29-flood-limits §5.3 的第三步把匿名计数挪进内存后能在升级之前就拒）
-        exempt = True
-        close_connection(conn, connection.CLOSE_INTERNAL_ERROR)
     except Exception as e:
         # 初始化失败只能断开，finally 里会把可能已落库的 Connection 行清掉。这是服务器自己的问题（后端连不上
         # 之类），客户端左右不了：不计入短连接

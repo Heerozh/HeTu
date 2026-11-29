@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from hetu.data.backend import RaceCondition
-from hetu.data.backend.base import MQClient, RowFormat, literal_bound_
+from hetu.data.backend.base import MQClient, RowFormat
 from hetu.data.backend.session import AsyncSessionRetryGenerator
 
 from ..common.token_bucket import TokenBuckets
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger("HeTu.root")
 replay = logging.getLogger("HeTu.replay")
 
-MAX_ANONYMOUS_CONNECTION_BY_IP = 0  # 占位符，实际由Config里修改
 ENDPOINT_CALL_IDLE_TIMEOUT = 0  # 占位符，实际由Config里修改
 # 占位符，实际由Config里修改。通知模式下"是否被顶号"检查的兜底重查间隔（秒），0 = 每次调用都查
 CONNECTION_ALIVE_RECHECK_INTERVAL = 0
@@ -115,48 +114,21 @@ def is_local_address(address: str) -> bool:
     return ip.is_loopback
 
 
-class TooManyAnonymousConnections(RuntimeError):
-    """
-    同一 IP 的匿名连接数到了 MAX_ANONYMOUS_CONNECTION_BY_IP，新连接被拒。这时还没插入 Connection 行。
-
-    Raised when an IP already has MAX_ANONYMOUS_CONNECTION_BY_IP anonymous connections;
-    no Connection row has been inserted.
-    """
-
-
 async def new_connection(
     tbl_mgr: ComponentTableManager, address: str, connection_id: int | None = None
 ) -> int:
     """
     通过connection component分配自己一个连接id，如果失败，Raise各种异常
     此方法不会事务冲突，因为只插入Connection，且Connection没有Unique属性。
-    connection_id 给了就用它作这一行的 id，不给就新分配一个。
+    connection_id 给了就用它作这一行的 id，不给就新分配一个。同一 IP 的匿名连接数不在这里计，
+    在适配层升级 WebSocket 之前就按 worker 内存里的计数把关（`hetu/server/admission.py`）。
     """
     table = tbl_mgr.get_table(Connection)
     assert table, _("未初始化ComponentTableManager，无法使用Connection组件")
-    # 代理头里的地址可以是任意字符串。列存进去会按列宽截断、查询值不截断，放不下的地址计数
-    # 永远是 0，所以先截断成存进去的样子，计数和写入用同一个值
-    address = address[: Connection.str_max_len("address")]
 
     # 不会事务冲突只会连接错误
     async with table.session() as session:
         repo = session.using(Connection)
-        # 服务器自己的（future call之类的localhost）连接不应该受IP限制
-        if MAX_ANONYMOUS_CONNECTION_BY_IP and not is_local_address(address):
-            # 粗略计数，不做区间校验：同 IP 并发连接不能互相判竞态（这里不重试）。按字面查：
-            # 代理头给的 IPv6 带方括号，开头的 [ 会被 range 当成闭区间标记剥掉，查不到
-            same_ips = await repo.range(
-                "address", literal_bound_(address), limit=1000, phantom_check=False
-            )
-            same_ip_guests = same_ips[same_ips.owner == 0]
-            # 不含正在建的这一条：已经有 MAX 条就不再放行
-            if len(same_ip_guests) >= MAX_ANONYMOUS_CONNECTION_BY_IP:
-                msg = _(
-                    "⚠️ [📞Endpoint] [非法操作] 同一IP匿名连接数过多({count})，可能是攻击。"
-                ).format(count=len(same_ip_guests))
-                logger.warning(msg)
-                raise TooManyAnonymousConnections(msg)
-
         row = Connection.new_row(connection_id)
         row.owner = 0
         row.created = time.time()

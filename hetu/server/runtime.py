@@ -41,7 +41,7 @@ from ..system import SystemClusters
 from ..system import lock as system_lock
 from ..system.future import future_call_task
 from . import pipeline
-from .admission import ShortConnectionLimiter
+from .admission import AnonymousConnectionLimiter, ShortConnectionLimiter
 from .config import rate_limits
 
 logger = logging.getLogger("HeTu.root")
@@ -125,10 +125,7 @@ def prepare_worker(config: Mapping[str, Any]) -> None:
     SystemClusters().build_clusters(config["NAMESPACE"])
     SystemClusters().build_endpoints()
 
-    # 传递配置
-    connection.MAX_ANONYMOUS_CONNECTION_BY_IP = config.get(
-        "MAX_ANONYMOUS_CONNECTION_BY_IP", 0
-    )
+    # 传递配置。MAX_ANONYMOUS_CONNECTION_BY_IP 不在这里：匿名连接数在每个 runtime 的 anonymous_connections 里计
     connection.ENDPOINT_CALL_IDLE_TIMEOUT = config.get(
         "ENDPOINT_CALL_IDLE_TIMEOUT", 60 * 2
     )
@@ -329,6 +326,9 @@ class WorkerRuntime:
         # 按 IP 限短连接（SHORT_CONNECTION_LIMITS_BY_IP）：适配层升级 WebSocket 之前查，serve_connection 断开时
         # 记账。只在本 worker 的内存里，每次开服新建一个
         self.short_connections = ShortConnectionLimiter.from_config(config)
+        # 同一 IP 的匿名连接数（MAX_ANONYMOUS_CONNECTION_BY_IP）：适配层升级 WebSocket 之前占名额，登录成功或连接
+        # 结束时还。也只在本 worker 的内存里，每次开服新建一个（设计稿 2026-11-29-lazy-connection-row §3.5）
+        self.anonymous_connections = AnonymousConnectionLimiter.from_config(config)
         # 收发频率上限（CLIENT_SEND_LIMITS / SERVER_SEND_LIMITS）建 runtime 时就校验一次，配错直接起不来（不经
         # hetu start 的启动路径也一样），不会开了服之后每条连接都抛异常。连接照旧每次从配置里读一份新的列表
         rate_limits(config, "CLIENT_SEND_LIMITS")

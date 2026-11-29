@@ -52,7 +52,7 @@ async def _hetu_app(
     """
     failures: list[BaseException] = []
 
-    async def serve(runtime, conn, instance):
+    async def serve(runtime, conn, instance, **_kwargs):
         try:
             await body(conn)
         except asyncio.CancelledError:
@@ -439,7 +439,7 @@ async def test_heartbeat_disconnects_peer_that_does_not_answer_ping(monkeypatch)
 async def test_close_code_when_serve_connection_raises(monkeypatch):
     """serve_connection 抛了异常（不该发生）：客户端照样收到 close 帧，码是服务端出错的 1011"""
 
-    async def broken(runtime, conn, instance):
+    async def broken(runtime, conn, instance, **_kwargs):
         raise RuntimeError("serve_connection blew up")
 
     async with _hetu_app(monkeypatch, lambda conn: asyncio.sleep(0)) as (url, _server):

@@ -173,7 +173,6 @@ async def mod_runtime(mod_test_app, mod_backend_config):
     saved_layers = (list(pipe._layers), list(pipe._disabled))
     setup_message_pipeline({"PACKET_LAYERS": [{"type": "jsonb"}]})
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 0)
         mp.setattr(connection, "ENDPOINT_CALL_IDLE_TIMEOUT", 120)
         mp.setattr(connection, "CONNECTION_ALIVE_RECHECK_INTERVAL", 5)
         runtime = WorkerRuntime(
@@ -436,6 +435,69 @@ async def test_kicked_closes_with_kicked(mod_runtime, caplog):
     await _wait_rows(mod_runtime, before)
 
 
+async def _login_releases_slot(runtime: WorkerRuntime, ip: str, user_id: int) -> None:
+    """
+    适配层在升级 WebSocket 之前占的匿名名额交给 serve_connection：登录成功就不再算匿名连接，名额在登录那次
+    调用里还回去
+    """
+    from hetu.server.admission import AnonymousConnectionLimiter
+
+    limiter = AnonymousConnectionLimiter(1)
+    slot = limiter.acquire(ip)
+    assert slot is not None
+    conn = FakeWsConnection(client_ip=ip)
+    task = asyncio.create_task(
+        websocket_server.serve_connection(runtime, conn, INSTANCE, anonymous_slot=slot)
+    )
+    client = FakeClient(conn)
+    await client.handshake()
+    assert await client.call("report_ctx_timestamp") == ["rsp", "ok"]
+    assert limiter.count(ip) == 1  # 还没登录，照样占着
+    assert await client.call("login", user_id) == ["rsp", {"id": user_id}]
+    assert limiter.count(ip) == 0
+    assert limiter.acquire(ip) is not None
+    conn.disconnect()
+    await _finished(task, 5)
+
+
+async def test_login_releases_anonymous_slot(mod_runtime):
+    """登录成功就不再算匿名连接（设计稿 2026-11-29-lazy-connection-row §3.5）"""
+    await _login_releases_slot(mod_runtime, "203.0.113.50", 299201)
+
+
+async def test_login_releases_anonymous_slot_without_owner_watch(
+    monkeypatch, mod_runtime
+):
+    """
+    Connection 表不在默认后端上（配了一个不排第一、名叫 "default" 的后端）时不订顶号通知，登录钩子照样要挂上、
+    还名额。以前登录钩子只在订顶号通知时才挂
+    """
+    from hetu.data.backend.table import Table
+
+    class OtherBackend:
+        """和默认后端是同一个库，但不是 runtime.default_backend 这个对象"""
+
+        def __init__(self, backend):
+            self._backend = backend
+
+        def __getattr__(self, name):
+            return getattr(self._backend, name)
+
+    tbl_mgr = mod_runtime.table_managers[INSTANCE]
+    real = tbl_mgr.get_table(Connection)
+    assert real is not None
+    other = Table(
+        real.comp_cls, real.instance_name, real.cluster_id, OtherBackend(real.backend)
+    )  # type: ignore[arg-type]
+    get_table = tbl_mgr.get_table
+    monkeypatch.setattr(
+        tbl_mgr,
+        "get_table",
+        lambda comp: other if comp is Connection else get_table(comp),
+    )
+    await _login_releases_slot(mod_runtime, "203.0.113.51", 299202)
+
+
 async def test_post_login_kick_recheck_runs_in_background(monkeypatch, mod_runtime):
     """
     登录后订上顶号通知，隔一个复制延迟预算在后台核一次：登录的回复不等它。订上通知之前就被顶号的收不到
@@ -659,48 +721,6 @@ async def test_cancel_during_initialize_still_deletes_connection_row(
     assert len(calls) == 2
     # 连接没建立起来（initialize 没走完），游戏逻辑从没见过它，不跑断线 System
     assert disconnects == []
-
-
-async def test_anonymous_limit_rejection_does_no_cleanup_work(monkeypatch, mod_runtime):
-    """
-    同一 IP 的匿名连接数到了上限，新连接被拒：以 1011 断开。拆连接不碰库：不跑断线 System、不等
-    副本同步、不删行。这个限制是防刷连接的，被拒的连接不能让库（master）多干活
-    """
-    from hetu.data.backend import Backend
-    from hetu.endpoint import executor as executor_module
-
-    monkeypatch.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 1)
-    first = FakeWsConnection(client_ip="10.9.9.9")
-    first_task = _serve(mod_runtime, first)
-    first_client = FakeClient(first)
-    await first_client.handshake()
-    # 回了 rsp 说明 initialize 已经走完：这条匿名连接已经落库、副本也同步了
-    assert await first_client.call("report_ctx_timestamp") == ["rsp", "ok"]
-
-    work: list[str] = []
-    wait_for_synced = Backend.wait_for_synced
-
-    async def counting_synced(self):
-        work.append("wait_for_synced")
-        await wait_for_synced(self)
-
-    async def counting_del(*args, **kwargs):
-        work.append("del_connection")
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(Backend, "wait_for_synced", counting_synced)
-        mp.setattr(executor_module, "del_connection", counting_del)
-        disconnects = _spy_disconnect_system(mp)
-        second = FakeWsConnection(client_ip="10.9.9.9")
-        second_task = _serve(mod_runtime, second)
-        await FakeClient(second).handshake()
-        await _finished(second_task, 5)
-    assert second.close_code == connection.CLOSE_INTERNAL_ERROR
-    assert work == []
-    assert disconnects == []
-
-    first.disconnect()
-    await _finished(first_task, 5)
 
 
 # ==== 关服排空（第 4b 步）====
@@ -1020,35 +1040,6 @@ async def test_drained_connection_is_not_charged(limiter, mod_runtime):
     await _finished(task, 5)
     assert conn.close_code == connection.CLOSE_GOING_AWAY
     assert _charges(limiter, "10.7.0.4") == 0
-
-
-async def test_anonymous_limit_rejection_is_not_charged(
-    monkeypatch, limiter, mod_runtime
-):
-    """
-    匿名连接数超限被拒（带 1011 断开）不扣：NAT 后面一群人同时重连时，超过上限的那些会被这样拒掉、退避重连，
-    扣的话整个出口 IP 都会被 429 拖慢
-    """
-    monkeypatch.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 1)
-    first = FakeWsConnection(client_ip="10.7.0.5")
-    first_task = _serve(mod_runtime, first)
-    first_client = FakeClient(first)
-    await first_client.handshake()
-    # 回了 rsp 说明 initialize 已经走完，这条匿名连接已经落库
-    assert await first_client.call("report_ctx_timestamp") == ["rsp", "ok"]
-
-    for _ in range(3):
-        second = FakeWsConnection(client_ip="10.7.0.5")
-        second_task = _serve(mod_runtime, second)
-        await FakeClient(second).handshake()
-        await _finished(second_task, 5)
-        assert second.close_code == connection.CLOSE_INTERNAL_ERROR
-    assert _charges(limiter, "10.7.0.5") == 0
-
-    # 建立起来的那条照常记账
-    first.disconnect()
-    await _finished(first_task, 5)
-    assert _charges(limiter, "10.7.0.5") == 1
 
 
 async def test_each_connection_gets_its_own_limit_lists(monkeypatch, mod_runtime):

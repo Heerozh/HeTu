@@ -279,6 +279,7 @@ def test_short_connection_seconds_must_be_positive(value):
         ("SHORT_CONNECTION_LIMITS_BY_IP", "[[30, 0]]"),
         ("SHORT_CONNECTION_LIMITS_BY_IP", "30"),
         ("SHORT_CONNECTION_SECONDS", "0"),
+        ("MAX_ANONYMOUS_CONNECTION_BY_IP", "-1"),
     ],
 )
 def test_start_rejects_invalid_value_before_startup(
@@ -334,6 +335,14 @@ class Score(hetu.BaseComponent):
 @hetu.define_system(namespace="{ns}", components=(Score,), force=True)
 async def noop(ctx):
     pass
+
+
+@hetu.define_endpoint(
+    namespace="{ns}", force=True, permission=hetu.Permission.EVERYBODY
+)
+async def login(ctx, user_id):
+    await hetu.elevate(ctx, user_id)
+    return hetu.ResponseToClient({{"id": ctx.caller}})
 """
 
 
@@ -421,3 +430,83 @@ def test_ip_with_too_many_short_connections_gets_429(tmp_path, clean_registry):
         f"/hetu/{INSTANCE}", routine, extra_headers={"X-Forwarded-For": IP}
     )
     assert result == {"statuses": [429] * 4, "retry_after": "150", "still_waiting": 150}
+
+
+@pytest.mark.timeout(30)
+def test_ip_with_too_many_anonymous_connections_gets_429(tmp_path, clean_registry):
+    """
+    同一 IP 在本 worker 上的匿名连接到了 MAX_ANONYMOUS_CONNECTION_BY_IP：新连接在升级 WebSocket 之前就收到 429、不带
+    Retry-After，被拒的不扣短连接额度；其中一条登录之后不再算匿名连接，名额还回来；别的 IP 照常连上；都断开之后
+    名额都还回来（设计稿 docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md §3.5）
+    """
+    app_file = tmp_path / "app.py"
+    app_file.write_text(APP.format(ns=NAMESPACE), "utf-8")
+    server = ServerHarness(
+        {
+            "APP_FILE": str(app_file),
+            "NAMESPACE": NAMESPACE,
+            "INSTANCES": [INSTANCE],
+            "LISTEN": "127.0.0.1:0",
+            "PACKET_LAYERS": [{"type": "jsonb"}, {"type": "zlib"}, {"type": "crypto"}],
+            "BACKENDS": {
+                "main": {
+                    "type": "sqlite",
+                    "master": f"sqlite:///{tmp_path / 'anonymous_limit.db'}",
+                }
+            },
+            "LOGGING": DEFAULT_LOGGING_CONFIG,
+            "DEBUG": False,
+            "WORKER_NUM": 1,
+            "PROXIES_COUNT": 1,
+            "MAX_ANONYMOUS_CONNECTION_BY_IP": 2,
+            "SHORT_CONNECTION_LIMITS_BY_IP": [[100, 600]],
+        }
+    )
+    result = {}
+
+    async def routine(connect):
+        assert server.listen_socket is not None
+        url = f"ws://127.0.0.1:{server.listen_socket.getsockname()[1]}/hetu/{INSTANCE}"
+        anonymous = server.runtime.anonymous_connections
+        # 记下哪些连接断开时去短连接限制那里记了账：被 429 拒掉的不该出现
+        short = server.runtime.short_connections
+        charged: list[str] = []
+        closed = short.closed
+
+        def counting_closed(ip, lifetime, close_code, *, exempt=False):
+            charged.append(ip)
+            closed(ip, lifetime, close_code, exempt=exempt)
+
+        short.closed = counting_closed  # type: ignore[method-assign]
+        first = await connect()
+        second = await connect()
+        with pytest.raises(InvalidStatusCode) as exc_info:
+            await connect()
+        result["status"] = exc_info.value.status_code
+        result["retry_after"] = exc_info.value.headers.get("Retry-After")
+        result["count_when_full"] = anonymous.count(IP)
+        other = await ws_connect(url, extra_headers={"X-Forwarded-For": "198.51.100.9"})
+        await other.close()
+        # 登录之后不再算匿名连接，名额还回来，同一 IP 又能连一条
+        await first.send(["rpc", "login", 7001])
+        result["login"] = await first.recv()
+        result["count_after_login"] = anonymous.count(IP)
+        third = await connect()
+        for ws in (first, second, third):
+            await ws.close()
+        await _wait_connections_closed(server)
+        result["count_after_close"] = anonymous.count(IP)
+        result["charged"] = charged.count(IP)
+
+    server.websocket(
+        f"/hetu/{INSTANCE}", routine, extra_headers={"X-Forwarded-For": IP}
+    )
+    assert result == {
+        "status": 429,
+        "retry_after": None,
+        "count_when_full": 2,
+        "login": ["rsp", {"id": 7001}],
+        "count_after_login": 1,
+        "count_after_close": 0,
+        "charged": 3,  # 连上的三条照常记账，被拒的那条不记
+    }

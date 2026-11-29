@@ -483,91 +483,6 @@ async def test_elevate_refreshes_last_active(
     await executor1.terminate()
 
 
-async def test_flood_detect(mod_test_app, tbl_mgr, caplog, new_ctx):
-    connection.MAX_ANONYMOUS_CONNECTION_BY_IP = 3
-
-    executors = []
-    with pytest.raises(RuntimeError, match="IP匿名连接数"):
-        for i in range(5):
-            loc_executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
-            await loc_executor.initialize(f"233.111.111.111")
-            executors.append(loc_executor)
-
-    assert "IP匿名连接数" in caplog.text
-
-    for loc_executor in executors:
-        await loc_executor.terminate()
-
-
-async def test_flood_detect_exact_limit_and_ipv6(
-    mod_test_app, tbl_mgr, new_ctx, monkeypatch
-):
-    """
-    同 IP 的匿名连接正好放行 MAX 条，已登录的不算，报的数也只数匿名的。IPv6 地址（39 个字符，
-    代理头给的带方括号）要原样存下：列存进去会截断、查询值不截断，以前 <U32 放不下的地址计数
-    永远是 0，不受限制。带方括号的开头的 [ 还会被 range 当成闭区间标记剥掉，同样查不到
-    """
-    from hetu.endpoint.connection import Connection
-
-    monkeypatch.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 3)
-    table = tbl_mgr.get_table(Connection)
-    assert table
-    executors = []
-    addresses = (
-        "233.111.111.112",
-        "2409:8a55:3c32:1a40:1c4f:6b2b:2fd5:8e0f",
-        "[2409:8a55:3c32:1a40:1c4f:6b2b:2fd5:8e0f]",
-    )
-    for i, address in enumerate(addresses):
-        logged_in = EndpointExecutor("pytest", tbl_mgr, new_ctx())
-        await logged_in.initialize(address)
-        executors.append(logged_in)
-        ok, _ = await logged_in.execute("login", 2101 + i)
-        assert ok
-        await table.backend.wait_for_synced()  # 计数读的可能是副本
-        for _ in range(3):
-            guest = EndpointExecutor("pytest", tbl_mgr, new_ctx())
-            await guest.initialize(address)
-            executors.append(guest)
-        with pytest.raises(RuntimeError, match=r"IP匿名连接数过多\(3\)"):
-            await EndpointExecutor("pytest", tbl_mgr, new_ctx()).initialize(address)
-        rows = await table.servant_range("address", "[" + address, limit=10)
-        assert len(rows) == 4 and set(rows.address.tolist()) == {address}
-
-    for executor in executors:
-        await executor.terminate()
-
-
-async def test_flood_detect_same_ip_concurrent_no_race(
-    mod_test_app, tbl_mgr, monkeypatch
-):
-    """同 IP 匿名连接数检查只是粗略计数，不做区间校验：本连接数完同 IP 的连接、提交之前，
-    另一个同 IP 连接先建好了，也不能判竞态（new_connection 不重试，判竞态就是连接失败）"""
-    from unittest.mock import patch
-
-    from hetu.endpoint.connection import Connection, del_connection, new_connection
-
-    monkeypatch.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 3)
-    table = tbl_mgr.get_table(Connection)
-    assert table
-    master = table.backend.master
-    orig_commit = master.commit
-    others: list[int] = []
-
-    async def commit_after_other(idmap):
-        if not others:
-            others.append(0)  # 占位，内层连接自己的提交不再嵌套
-            others[0] = await new_connection(tbl_mgr, "233.1.2.3")
-        return await orig_commit(idmap)
-
-    with patch.object(master, "commit", new=commit_after_other):
-        conn_id = await new_connection(tbl_mgr, "233.1.2.3")
-    assert conn_id and others[0]
-
-    await del_connection(tbl_mgr, conn_id)
-    await del_connection(tbl_mgr, others[0])
-
-
 @pytest.mark.parametrize(
     ("address", "local"),
     [
@@ -590,23 +505,6 @@ async def test_flood_detect_same_ip_concurrent_no_race(
 def test_is_local_address(address, local):
     """本机地址（localhost、回环地址，含 IPv6 与 IPv4 映射）不按 IP 限制"""
     assert connection.is_local_address(address) is local
-
-
-async def test_future_call_bypass_flood_detect(mod_test_app, tbl_mgr, new_ctx):
-    # 测试连接，包括flood检测等，特别是future不应该遇到flood检测
-    # 不然服务器反复重启后会提示flood
-    connection.MAX_ANONYMOUS_CONNECTION_BY_IP = 3
-
-    executors = []
-    # 以下代码应该成功调用没有报错
-    for i in range(5):
-        loc_executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
-        # 使用localhost ip地址让连接flood检测不报错
-        await loc_executor.initialize(f"localhost")
-        executors.append(loc_executor)
-
-    for loc_executor in executors:
-        await loc_executor.terminate()
 
 
 def test_endpoint_reject_owner_rls():

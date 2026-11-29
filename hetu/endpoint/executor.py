@@ -15,12 +15,7 @@ from ..common import Permission
 from ..common.snowflake_id import SnowflakeID
 from ..i18n import _
 from ..safelogging.filter import ContextFilter
-from .connection import (
-    ConnectionAliveChecker,
-    TooManyAnonymousConnections,
-    del_connection,
-    new_connection,
-)
+from .connection import ConnectionAliveChecker, del_connection, new_connection
 from .context import Context
 from .definer import EndpointDefine, EndpointDefines
 from .guard import ClientReject
@@ -99,13 +94,7 @@ class EndpointExecutor:
         conn_id = SnowflakeID().next_id()
         self.context.connection_id = conn_id
         self._insert_pending = True
-        try:
-            await new_connection(self.tbl_mgr, address, conn_id)
-        except TooManyAnonymousConnections:
-            # 插入之前就被拒了，没有行要删：terminate() 什么也不做，被拒的连接不让库多干活
-            self.context.connection_id = 0
-            self._insert_pending = False
-            raise
+        await new_connection(self.tbl_mgr, address, conn_id)
         self._insert_pending = False
         self.context.address = address
         ContextFilter.set_log_context(str(self.context))
