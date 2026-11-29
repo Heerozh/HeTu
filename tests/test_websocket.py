@@ -1819,21 +1819,16 @@ def test_websocket_motd(test_server):
 
 
 @pytest.mark.timeout(20)
-def test_websocket_setup_failure_writes_no_connection_row(
-    monkeypatch, test_server, ws_redis_url
-):
-    """初始化出错（这里让订阅管理器构造失败）：连接断开。这时还没登录，不落 Connection 行（行在登录时才插入，
-    设计稿 2026-11-29-lazy-connection-row §3.1）"""
-    import redis
+def test_websocket_setup_failure_closes_connection(monkeypatch, test_server):
+    """初始化出错（这里让订阅管理器构造失败）：连接断开。这时还没登录，没有 Connection 行要清（行在登录时才插入，
+    设计稿 2026-11-29-lazy-connection-row §3.1；没登录的连接不碰库见 test_ws_serve 的
+    test_anonymous_connection_touches_no_backend）"""
 
     class BrokenBroker:
         def __init__(self, *args, **kwargs):
             raise RuntimeError("broker boom")
 
     monkeypatch.setattr(websocket_server, "SubscriptionBroker", BrokenBroker)
-    r = redis.Redis.from_url(ws_redis_url)
-    pattern = "pytest_1:Connection:*:id:*"
-    before = len(r.keys(pattern))
 
     async def routine(connect):
         client1 = (
@@ -1841,13 +1836,6 @@ def test_websocket_setup_failure_writes_no_connection_row(
         )  # 握手在 initialize 之前，能成功；之后服务端初始化失败
         with pytest.raises((ConnectionClosedError, ConnectionClosedOK)):
             await client1.recv()
-        for _ in range(50):  # 等 finally 里的 terminate() 跑完
-            if len(r.keys(pattern)) == before:
-                break
-            await asyncio.sleep(0.05)
-        assert len(r.keys(pattern)) == before, (
-            "初始化失败的连接把 Connection 行留在库里了"
-        )
 
     test_server.websocket("/hetu/pytest_1", mimic=routine)
 
@@ -2126,7 +2114,8 @@ def test_websocket_disconnect_right_after_login_deletes_connection_row(
     """
     客户端发完登录就断开，服务端的登录可能已经提交、也可能还在途中（行在登录时才插入）：拆连接照样要删掉这一行，
     不能留在库里。行刚提交时副本上可能还没有，删行读不到会按复制延迟预算退避重试（设计稿
-    2026-11-29-lazy-connection-row §3.4）
+    2026-11-29-lazy-connection-row §3.4）。走到哪条路是随机的，这里只是端到端的冒烟；提交途中被取消的两种结果
+    分别由 test_ws_serve 的 test_cancel_during_login_commit_cleans_up 钉住
     """
     import redis
 

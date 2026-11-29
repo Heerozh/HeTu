@@ -389,27 +389,23 @@ async def test_wellformed_messages_still_work(mod_runtime):
 
 
 async def test_recv_flooding_closes_with_rejected(monkeypatch, mod_runtime):
-    """收到的消息超过频率上限：CLOSE_REJECTED。没登录的连接全程不落 Connection 行"""
+    """收到的消息超过频率上限：CLOSE_REJECTED"""
     monkeypatch.setitem(mod_runtime.config, "CLIENT_SEND_LIMITS", [[2, 60]])
-    before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
     for _ in range(3):
         client.send(["rpc", "report_ctx_timestamp"])
     await _finished(task, 5)
     assert client.conn.close_code == connection.CLOSE_REJECTED
-    await _wait_rows(mod_runtime, before)
 
 
 async def test_send_flooding_closes_with_rejected(monkeypatch, mod_runtime):
-    """发出的消息超过频率上限：CLOSE_REJECTED。没登录的连接全程不落 Connection 行"""
+    """发出的消息超过频率上限：CLOSE_REJECTED"""
     monkeypatch.setitem(mod_runtime.config, "SERVER_SEND_LIMITS", [[2, 60]])
-    before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
     for _ in range(3):
         client.send(["rpc", "report_ctx_timestamp"])
     await _finished(task, 5)
     assert client.conn.close_code == connection.CLOSE_REJECTED
-    await _wait_rows(mod_runtime, before)
 
 
 async def test_kicked_closes_with_kicked(mod_runtime, caplog):
@@ -487,8 +483,11 @@ async def test_login_releases_anonymous_slot_without_owner_watch(
     real = tbl_mgr.get_table(Connection)
     assert real is not None
     other = Table(
-        real.comp_cls, real.instance_name, real.cluster_id, OtherBackend(real.backend)
-    )  # type: ignore[arg-type]
+        real.comp_cls,
+        real.instance_name,
+        real.cluster_id,
+        OtherBackend(real.backend),  # type: ignore[arg-type]
+    )
     get_table = tbl_mgr.get_table
     monkeypatch.setattr(
         tbl_mgr,
@@ -844,7 +843,7 @@ async def test_anonymous_connection_touches_no_backend(mod_runtime):
 
 
 async def test_setup_failure_closes_with_internal_error(monkeypatch, mod_runtime):
-    """初始化失败（订阅管理器建不起来）：CLOSE_INTERNAL_ERROR，断线 System 照常跑；还没登录，不落 Connection 行"""
+    """初始化失败（订阅管理器建不起来）：CLOSE_INTERNAL_ERROR，断线 System 照常跑"""
 
     class BrokenBroker:
         def __init__(self, *args, **kwargs):
@@ -852,11 +851,9 @@ async def test_setup_failure_closes_with_internal_error(monkeypatch, mod_runtime
 
     monkeypatch.setattr(websocket_server, "SubscriptionBroker", BrokenBroker)
     disconnects = _spy_disconnect_system(monkeypatch)
-    before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
     await _finished(task, 5)
     assert client.conn.close_code == connection.CLOSE_INTERNAL_ERROR
-    await _wait_rows(mod_runtime, before)
     assert len(disconnects) == 1  # initialize 走完了，连接算建立过
 
 
@@ -870,12 +867,10 @@ async def test_send_error_closes_with_internal_error(monkeypatch, mod_runtime):
 
     # 只换服务端的，客户端用的是 MessagePipeline
     monkeypatch.setattr(ServerMessagePipeline, "encode", broken_encode)
-    before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
     client.send(["rpc", "report_ctx_timestamp"])
     await _finished(task, 5)
     assert client.conn.close_code == connection.CLOSE_INTERNAL_ERROR
-    await _wait_rows(mod_runtime, before)
 
 
 # ==== 收发途中断开 ====
@@ -932,7 +927,6 @@ async def test_cleanup_is_prompt_when_queue_full_and_send_stuck(
     叫醒才能拆连接，还会多一条发送异常。现在收发任意一边结束就拆，远早于 abort 兜底
     """
     monkeypatch.setattr(websocket_server, "PUSH_QUEUE_SIZE", 2)
-    before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
     client.conn.stuck = True
     # 第一条的回复被发送循环取走、卡在 send 上，后两条的回复把队列塞满
@@ -941,7 +935,6 @@ async def test_cleanup_is_prompt_when_queue_full_and_send_stuck(
     client.conn.client_send_raw("not binary")  # 接收协程以 CLOSE_REJECTED 结束
     await _finished(task, ABORT_DELAY / 2)
     assert client.conn.close_code == connection.CLOSE_REJECTED
-    await _wait_rows(mod_runtime, before)
 
 
 async def test_framework_cancel_stops_both_sides_before_unsubscribe(
