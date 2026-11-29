@@ -126,7 +126,7 @@ class Backend:
         """
         sleep等待各个savants数据库和master数据库的数据完成数据同步。防止后续事务获取不到数据。
         只判断调用时间点前的数据，后续新增的数据不做判断，不会出现长时间等待的问题。
-        主要用于性能无关的关键节点，比如创建新用户连接。
+        只在性能无关的地方用（测试、维护工具）：每次都要轮询 master 的 INFO，副本约每秒才报一次偏移。
         """
         synced, checkpoint = await self._master.is_synced(None)
         while not synced:

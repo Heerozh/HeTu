@@ -14,7 +14,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from ..data.sub import SubscriptionBroker
@@ -29,6 +29,7 @@ from .pipeline import ServerMessagePipeline
 from .receiver import PUSH_CLOSE, PUSH_DRAINED, client_handler, close_connection
 
 if TYPE_CHECKING:
+    from .admission import AnonymousSlot
     from .conn import WsConnection
     from .runtime import WorkerRuntime
 
@@ -70,10 +71,16 @@ class PushQueue(asyncio.Queue[Any]):
 
 
 async def serve_connection(
-    runtime: WorkerRuntime, conn: WsConnection, instance: str
+    runtime: WorkerRuntime,
+    conn: WsConnection,
+    instance: str,
+    *,
+    anonymous_slot: AnonymousSlot | None = None,
 ) -> None:
     """
     处理一个 ws 连接，适配层在 ws 握手（HTTP upgrade）完成之后调用，instance 是路径里的实例名。
+    anonymous_slot 是适配层在升级之前给这条连接占的匿名名额（`runtime.anonymous_connections`），登录成功时在这里
+    还掉；连接结束时由适配层还（重复还没关系）。
 
     握手、建连接上下文之后，收、发各起一个协程，任意一边结束就拆连接（停收发协程、断线 System、
     删 Connection 行、退订）；关服排空时接收那一边先停，等发送那一边发完回复再拆。返回时连接已经
@@ -92,7 +99,7 @@ async def serve_connection(
     started = limiter.clock()
     exempt = False
     try:
-        exempt = await _serve_connection(runtime, conn, instance)
+        exempt = await _serve_connection(runtime, conn, instance, anonymous_slot)
     except Exception:
         # 意外的异常是服务器的问题（适配层随后以 1011 断开），不扣。取消（CancelledError）照常记账
         exempt = True
@@ -104,7 +111,10 @@ async def serve_connection(
 
 
 async def _serve_connection(
-    runtime: WorkerRuntime, conn: WsConnection, instance: str
+    runtime: WorkerRuntime,
+    conn: WsConnection,
+    instance: str,
+    anonymous_slot: AnonymousSlot | None,
 ) -> bool:
     """
     serve_connection 的本体：握手、建连接上下文、跑收发、拆连接。返回这条连接要不要免于按 IP 的短连接记账：
@@ -219,15 +229,16 @@ async def _serve_connection(
     recv_task: asyncio.Task | None = None
     send_task: asyncio.Task | None = None
     closing = False  # 已进入拆连接流程：之后收到的"被顶号"核查结果不作数
+    # 后台的顶号核查（登录后、收到顶号通知后起的），同一时刻只留一个，拆连接时取消
+    recheck_task: asyncio.Task | None = None
     # 关服时要等本连接拆完再关后端，见 WorkerRuntime.wait_connections_closed
     runtime.live_connections.add(current_task)
     current_task.add_done_callback(runtime.live_connections.discard)
     exempt = False
     try:
-        # 落库本连接的 Connection 行。从这里起不管哪一步失败或被取消（客户端在初始化期间断线、
-        # pubsub 订阅失败……），都必须走到 finally 里的 terminate() 把它删掉，落库本身被取消时
-        # 也一样（行可能已经提交，见 initialize）。这行没有 TTL 也没有清理任务，漏掉就永远留在
-        # 库里，而匿名连接数是按 IP 计数的，攒够几次同一出口的客户端就再也连不上了
+        # 分配连接 id，不碰后端：Connection 行在登录时（elevate）才插入（设计稿
+        # 2026-11-29-lazy-connection-row §3.1）。从登录起不管哪一步失败或被取消，都要走到 finally 里的
+        # terminate() 把它删掉：这行没有 TTL 也没有清理任务，漏掉就一直留在库里
         await endpoint_executor.initialize(conn.client_ip)
 
         # 初始化订阅管理器，一个连接一个订阅管理器
@@ -238,25 +249,39 @@ async def _serve_connection(
         )
 
         # 被顶号通知：登录后订阅 Connection 表 "owner == 本用户" 这个索引值频道（owner 声明了
-        # point_sub），收到通知才重查，RPC 路径上不再每次读库；收到通知还主动从 master 核一次，
-        # 被顶号就立刻断连，不用等它下次调用。订索引值频道而不是本连接那行的行频道：行频道会被
-        # 本连接自己的心跳 HSET(last_active) 每 ENDPOINT_CALL_IDLE_TIMEOUT/5 秒触发一次，白白
-        # 重查；值频道只在有行"进入"本用户时才有消息（commit 只发进入），心跳碰不到它。顶号正是
-        # 这样：别处登录的 elevate() 在同一个事务里把本行 owner 改成 0（离开，不发）、把新连接
-        # 那行 owner 改成本用户（进入，发）。只把本行 owner 改走、或删掉本行而没有行进入本用户，
-        # 不会有通知，要等下次调用时按 CONNECTION_ALIVE_RECHECK_INTERVAL 兜底重查。
+        # point_sub），收到通知才重查，RPC 路径上不再每次读库；收到通知还在后台核查几次，被顶号就
+        # 断连，不用等它下次调用。订索引值频道而不是本连接那行的行频道：行频道会被本连接自己的心跳
+        # HSET(last_active) 每 ENDPOINT_CALL_IDLE_TIMEOUT/5 秒触发一次，白白重查；值频道只在有行
+        # "进入"本用户时才有消息（commit 只发进入），心跳碰不到它。顶号正是这样：别处登录的
+        # elevate() 在同一个事务里给本行打标记（owner 改成 0，离开，不发）、插入新连接那行（owner 是
+        # 本用户，进入，发）。只把本行 owner 改走而没有行进入本用户（后台工具踢人），不会有通知，要等
+        # 下次调用时按 CONNECTION_ALIVE_RECHECK_INTERVAL 兜底重查。删掉本行不算踢人：读不到本行
+        # 按副本还没同步到算没被顶号（ConnectionAliveChecker）。
         # 频道名与 hub 必须是同一个后端，否则保持每次都查
         conn_tbl = tbl_mgr.get_table(connection.Connection)
+        watch_owner: Callable[[int], Awaitable[None]] | None = None
         if conn_tbl is not None and conn_tbl.backend is runtime.default_backend:
             alive_checker = endpoint_executor.alive_checker
             mark_dirty = alive_checker.enable_notify_mode()
 
             async def recheck_alive():
-                try:
-                    kicked = await alive_checker.kicked(context)
+                # 读副本，只信"看到被打了标记"：触发这次核查的顶号刚提交，副本上可能还没有，所以每次读之前都
+                # 等几个复制延迟预算，没读到被顶号就往后再等、再读。没有调用的连接只能靠这里发现（设计稿
+                # 2026-11-29-lazy-connection-row §3.3）
+                for budgets in connection.KICK_RECHECK_BUDGETS:
+                    await connection.wait_replication_budget(budgets)
+                    try:
+                        kicked = await alive_checker.kicked(context)
+                    except Exception as e:  # noqa: BLE001 读库失败不致命：接着等下一档再读，兜底间隔和下次调用也还会查
+                        logger.warning(
+                            _("⚠️ [📡WSConnect] 顶号核查读库失败：{err}").format(
+                                err=f"{type(e).__name__}:{e}"
+                            )
+                        )
+                        continue
                     if closing:
-                        # 正常拆连接时自己删了本行，kicked() 读到 None 也算"被顶号"；
-                        # 核查发起于拆连接之前、读回来时已在拆的，别记假的顶号日志
+                        # 核查发起于拆连接之前、读回来时已在拆的：读到的被顶号已经记下（断线 System 按它跑），
+                        # 不再断开
                         return
                     if kicked:
                         close_msg = _(
@@ -266,20 +291,33 @@ async def _serve_connection(
                         logger.info(close_msg)
                         # 先发带原因的 close 再断开，客户端据此提示"账号已在别处登录"
                         close_connection(conn, connection.CLOSE_KICKED)
-                except Exception as e:  # noqa: BLE001 读库失败不致命：兜底间隔和下次调用还会再查
+                        return
+                if not alive_checker.row_seen:
                     logger.warning(
-                        _("⚠️ [📡WSConnect] 顶号核查读库失败：{err}").format(
-                            err=f"{type(e).__name__}:{e}"
-                        )
+                        _(
+                            "⚠️ [📡WSConnect] 登录之后一直读不到本连接的 Connection 行（副本落后太多，"
+                            "或者主从切换丢了这次插入），之后判不出它有没有被顶号：{ctx}"
+                        ).format(ctx=context)
                     )
+
+            def start_recheck() -> None:
+                # 同一条连接同时只留一个后台核查：新的通知重新开始计。拆连接已经开始就不起了：断线 System 之前
+                # 会再核一次，开始拆的时候还在等的那个也已经取消
+                nonlocal recheck_task
+                if closing:
+                    return
+                if recheck_task is not None and not recheck_task.done():
+                    recheck_task.cancel()
+                recheck_task = runtime.tasks.spawn(recheck_alive())
 
             def on_owner_changed():
                 # 在 hub 的监听协程里同步调用：只置标记 + 起短任务，不能 await
                 mark_dirty()
-                runtime.tasks.spawn(recheck_alive())
+                start_recheck()
 
-            async def watch_owner(user_id: int):
-                # 登录的那次调用返回前订上；订阅生效之前就被顶号的话收不到通知，订上后主动核一次
+            async def watch_owner_(user_id: int) -> None:
+                # 登录的那次调用返回前订上；订阅生效之前就被顶号的话收不到通知，订上后在后台核查，
+                # 不拖慢登录的回复
                 assert broker is not None
                 await broker.watch_channel(
                     conn_tbl.backend.servant.index_value_channel(
@@ -287,9 +325,18 @@ async def _serve_connection(
                     ),
                     on_owner_changed,
                 )
-                await recheck_alive()
+                start_recheck()
 
-            endpoint_executor.on_elevated = watch_owner
+            watch_owner = watch_owner_
+
+        async def on_elevated(user_id: int) -> None:
+            # 登录钩子总是挂上：登录了就不再算匿名连接，先还名额（订通知失败也还掉），通知模式下再订顶号通知
+            if anonymous_slot is not None:
+                anonymous_slot.release()
+            if watch_owner is not None:
+                await watch_owner(user_id)
+
+        endpoint_executor.on_elevated = on_elevated
 
         # 初始化push消息队列
         push_queue = PushQueue(PUSH_QUEUE_SIZE)
@@ -341,15 +388,8 @@ async def _serve_connection(
 
         # 删除当前长连接用不上的临时变量
         del namespace
-    except connection.TooManyAnonymousConnections:
-        # 同一 IP 的匿名连接太多，被拒：new_connection 已经记过警告，不再打堆栈。不计入短连接：NAT 后面一群人
-        # 同时重连时，超过匿名连接数上限的那些会被这样拒掉、退避重连，扣额度的话整个出口 IP 都会被 429 拖慢。
-        # 代价是占满匿名名额再猛连的客户端不受短连接限制，每次花一次握手和一次读（不写 master），同这个限制
-        # 加上之前（设计稿 2026-11-29-flood-limits §5.3 的第三步把匿名计数挪进内存后能在升级之前就拒）
-        exempt = True
-        close_connection(conn, connection.CLOSE_INTERNAL_ERROR)
     except Exception as e:
-        # 初始化失败只能断开，finally 里会把可能已落库的 Connection 行清掉。这是服务器自己的问题（后端连不上
+        # 初始化失败只能断开（这时还没登录，没有 Connection 行）。这是服务器自己的问题（订阅管理器建不起来
         # 之类），客户端左右不了：不计入短连接
         exempt = True
         err_msg = _("❌ [📡WSConnect] 连接初始化异常：{err}").format(
@@ -386,6 +426,9 @@ async def _serve_connection(
         # 不登记进任务表，关服时不能被取消：runtime.stop() 先等它跑完（wait_connections_closed）
         # 再关后端
         closing = True
+        # 还在等的后台顶号核查不用再跑了：断线 System 之前会再核一次
+        if recheck_task is not None:
+            recheck_task.cancel()
         cleanup_task = asyncio.create_task(
             _cleanup_connection(
                 conn_id,
@@ -594,12 +637,16 @@ async def _call_disconnect_system(
     try:
         # 被顶号的连接已经不代表这个用户：账号在新连接上，新连接的登录逻辑可能已经跑过
         # （比如把用户标成在线），再以用户身份跑断线 System 会把它覆盖掉。改以匿名身份跑，
-        # 和库里一致（顶号时本行 owner 已被改成 0）。顶号通知可能丢了、还在路上，这里从
-        # master 再核一次：刚被顶号时副本可能还是旧的。
+        # 和库里一致（顶号时本行 owner 已被改成 0）。顶号通知可能丢了、还在路上，这里再核一次；
+        # 没确认过被顶号的先隔一个复制延迟预算再读（拆连接不赶这点时间），刚被顶号时副本可能还是旧的。
         # 核查和断线 System 不在一个事务里（Connection 在自己的簇），核查之后、断线 System
         # 提交之前才被顶号的，仍会以用户身份跑
-        if context.caller and await endpoint_executor.alive_checker.kicked(context):
-            context.caller = 0
+        checker = endpoint_executor.alive_checker
+        if context.caller:
+            if not checker.kicked_seen:
+                await connection.wait_replication_budget()
+            if await checker.kicked(context):
+                context.caller = 0
         await system_caller.call(DISCONNECT_SYSTEM)
     except BaseException as e:
         err_msg = _(

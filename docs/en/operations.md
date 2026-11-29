@@ -111,14 +111,32 @@ population while staying consistent.
   replication lag and this wait is skipped. A read/write-splitting proxy must
   forward INFO to the master; one that answers as a replica-less master while
   routing reads to replicas would be misjudged.
+  Connection bookkeeping follows the same budget and only reads replicas, never
+  the master (behind a proxy, a read sent to the master may be served by a
+  replica too): the server closes a kicked connection only once it sees, on a
+  replica, that the connection's row has been marked — about one budget after
+  the notification, then again after 5 and 25 budgets if it did not see it yet;
+  a login rejected with `kick_logged_in=False` is re-read once after a budget;
+  deleting the row at disconnect retries with backoff while it is not visible.
+  With lag above the budget, kicked connections are noticed later and a login
+  may occasionally be rejected once, but a player who just logged in is never
+  mistaken for a kicked one.
 - Every logged-in connection also subscribes to the `Connection` table's
   `owner == this user` index-value channel, so when it gets kicked the server
-  closes it proactively and the RPC path no longer reads the row on every
-  call; if a notification is lost, `CONNECTION_ALIVE_RECHECK_INTERVAL`
+  checks and closes it proactively, and the RPC path no longer reads the row on
+  every call; if a notification is lost, `CONNECTION_ALIVE_RECHECK_INTERVAL`
   (default 5 s) re-checks as a fallback. Before disconnecting, the server
   sends a WebSocket close frame with code `4001` and reason `kicked`, so the
   client can tell the user "logged in elsewhere" — and should not reconnect
-  automatically (reconnecting logs in again and kicks the other side).
+  automatically (reconnecting logs in again and kicks the other side). To take
+  a connection offline yourself (admin tools, `hetu shell`), set the `owner` of
+  its `Connection` row to 0 — do not delete the row: a connection whose row is
+  gone can never be detected as kicked (a missing row reads as not yet
+  replicated). Changing `owner` sends no notification: the connection is only
+  closed at the check before its first call made once
+  `CONNECTION_ALIVE_RECHECK_INTERVAL` has passed since its last check, and a
+  connection that makes no calls is never closed (it keeps receiving that
+  user's pushes).
 - Every server-initiated disconnect carries a close code, and clients decide
   whether to reconnect from it: `4002 rejected` means the client broke the
   rules (illegal call, malformed message, send-rate limit — typically a
@@ -147,13 +165,25 @@ population while staying consistent.
   allowance or to load the database; long-lived connections, many players
   behind one NAT connecting together, and everyone reconnecting after a restart
   use none of it. The SDK treats a 429 as a failed connect: terminal on the
-  first connect, retried with backoff after `Ready`. Like
-  `MAX_ANONYMOUS_CONNECTION_BY_IP` it relies on the real client address (see
-  `PROXIES_COUNT` under "Load balancing"), but it is counted in each worker's
-  memory: with N workers an IP effectively gets N allowances. For an exact
-  global rate limit use the gateway or your cloud provider's WAF; the official
-  Caddy image used by the reference deployment has no rate limiting, it needs
-  the `caddy-ratelimit` module built in with xcaddy.
+  first connect, retried with backoff after `Ready`. It relies on the real
+  client address (see `PROXIES_COUNT` under "Load balancing") and is counted
+  in each worker's memory: with N workers an IP effectively gets N allowances.
+  For an exact global rate limit use the gateway or your cloud provider's WAF;
+  the official Caddy image used by the reference deployment has no rate
+  limiting, it needs the `caddy-ratelimit` module built in with xcaddy.
+- **Anonymous connections per IP** (`MAX_ANONYMOUS_CONNECTION_BY_IP`, 10 in the
+  template; 0, unset or `null` means unlimited): an IP may hold at most this many connections
+  that have not logged in yet (no successful `elevate`). At the limit, new
+  connections from that IP get HTTP `429` before the WebSocket upgrade, with no
+  `Retry-After` and the body `Too Many Anonymous Connections` (so it can be told
+  apart from the short-connection 429) — no handshake, no database work, and no
+  short-connection token is used. A connection stops counting once it logs in.
+  As with the short-connection limit, an IPv6 /64 counts as one IP, loopback
+  addresses are not limited, it relies on the real client address, and it is
+  counted in each worker's memory (summed over all instances the worker
+  serves), so with N workers an IP can hold N times as
+  many. Connections that have not logged in are not stored, so the
+  `Connection` table only holds logged-in connections.
 - **Shared outgoing IPs**: behind a carrier NAT, an internet café, an office
   network or CI / test machines sharing one exit, everyone's short connections
   (a phone going to the background, restarting the client during development)
@@ -459,8 +489,9 @@ shuts down in this order:
    order id and call a `call_lock=True` System from an Endpoint with
    `ctx.systems.call(..., uuid=order_id)` to deduplicate (see
    [Advanced](advanced.md)).
-4. Run the disconnect System and delete the Connection rows, waiting at most
-   `GRACEFUL_SHUTDOWN_TIMEOUT` (15 seconds by default).
+4. Run the disconnect System and delete the Connection rows of logged-in
+   connections, waiting at most `GRACEFUL_SHUTDOWN_TIMEOUT` (15 seconds by
+   default).
 5. Stop FutureCalls, delete the registry entry, release the Worker ID lease
    and disconnect from the backends.
 
@@ -655,6 +686,32 @@ table reports that it needs migrating and the server refuses to start; one
 format (regardless of `--no-rebuild-index`), without moving row data or
 generating migration scripts. Do not run old and new versions against the same
 database during this upgrade either.
+
+HeTu's own components need an `upgrade` run when their definitions change, too.
+For example, when the `Connection` table dropped the index on `address` (the
+change that stopped storing connections that have not logged in), the server
+reports that the table needs migrating and refuses to start after upgrading
+HeTu: stop the servers, run `upgrade` once, then start them again. It is a
+volatile component, so it is simply recreated from the new definition, without
+`--drop-data`. Admin tools can no longer query or subscribe to `Connection` by
+`address` afterwards.
+
+The same change also changes how `Connection` rows are used; check your own code
+before upgrading:
+- A connection is judged kicked only when its row is seen with an `owner` other
+  than itself; a missing row is taken as "not replicated yet" and does not count.
+  Earlier versions of the Advanced guide suggested a periodic task that deletes
+  `Connection` rows whose `last_active` is stale. If you wrote one, remove it
+  before upgrading: the heartbeat is only written on calls, so a player who is
+  connected but makes no calls has a "stale" `last_active` long before leaving;
+  once that row is deleted the connection can never be detected as kicked, and
+  when the account logs in elsewhere both connections stay online. Clean up your
+  own data instead (e.g. players still marked online with no recent activity),
+  not the `Connection` rows.
+- Deleting a `Connection` row no longer kicks the connection. To take a
+  connection offline, set the `owner` of its row to 0 (see the bullet on
+  logged-in connections subscribing to the `Connection` table above for when it
+  is closed).
 
 Turning an index that is in use into a composite index is a **breaking
 change**: every query without group values fails afterwards, older client SDKs

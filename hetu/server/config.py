@@ -113,6 +113,27 @@ def short_connection_seconds(config: Mapping[str, Any]) -> float:
     return value
 
 
+def max_anonymous_connections(config: Mapping[str, Any]) -> int:
+    """
+    配置里的 `MAX_ANONYMOUS_CONNECTION_BY_IP`：同一 IP 在一个 worker 上最多开多少个匿名（还没登录的）连接，0 为不限。
+    不写、写成 null 都按 0，同以前（它不进 DEFAULTS，10 只是配置模板里的值）；不是非负整数时抛 ValueError。
+
+    `MAX_ANONYMOUS_CONNECTION_BY_IP` from the config (0, missing or null: unlimited);
+    raises ValueError unless it is a non-negative integer.
+    """
+    value = config.get("MAX_ANONYMOUS_CONNECTION_BY_IP")
+    if value is None:
+        return 0
+    # bool 是 int 的子类，`true` 不能当成 1
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(
+            _(
+                "MAX_ANONYMOUS_CONNECTION_BY_IP 必须是非负整数（0 为不限），现在是 {value!r}"
+            ).format(value=value)
+        )
+    return value
+
+
 def rate_limits(config: Mapping[str, Any], key: str) -> list[list[Any]]:
     """
     配置里的一组限流档位（`CLIENT_SEND_LIMITS`、`SERVER_SEND_LIMITS` 等）：列表，每项 `[n, t]` 是一个令牌桶，

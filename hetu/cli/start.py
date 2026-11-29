@@ -199,6 +199,7 @@ class StartCommand(CommandInterface):
         from ..server.config import (
             HeTuConfig,
             listen_backlog,
+            max_anonymous_connections,
             max_range_limit,
             rate_limits,
             short_connection_seconds,
@@ -236,6 +237,7 @@ class StartCommand(CommandInterface):
                 rate_limits(config, "SERVER_SEND_LIMITS")
                 rate_limits(config, "SHORT_CONNECTION_LIMITS_BY_IP")
                 short_connection_seconds(config)
+                max_anonymous_connections(config)
                 discovery = discovery_enabled(config)
             except ValueError as e:
                 print(e)

@@ -328,16 +328,21 @@ Notes:
   lives on the new connection, whose login logic may already have run
   (e.g. marked the user online), so the old connection must not mark it
   offline. In the rare case where the old connection drops on its own at
-  the same moment the account logs in elsewhere, its hook may still run as
-  the user; if that matters, store `ctx.connection_id` on the user row at
-  login and only change the row in the hook when it still matches.
+  the same moment the account logs in elsewhere, and the replica the server
+  reads has not caught up with the kick yet (lag above the replication
+  budget, see [Operations](operations.md)), its hook may still run as the
+  user; if that matters, store `ctx.connection_id` on the user row at login
+  and only change the row in the hook when it still matches.
 - The hook runs in a normal transaction, so failures retry on
   `RaceCondition`. Do not block on external services here — the
   connection is already gone.
 - Triggering `on_disconnect` is best-effort: if the worker process is
   killed (`SIGKILL`, machine power-loss), the hook is skipped. For
   guaranteed cleanup, pair this hook with a periodic Future Call that
-  reaps stale `last_active` connections.
+  cleans up your own data (e.g. players still marked online with no
+  recent activity). Do not delete `Connection` rows by `last_active`:
+  connections that make no calls do not refresh it, and a connection
+  whose row is deleted can no longer be detected as kicked.
 
 ## Raw `Endpoints` (multi-`System` or non-database RPCs)
 
@@ -1082,7 +1087,7 @@ that references it. The `Component` then shows up in every namespace's
 table manager regardless of what user code does.
 
 Why the engine needs this: HeTu's own infrastructure tables —
-`Connection` (the per-websocket presence record) and `WorkerLease` (the
+`Connection` (one record per logged-in connection, inserted at login) and `WorkerLease` (the
 SnowflakeID worker-id pool) — are accessed directly through
 `tbl_mgr.get_table(Connection)` from inside the engine. They are never
 referenced by user-defined `Systems`. Without `core`, those tables

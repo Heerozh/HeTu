@@ -15,13 +15,8 @@ from ..common import Permission
 from ..common.snowflake_id import SnowflakeID
 from ..i18n import _
 from ..safelogging.filter import ContextFilter
-from .connection import (
-    ConnectionAliveChecker,
-    TooManyAnonymousConnections,
-    del_connection,
-    new_connection,
-)
-from .context import Context
+from .connection import ConnectionAliveChecker, del_connection
+from .context import ConnectionRow, Context
 from .definer import EndpointDefine, EndpointDefines
 from .guard import ClientReject
 from .response import RejectResponse
@@ -84,44 +79,37 @@ class EndpointExecutor:
         # 某次调用前的核查发现本连接已被顶号（execute 随之返回失败）。websocket 层据此带
         # CLOSE_KICKED 断开，而不是当作普通的调用失败
         self.kicked = False
-        # initialize 落库 Connection 行还没走完（途中被取消或出错），见 terminate
-        self._insert_pending = False
 
     async def initialize(self, address: str):
         """
-        初始化连接：分配 connection id、落库本连接的 Connection 行，失败则 raise 异常。
-
-        id 先记进 context 再落库：落库途中被取消（客户端在初始化期间断开）或出错时，行可能已经
-        提交，之后调 terminate() 照样能删掉它；行没落库的话，删一行不存在的行也无害。
+        初始化连接：分配 connection id（雪花号），记下地址和连接建立的时刻。不碰后端：本连接的 Connection 行
+        在登录时（`elevate`）才插入，没登录的连接不落库（设计稿
+        docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md §3.1）。
         """
         if self.context.connection_id != 0:
             return
-        conn_id = SnowflakeID().next_id()
-        self.context.connection_id = conn_id
-        self._insert_pending = True
-        try:
-            await new_connection(self.tbl_mgr, address, conn_id)
-        except TooManyAnonymousConnections:
-            # 插入之前就被拒了，没有行要删：terminate() 什么也不做，被拒的连接不让库多干活
-            self.context.connection_id = 0
-            self._insert_pending = False
-            raise
-        self._insert_pending = False
+        self.context.connection_id = SnowflakeID().next_id()
+        self.context.connected_at_ = now()
         self.context.address = address
         ContextFilter.set_log_context(str(self.context))
 
     @property
     def initialized(self) -> bool:
-        """initialize 已经走完：本连接的 Connection 行已经落库，副本也同步了"""
-        return self.context.connection_id != 0 and not self._insert_pending
+        """initialize 已经走完：分配过 connection id"""
+        return self.context.connection_id != 0
 
     async def terminate(self):
-        """删除连接，失败不抛出异常"""
-        if self.context.connection_id == 0:
+        """
+        删掉本连接的 Connection 行（没落过库的什么都不做）。登录成功过的读不到时记警告：这一行漏了；只是可能已
+        落库（登录的提交途中被取消、提交抛了异常）的，读不到当作没插入
+        """
+        state = self.context.connection_row_
+        if self.context.connection_id == 0 or state is ConnectionRow.NONE:
             return
-        # 释放connection。initialize 没走完时，这一行可能刚提交、副本还没同步到，先等同步再删
         await del_connection(
-            self.tbl_mgr, self.context.connection_id, wait_synced=self._insert_pending
+            self.tbl_mgr,
+            self.context.connection_id,
+            expected=state is ConnectionRow.LOGGED_IN,
         )
 
     def execute_check(self, endpoint: str, args: tuple) -> EndpointDefine | None:
@@ -267,6 +255,9 @@ class EndpointExecutor:
         caller_before = self.context.caller
         result = await self.execute_(ep, *args)
         # 本次调用里登录成功了（elevate 是一次性的，caller 只会从 0 变成 user_id）
-        if self.on_elevated is not None and self.context.caller and not caller_before:
-            await self.on_elevated(self.context.caller)
+        if self.context.caller and not caller_before:
+            # 登录时插入的行 last_active 就是当时，登录后的第一次调用不用再写心跳
+            self.alive_checker.last_active_cache = now()
+            if self.on_elevated is not None:
+                await self.on_elevated(self.context.caller)
         return result

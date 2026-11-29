@@ -390,3 +390,38 @@ async def test_sandbox_is_a_headless_client(tmp_path):
         server_tbl = sb.tbl_mgr.get_table(app.HeadlessSim)
         assert server_tbl is not None
         assert tbl.cluster_id == server_tbl.cluster_id
+
+
+async def test_sandbox_call_as_caller_inserts_and_deletes_connection_row(
+    monkeypatch, tmp_path
+):
+    """
+    Sandbox.call(caller=…) 和生产路径一样：登录（elevate）时插入本连接的 Connection 行、owner 是 caller，调用完删掉；
+    caller=0 的匿名调用不落行，也不删（设计稿 2026-11-29-lazy-connection-row §3.1）
+    """
+    from hetu.data.backend.base import RowFormat
+    from hetu.endpoint import connection
+    from hetu.endpoint import executor as executor_module
+
+    db = tmp_path / "t.sqlite3"
+    async with await Sandbox.create("pytest", app, db_path=str(db)) as sb:
+        owners_before_delete: list[int | None] = []
+        del_connection = executor_module.del_connection
+
+        async def spying_del(tbl_mgr, connection_id, **kwargs):
+            table = tbl_mgr.get_table(connection.Connection)
+            row = await table.backend.master.get(table, connection_id, RowFormat.STRUCT)
+            owners_before_delete.append(None if row is None else int(row.owner))
+            await del_connection(tbl_mgr, connection_id, **kwargs)
+
+        monkeypatch.setattr(executor_module, "del_connection", spying_del)
+        table = sb.tbl_mgr.get_table(connection.Connection)
+        assert table is not None
+
+        await sb.call("report_ctx_timestamp", caller=1234)
+        assert owners_before_delete == [1234]
+        assert len(await table.servant_range("id", 0, float("inf"), limit=10)) == 0
+
+        await sb.call("report_ctx_timestamp")
+        assert owners_before_delete == [1234]
+        assert len(await table.servant_range("id", 0, float("inf"), limit=10)) == 0
