@@ -517,10 +517,23 @@ it in a `System` with something like `secrets.token_hex(16)`).
   `created_at_ms`) and query it with `desc`. Ids are snowflake ids (millisecond
   timestamp + worker id + sequence): guessable, not secrets. Real secrets do not
   belong in public tables.
-- **Disallowed queries**: the client gets null, as if there were no data, and
-  the connection stays open; the server logs a warning naming the component,
-  the index, the kind of query and the declaration to add. Keep an eye on the
-  server log while developing the client.
+- **Disallowed queries**: the client gets null, as if it had no table
+  permission (`WatchRange` gets null even with `force=true`, not an empty
+  subscription), and the connection stays open; the server logs a warning
+  naming the component, the index, the kind of query and the declaration to
+  add. Keep an eye on the server log while developing the client.
+- **Defaults cannot be closed**: a declaration overrides the default, but only
+  with another kind of query; use `"caller"` to make it stricter.
+- **Default point queries leak timing**: when a row is found but not visible,
+  the server runs a subscription setup (subscribe, read the row, unsubscribe)
+  before replying, so the reply is slower than when nothing matches; with a few
+  tries a client can tell whether a value has a row, e.g. whether an email is
+  registered. `owner` of an `OWNER` component only allows your own id, so it is
+  not affected; mark sensitive `unique` columns (emails, phone numbers)
+  `hidden`, or move them to an `ADMIN` component.
+- **Table subscriptions ignore `client_query`**: a component declared with
+  `table_sub=True` can still be subscribed as a whole, giving every row the
+  client can see.
 - **Opening `"range"` on another index of an RLS component is allowed**, but
   such queries filter after reading: `limit` counts rows before filtering, so
   other users' rows still use up the window and you may get nothing back; while

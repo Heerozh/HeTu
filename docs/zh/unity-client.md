@@ -206,7 +206,8 @@ names.OnDelete += (sub, id) => RemoveNameTag(id);
 ### 按组订阅复合索引
 
 服务端用 `property_field(groupby=...)` 声明的复合索引（见[概念](concepts.md)），订阅时用最后一个参数
-`group` 给出全部分组列的值，只订这一组。`WatchRow` 和 `WatchRange` 都有这个参数：
+`group` 给出全部分组列的值，只订这一组。`WatchRow` 和 `WatchRange` 都有这个参数。客户端要按它查，服务端还要
+声明 `client_query`，比如 `level = property_field(0, groupby="zone", client_query="range")`：
 
 ```csharp
 // level 按 zone 分组：订 zone=3 里 level 在 [10, 20] 的行，按 level 排序
@@ -287,6 +288,7 @@ public class Position : IBaseComponent
 ```csharp
 async void SubscribeOthers()
 {
+    // 服务端要给 Position.owner 声明 client_query="range"（见概念 · 客户端能怎么查）
     var players = await HeTuClient.Instance.WatchRange<Position>(
         "owner", 1, 999, 100);
     players.AddTo(gameObject); // 当此 GameObject 销毁时释放
@@ -321,6 +323,7 @@ async void SubscribeOthers()
 ```csharp
 async void SubscribeOthers()
 {
+    // 服务端要给 Position.owner 声明 client_query="range"（见概念 · 客户端能怎么查）
     var players = await HeTuClient.Instance.WatchRange<Position>(
         "owner", 1, 999, 100);
     players.AddTo(gameObject);
@@ -422,6 +425,7 @@ await session.Connect(
 // 这时 session.State 已经是 Ready。
 
 using var hp = await session.WatchRow<HP>("owner", SelfID);
+// 服务端要给 Position.zone 声明 client_query="point"
 using var nearby = await session.WatchRange<Position>("zone", zone, zone, 50);
 
 await session.CallSystem("move_to", 12f, 8f);
@@ -591,6 +595,7 @@ async void OnEnable()
     _ = lobby.CheckAlive();   // 连接死了就立刻重连，不用等退避
     try
     {
+        // 查自己的 owner：OWNER 组件默认就能查，公开组件要声明 client_query="caller"
         _friends = await lobby.WatchRange<Friend>("owner", selfId, selfId, 100,
             cancellationToken: _cts.Token);   // 面板关了就撤回，不会把句柄交给关掉的面板
     }

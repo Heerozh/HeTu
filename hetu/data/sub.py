@@ -2238,7 +2238,7 @@ class SubscriptionBroker:
     ) -> bool:
         """
         客户端查询白名单（组件的 `client_queries_`，见 `property_field` 的 `client_query`）：这个
-        索引没开放这种查法时警告并返回 True，客户端拿到的和没有数据一样。admin 不受限。在参数
+        索引没开放这种查法时警告并返回 True，客户端拿到的和没有表权限一样。admin 不受限。在参数
         校验之后调：index_name 已确认是索引；left / right 是 get 按字面比较的值（`literal_bound_`
         之后）或 range 的边界。get 一律算点查（按字面比较，最多一行）；range 是不是点查和
         point_sub 同一个判定（`point_query_value_`）。设计稿 2026-11-29-client-query-allowlist
@@ -2258,7 +2258,7 @@ class SubscriptionBroker:
                 return False
             case "caller" if point is not None and ctx.caller and point == ctx.caller:
                 return False
-        # 服务端打警告、写明怎么改，客户端不通知：回复和没有数据一样
+        # 服务端打警告、写明怎么改，客户端不通知：回复和没有表权限一样（force 的 range 也回 None）
         if index_name == "id":
             hint = _(
                 "id 只能点查；按时间取最新的行请用带索引的时间戳字段，"

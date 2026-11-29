@@ -44,6 +44,8 @@ get/range 订阅。 订阅后数据自动同步，底层由数据库写入回调
 class ChatMessage(hetu.BaseComponent):
     owner: np.int64 = hetu.property_field(0, index=True)
     text: str = hetu.property_field("", dtype="U256")
+    # client_query：允许客户端按它做区间查询（默认只能按 id 点查）
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
 
 
 # 定义一个 System，客户端通过 RPC 调用，其中可以做游戏逻辑或写入数据库
@@ -55,6 +57,7 @@ async def user_chat(ctx: hetu.SystemContext, text: str):
     row = ChatMessage.new_row()
     row.owner = ctx.caller
     row.text = text
+    row.created_at_ms = int(time.time() * 1000)
     await ctx.repo[ChatMessage].insert(row)
 ```
 
@@ -73,9 +76,9 @@ _composerSend.clicked += () => {
 // 聊天列表，订阅服务器推送，自动更新UI
 _messageList.itemsSource = _messages;
 
-// 最新的 1024 条消息（desc：雪花 id 越大越新）
+// 最新的 200 条消息（desc：按 created_at_ms 从新到旧）
 var messageSub = await HeTuClient.Instance.WatchRange<ChatMessage>(
-    "id", 0, long.MaxValue, 1024, desc: true);
+    "created_at_ms", 0, long.MaxValue, 200, desc: true);
 messageSub.AddTo(gameObject); // 绑定生命周期，go销毁自动取消订阅
 messageSub.ObserveAdd()  // 监听新增消息事件，初始行也会先依次发出（从新到旧）
     .Subscribe(msg =>

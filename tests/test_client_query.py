@@ -372,6 +372,47 @@ async def test_caller_index(broker, room, caplog):
     assert _rejected(caplog, "Room.owner")
 
 
+async def test_out_of_range_int_bound_is_not_a_point_query(broker, room, caplog):
+    """整数索引上超出 dtype 范围的值：range 里不算点查（"point" 索引拒绝），get 照常按点查放行"""
+    ref, _ids = room
+    ctx = user_ctx_(10)
+    assert await broker.subscribe_range(ref, ctx, "level", 2**40) == (None, [])
+    assert _rejected(caplog, "Room.level")
+    caplog.clear()
+    assert await broker.subscribe_get(ref, ctx, "level", 2**40) == (None, None)
+    assert not _rejected(caplog, "Room.level")
+
+
+async def test_caller_on_composite_index_checks_only_the_field(
+    broker, new_component_env, caplog
+):
+    """复合索引上的 "caller" 只管本字段：本字段要等于 caller，分组值不检查"""
+
+    @define_component(namespace="pytest", permission=Permission.EVERYBODY)
+    class Seat(BaseComponent):
+        zone: np.int32 = property_field(0)
+        owner: np.int64 = property_field(0, groupby="zone", client_query="caller")
+
+    backend = broker._backend
+    ref = create_ref(Seat, backend)
+    (mine,) = await _insert(backend, Seat, {"zone": 1, "owner": 10})
+    ctx = user_ctx_(10)
+    sub_id, rows = await broker.subscribe_range(
+        ref, ctx, "owner", 10, group={"zone": 1}
+    )
+    assert sub_id and [r["id"] for r in rows] == [mine]
+    sub_id, rows = await broker.subscribe_range(
+        ref, ctx, "owner", 10, group={"zone": 99}
+    )
+    assert sub_id and rows == []
+    assert not _rejected(caplog, "Seat.owner")
+    assert await broker.subscribe_range(ref, ctx, "owner", 11, group={"zone": 1}) == (
+        None,
+        [],
+    )
+    assert _rejected(caplog, "Seat.owner")
+
+
 async def test_id_point_only(broker, room, caplog):
     """id：点查放行，区间拒绝（提示按时间戳字段查）；按 id 带分组值照旧是非法参数"""
     ref, ids = room
