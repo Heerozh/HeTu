@@ -16,6 +16,7 @@ import numpy as np
 
 from hetu.data.backend import RaceCondition
 from hetu.data.backend.base import MQClient, RowFormat, literal_bound_
+from hetu.data.backend.session import AsyncSessionRetryGenerator
 
 from ..common.token_bucket import TokenBuckets
 from ..data import BaseComponent, Permission, define_component, property_field
@@ -34,6 +35,8 @@ MAX_ANONYMOUS_CONNECTION_BY_IP = 0  # 占位符，实际由Config里修改
 ENDPOINT_CALL_IDLE_TIMEOUT = 0  # 占位符，实际由Config里修改
 # 占位符，实际由Config里修改。通知模式下"是否被顶号"检查的兜底重查间隔（秒），0 = 每次调用都查
 CONNECTION_ALIVE_RECHECK_INTERVAL = 0
+# 拆连接删行最多读几次：读不到时按复制延迟预算的 1、2、4、8 倍退避（默认预算下约 1.5 秒）
+DEL_CONNECTION_ATTEMPTS = 5
 
 # 服务器断开连接时发的 WebSocket close 码。4000-4999 是留给应用自定义的段，河图约定这一段都是
 # 终态：客户端别自动重连。其余的码（1006 没收到 close 帧的断网、1011 服务端内部出错）可以重连。
@@ -167,23 +170,53 @@ async def new_connection(
 
 
 async def del_connection(
-    tbl_mgr: ComponentTableManager, connection_id: int, *, wait_synced: bool = False
+    tbl_mgr: ComponentTableManager,
+    connection_id: int,
+    *,
+    wait_synced: bool = False,
+    expected: bool = True,
 ) -> None:
     """
-    删掉一个连接的 Connection 行，没有这一行就什么也不做。wait_synced：这一行可能刚提交、副本
-    还没同步到（落库途中被打断）时传真，先等副本同步，否则下面随机读主从，读不到就删不掉
+    删掉一个连接的 Connection 行。读副本、按版本删；读不到时当作副本还没同步到这一行，按复制延迟预算
+    退避重试（`DEL_CONNECTION_ATTEMPTS` 次，默认预算下约 1.5 秒，设计稿
+    2026-11-29-lazy-connection-row §3.4），过了窗口还读不到就算了，不抛异常：expected（这一行应该在）
+    时记一条警告，说明这一行漏了。wait_synced：这一行可能刚提交、副本还没同步到（落库途中被打断）时传真，
+    先等副本同步
     """
     table = tbl_mgr.get_table(Connection)
     assert table, _("未初始化ComponentTableManager，无法使用Connection组件")
     if wait_synced:
         await table.backend.wait_for_synced()
 
-    async for attempt in table.session().retry(5):
-        async with attempt as session:
-            repo = session.using(Connection)
-            connection = await repo.get(id=connection_id)
-            if connection is not None:
+    retries = AsyncSessionRetryGenerator(
+        session=table.session(),
+        times=DEL_CONNECTION_ATTEMPTS,
+        backoff=lambda attempt: replication_budget() * 2**attempt,
+    )
+    try:
+        async for attempt in retries:
+            async with attempt as session:
+                repo = session.using(Connection)
+                connection = await repo.get(id=connection_id)
+                if connection is None:
+                    # 不回 master 读：代理部署下发给 master 的读也可能落到副本
+                    raise RaceCondition(_("连接数据读不到，可能是副本还没同步到，重试"))
                 repo.delete(connection_id)
+    except RuntimeError as e:
+        # 最后一次提交时还冲突，重试器把 RaceCondition 包成 RuntimeError；别的 RuntimeError 照抛
+        if not isinstance(e.__cause__, RaceCondition):
+            raise
+        gave_up = e
+    except RaceCondition as e:  # 最后一次还是读不到，循环体里的 RaceCondition 原样抛出
+        gave_up = e
+    else:
+        return
+    if expected:
+        logger.warning(
+            _(
+                "⚠️ [📞Endpoint] 删不掉连接 {connection_id} 的 Connection 行，这一行漏了：{err}"
+            ).format(connection_id=connection_id, err=gave_up)
+        )
 
 
 async def elevate(ctx: Context, user_id: int, kick_logged_in=True):

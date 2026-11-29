@@ -342,6 +342,76 @@ async def test_alive_checker_kicked_by_master_read(mod_test_app, tbl_mgr, new_ct
     await executor.terminate()
 
 
+def _lag_connection_reads(monkeypatch, conn_id: int, misses: int) -> list[int]:
+    """
+    模拟副本滞后：事务里按 id 读 Connection 表 conn_id 那一行时，前 misses 次返回空（副本还没同步到），之后
+    照常读。包的是 Session.master_or_servant 拿到的 client（事务读都经它），返回的列表每读一次记一个
+    """
+    from hetu.data.backend.session import Session
+
+    original = Session.master_or_servant
+    state = {"misses": misses}
+    reads: list[int] = []
+
+    class Lagging:
+        def __init__(self, client):
+            self._client = client
+
+        def __getattr__(self, name):
+            return getattr(self._client, name)
+
+        async def get(self, ref, row_id, *args, **kwargs):
+            if ref.comp_cls is connection.Connection and int(row_id) == conn_id:
+                reads.append(1)
+                if state["misses"] > 0:
+                    state["misses"] -= 1
+                    return None
+            return await self._client.get(ref, row_id, *args, **kwargs)
+
+    monkeypatch.setattr(
+        Session,
+        "master_or_servant",
+        property(lambda self: Lagging(original.fget(self))),  # type: ignore[union-attr]
+    )
+    return reads
+
+
+async def test_del_connection_retries_until_row_visible(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """拆连接删行：副本上还读不到这一行（刚插入、还没同步到）时按复制延迟预算退避重试，读到了就删掉
+    （设计稿 2026-11-29-lazy-connection-row §3.4）"""
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    conn_id = executor.context.connection_id
+    monkeypatch.setattr(connection, "replication_budget", lambda: 0.001)
+    reads = _lag_connection_reads(monkeypatch, conn_id, misses=2)
+    await connection.del_connection(tbl_mgr, conn_id)
+    assert len(reads) == 3
+    table = tbl_mgr.get_table(connection.Connection)
+    assert await table.backend.master.get(table, conn_id) is None
+
+
+async def test_del_connection_gives_up_after_retry_window(
+    monkeypatch, caplog, mod_test_app, tbl_mgr
+):
+    """哪里都读不到这一行：重试窗口过了就算了，不抛异常；这一行应该在（expected）时记一条警告，说明漏了"""
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="HeTu.root")
+    missing_id = 9_999_000_001
+    monkeypatch.setattr(connection, "replication_budget", lambda: 0.001)
+    reads = _lag_connection_reads(monkeypatch, missing_id, misses=0)
+    await connection.del_connection(tbl_mgr, missing_id)
+    assert len(reads) == 5
+    assert any(str(missing_id) in r.getMessage() for r in caplog.records)
+
+    caplog.clear()
+    await connection.del_connection(tbl_mgr, missing_id, expected=False)
+    assert len(reads) == 10
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
 async def test_confirmed_kick_is_remembered(mod_test_app, tbl_mgr, new_ctx):
     """看到过一次被顶号就记下来：之后的核查（kicked()、调用前的 is_illegal）都按被顶号处理，不再读。
     经代理的下一次读可能落到更旧的副本，又读到 owner 是自己（设计稿 2026-11-29-lazy-connection-row §3.3）"""

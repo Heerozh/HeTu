@@ -119,9 +119,13 @@ class EndpointExecutor:
         """删除连接，失败不抛出异常"""
         if self.context.connection_id == 0:
             return
-        # 释放connection。initialize 没走完时，这一行可能刚提交、副本还没同步到，先等同步再删
+        # 释放connection。initialize 没走完时，这一行可能刚提交、副本还没同步到，先等同步再删；
+        # 也可能根本没插入，读不到不算漏行
         await del_connection(
-            self.tbl_mgr, self.context.connection_id, wait_synced=self._insert_pending
+            self.tbl_mgr,
+            self.context.connection_id,
+            wait_synced=self._insert_pending,
+            expected=not self._insert_pending,
         )
 
     def execute_check(self, endpoint: str, args: tuple) -> EndpointDefine | None:
