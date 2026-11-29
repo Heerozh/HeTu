@@ -510,3 +510,91 @@ def test_ip_with_too_many_anonymous_connections_gets_429(tmp_path, clean_registr
         "count_after_close": 0,
         "charged": 3,  # 连上的三条照常记账，被拒的那条不记
     }
+
+
+async def _poll(predicate, timeout: float = 5) -> None:
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.timeout(30)
+def test_anonymous_slot_released_before_handshake_and_429_body(
+    monkeypatch, tmp_path, clean_registry
+):
+    """
+    名额从升级之前占到处理函数结束：握手之前就断开的、握手超时被断开的，名额都还回来。到了上限回的 429 正文是
+    Too Many Anonymous Connections（和短连接限制的 Too Many Requests 分得开），不带 Retry-After
+    """
+    import aiohttp
+
+    from hetu.server import websocket as websocket_server
+
+    monkeypatch.setattr(websocket_server, "HANDSHAKE_TIMEOUT", 0.2)
+    app_file = tmp_path / "app.py"
+    app_file.write_text(APP.format(ns=NAMESPACE), "utf-8")
+    server = ServerHarness(
+        {
+            "APP_FILE": str(app_file),
+            "NAMESPACE": NAMESPACE,
+            "INSTANCES": [INSTANCE],
+            "LISTEN": "127.0.0.1:0",
+            "PACKET_LAYERS": [{"type": "jsonb"}, {"type": "zlib"}, {"type": "crypto"}],
+            "BACKENDS": {
+                "main": {
+                    "type": "sqlite",
+                    "master": f"sqlite:///{tmp_path / 'anonymous_release.db'}",
+                }
+            },
+            "LOGGING": DEFAULT_LOGGING_CONFIG,
+            "DEBUG": False,
+            "WORKER_NUM": 1,
+            "PROXIES_COUNT": 1,
+            "MAX_ANONYMOUS_CONNECTION_BY_IP": 1,
+            "SHORT_CONNECTION_LIMITS_BY_IP": [],
+        }
+    )
+    result = {}
+
+    async def routine(connect):
+        assert server.listen_socket is not None
+        port = server.listen_socket.getsockname()[1]
+        anonymous = server.runtime.anonymous_connections
+        # 握手之前就断开
+        raw = await connect(handshake=False)
+        result["while_open"] = anonymous.count(IP)
+        await raw.close()
+        await _poll(lambda: anonymous.count(IP) == 0)
+        # 连上不发握手消息：服务端握手超时断开它
+        await connect(handshake=False)
+        await _poll(lambda: anonymous.count(IP) == 0)
+        # 占满名额之后，直接发一个升级请求看 429 的正文
+        holder = await connect()
+        upgrade = {
+            "Connection": "Upgrade",
+            "Upgrade": "websocket",
+            "Sec-WebSocket-Version": "13",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "X-Forwarded-For": IP,
+        }
+        async with (
+            aiohttp.ClientSession() as http,
+            http.get(
+                f"http://127.0.0.1:{port}/hetu/{INSTANCE}", headers=upgrade
+            ) as response,
+        ):
+            result["status"] = response.status
+            result["body"] = await response.text()
+            result["retry_after"] = response.headers.get("Retry-After")
+        await holder.close()
+        await _poll(lambda: anonymous.count(IP) == 0)
+
+    server.websocket(
+        f"/hetu/{INSTANCE}", routine, extra_headers={"X-Forwarded-For": IP}
+    )
+    assert result == {
+        "while_open": 1,
+        "status": 429,
+        "body": "Too Many Anonymous Connections",
+        "retry_after": None,
+    }
