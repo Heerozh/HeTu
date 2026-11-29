@@ -1,9 +1,10 @@
 # 匿名连接不落库（Connection 行推迟到登录时插入）— 设计稿
 
 - 日期：2026-11-29
-- 状态：第二版，已过独立审核（§12），待用户定 §9。第一版过了正确性、完整性两路审核（§10）；之后用户定连接记账
-  不读 master（§11），改成本版。来自 `2026-11-29-flood-limits-design.md` §5.3 的第三步；用户另定：顺带删掉
-  `Connection.address` 的索引，升级要跑一次 `hetu upgrade`（§3.7）。
+- 状态：第二版，已过独立审核（§12），已实现（§13，基线 rebase 到 dev `cf751ecf`）；§9 按本稿的默认做。第一版过了
+  正确性、完整性两路审核（§10）；之后用户定连接记账不读 master（§11），改成本版。来自
+  `2026-11-29-flood-limits-design.md` §5.3 的第三步；用户另定：顺带删掉 `Connection.address` 的索引，升级要跑一次
+  `hetu upgrade`（§3.7）。
 - 基线：dev `a4dba763`
 - 影响范围：`hetu/endpoint/connection.py`（`elevate`、`ConnectionAliveChecker`、`del_connection`，删
   `new_connection` / `TooManyAnonymousConnections` / `MAX_ANONYMOUS_CONNECTION_BY_IP` 占位）、
@@ -586,3 +587,37 @@ Endpoint 层（`tests/test_endpoint_connection.py`，executor + tbl_mgr）：
 | 6 | 低 | 第 2 步单独提交时，去掉匿名心跳之后登录那次调用不再顺带写心跳，匿名停留超过 `ENDPOINT_CALL_IDLE_TIMEOUT` 才登录的连接会被 `kick_logged_in=False` 的登录当成闲置踢掉 | 第 2 步让 elevate 改 owner 时顺带写 `last_active`（§3.6、§7） |
 | 7 | 低 | §6：第 3 步 `kicked()` 还读 master，桩副本没用；夹具 `master_weight` 是 1，只桩 servant 的话改坏试验只有一半概率变红；改 `UPDATE_FREQUENCY` 调预算会让 SQLite 的通知轮询对不上；端到端读"旧行先被打上 owner=0"这个中间状态读不稳 | §6 的写法约定：桩 `kicked()` 读的那个客户端、用 `master_weight: 0` 或桩 `master_or_servant`、预算走 `connection.py` 的单独函数、中间状态在 Endpoint 层断言 |
 | 8 | 低 | §8 漏了主从切换丢掉刚插入的行；§3.8 漏列 `sub.py` 里"它会去 master 核一次"的注释 | §8、§3.8 补上 |
+
+## 13. 实现记录
+
+2026-11-29 按 §7 实现，分支 rebase 到 dev `cf751ecf` 之后提交。§9 两项用户没有另外指定，按本稿的默认做：`created` 记
+连接建立的时刻，后端故障期间重连照扣短连接额度。
+
+| 步 | 提交 | 内容 |
+| --- | --- | --- |
+| 2 | `7ba2d2db` | 匿名连接不写心跳，elevate 改 owner 时顺带写 `last_active` |
+| 3 | `24e0c6f5` | 顶号核查改到后台、隔一个预算再读，已确认的顶号记下来（`kicked_seen`），断线 System 前也等预算 |
+| 4 | `6616bade` | `del_connection` 读不到时按预算的 1、2、4、8 倍退避重试，最后一次的两种异常都接住 |
+| 5 | `df35bff2` | `AnonymousConnectionLimiter`、适配层升级前 429、登录钩子总是挂、配置校验；删按库计数 |
+| 6 | `943c8274` | Connection 行推迟到登录时插入、判被顶号只信正面证据、后台核查退避、行的状态三档、去掉 `wait_for_synced` |
+| 7 | `781dbc44` | 去掉 `Connection.address` 的索引，加易失组件删索引的迁移用例 |
+| 8 | `7564e41e` | 运维 / 进阶文档（zh / en）、配置模板 |
+
+和本稿不一样的地方：
+
+- `TooManyAnonymousConnections` 在第 5 步就删了（它唯一抛出的地方在这一步去掉），`new_connection` 在第 6 步删。
+- 代码注释（§3.8 里 `connection.py`、`websocket.py`、`sub.py`、`runtime.py`、`wait_for_synced` 的那几处）跟着第 6 步改，
+  不等第 8 步，免得中间的提交注释和代码对不上。
+- 没有用 `MONITOR` 复测 §4 的数字，改由用例钉住：匿名连接握手、调用、断开，主从上一条读写库的命令都没有
+  （`test_anonymous_connection_touches_no_backend`）；事务读只选副本时，登录、调用、被顶号、拆连接，master 上一条读
+  都没有（`test_logged_in_connection_reads_no_master`）。
+
+改坏代码的试验（§6 列的，每条都有用例变红）：判定规则改回"读不到也算被顶号"、后台核查只读一次、被拒之前不重读、
+行的状态在读之前就记、告警按 `ctx.caller` 判断、之前提交过又被打了标记时照样插入、`kicked()` 读 master（守门测试也
+红）、登录不还名额、只在通知模式还名额、`release()` 减两次。"不认之前某次登录已经提交"一开始测不出来：按 id 读到
+本行时后面的改回 owner 会兜住，只有两次读落到不一致的副本（按 id 读不到、按 owner 读到自己）时才出事，补了
+`test_login_again_when_replicas_disagree`。
+
+测试：全量 `uv run --with pytest==9.1.1 pytest -n 8 tests/`（全部后端）4013 passed、60 skipped。按 `-n 4` 挑几个文件
+一起跑时，`test_backend_sub.py::test_redis_notify_configuration[redis]` 会挂（断言有副本时 master 上没开 keyspace
+通知）；在 dev `cf751ecf` 上同样的组合也挂，是原有的用例顺序问题，和本改动无关。
