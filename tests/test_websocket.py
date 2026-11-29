@@ -333,9 +333,9 @@ def test_websocket_kick_connect(test_server):
         await client2.send(["rpc", "add_rls_comp_value", 2])
         await client2.recv()
 
-        # client2 顶掉了 client1：服务器收到 client1 那行 Connection 的变更通知后会
-        # 主动断开它，不用等 client1 再调一次 system。留点时间给通知（SQL hub 轮询 0.1s）
-        await asyncio.sleep(0.5)
+        # client2 顶掉了 client1：服务器收到顶号通知后，隔约一个复制延迟预算在副本上核实了就主动断开
+        # client1，不用等它再调一次 system。副本落后时要多等几档，等到连接真的关掉
+        await asyncio.wait_for(client1.wait_closed(), 5)
 
         # 测试踢出成功
         with pytest.raises(ConnectionClosedError):
@@ -364,7 +364,8 @@ def test_websocket_kick_without_rpc_after_login(test_server):
         await client2.send(["rpc", "login", 1])
         await client2.recv()
 
-        # client1 没有任何后续调用，只能靠 owner 索引值频道的通知把它断开
+        # client1 没有任何后续调用，只能靠后台的顶号核查把它断开（登录后那组，或者 owner 索引值频道的通知起的
+        # 那组；只靠通知的情况见 test_ws_serve 的 test_kick_after_post_login_rechecks_found_by_notification）
         with pytest.raises((ConnectionClosedError, ConnectionClosedOK)) as exc_info:
             async with asyncio.timeout(3):
                 await client1.recv()

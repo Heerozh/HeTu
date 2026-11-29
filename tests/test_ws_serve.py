@@ -586,6 +586,108 @@ async def test_idle_connection_kick_found_by_backoff_rechecks(monkeypatch, mod_r
     assert waits == [*connection.KICK_RECHECK_BUDGETS, 1]
 
 
+async def test_kick_after_post_login_rechecks_found_by_notification(
+    monkeypatch, mod_runtime
+):
+    """
+    登录后那组后台核查都读完之后才被顶号、又不调用的连接，只能靠顶号通知起的那组核查发现：以 CLOSE_KICKED 断开。
+    别的用例都是登录后马上在别处登录，登录后那组核查总比通知先发现，测不到这条路
+    """
+    monkeypatch.setattr(connection, "replication_budget", lambda: 0.01)
+    reads: list[bool] = []
+    kicked = connection.ConnectionAliveChecker.kicked
+
+    async def recording_kicked(self, ctx) -> bool:
+        result = await kicked(self, ctx)
+        reads.append(result)
+        return result
+
+    monkeypatch.setattr(connection.ConnectionAliveChecker, "kicked", recording_kicked)
+    old, old_task = await _connect(mod_runtime)
+    assert await old.call("login", 299401) == ["rsp", {"id": 299401}]
+    await _wait_for(lambda: len(reads) == len(connection.KICK_RECHECK_BUDGETS))
+    assert reads == [False] * len(connection.KICK_RECHECK_BUDGETS)
+    new, new_task = await _connect(mod_runtime)
+    assert await new.call("login", 299401) == ["rsp", {"id": 299401}]
+    await _finished(old_task, 5)
+    assert old.conn.close_code == connection.CLOSE_KICKED
+    new.conn.disconnect()
+    await _finished(new_task, 5)
+
+
+async def test_one_background_recheck_per_connection(monkeypatch, mod_runtime):
+    """同一条连接同时只留一个后台顶号核查：新的顶号通知取消旧的、重新开始计，不叠加"""
+    release = asyncio.Event()
+    active = [0, 0]  # 正在等的，最多同时等的
+    notified: list[int] = []
+    enable = connection.ConnectionAliveChecker.enable_notify_mode
+
+    async def gated_wait(multiple: float = 1) -> None:
+        active[0] += 1
+        active[1] = max(active[1], active[0])
+        try:
+            await release.wait()
+        finally:
+            active[0] -= 1
+
+    def counting_enable(self):
+        mark_dirty = enable(self)
+
+        def on_notified() -> None:
+            notified.append(1)
+            mark_dirty()
+
+        return on_notified
+
+    monkeypatch.setattr(connection, "wait_replication_budget", gated_wait)
+    monkeypatch.setattr(
+        connection.ConnectionAliveChecker, "enable_notify_mode", counting_enable
+    )
+    clients = []
+    for _ in range(3):  # 同一用户依次在三处登录：第一处收到两次通知，第二处一次
+        client, task = await _connect(mod_runtime)
+        assert await client.call("login", 299402) == ["rsp", {"id": 299402}]
+        clients.append((client, task))
+    await _wait_for(lambda: len(notified) >= 3)
+    for _ in range(20):  # 让通知起的核查都走到等待上
+        await asyncio.sleep(0)
+    peak = active[1]
+    release.set()
+    for client, task in clients:
+        client.conn.disconnect()
+        await _finished(task, 5)
+    assert peak <= len(clients)  # 每条连接最多一个
+
+
+async def test_no_warning_once_own_row_was_seen(monkeypatch, caplog, mod_runtime):
+    """登录后的后台核查读到过本连接的行（owner 是自己），就不告警"读不到本连接的行\""""
+    caplog.set_level(logging.WARNING, logger="HeTu.root")
+    reads: list[int] = []
+
+    async def instant_wait(multiple: float = 1) -> None:
+        pass
+
+    async def sees_own_row(self, ctx) -> bool:
+        self.row_seen = True
+        reads.append(1)
+        return False
+
+    monkeypatch.setattr(connection, "wait_replication_budget", instant_wait)
+    monkeypatch.setattr(connection.ConnectionAliveChecker, "kicked", sees_own_row)
+    client, task = await _connect(mod_runtime)
+    assert await client.call("login", 299108) == ["rsp", {"id": 299108}]
+    await _wait_for(lambda: len(reads) == len(connection.KICK_RECHECK_BUDGETS))
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert not [
+        r
+        for r in caplog.records
+        if "一直读不到本连接的 Connection 行" in r.getMessage()
+    ]
+    client.conn.disconnect()
+    await _finished(task, 5)
+
+
 async def test_recheck_read_error_keeps_backing_off(monkeypatch, mod_runtime):
     """后台顶号核查某次读失败（副本抖了一下）不放弃后面几次：没有调用的连接还要靠它们发现被顶号"""
     replied = asyncio.Event()
