@@ -5,6 +5,7 @@
 @email: heeroz@gmail.com
 """
 
+import asyncio
 import ipaddress
 import logging
 import time
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from hetu.data.backend import RaceCondition
-from hetu.data.backend.base import RowFormat, literal_bound_
+from hetu.data.backend.base import MQClient, RowFormat, literal_bound_
 
 from ..common.token_bucket import TokenBuckets
 from ..data import BaseComponent, Permission, define_component, property_field
@@ -73,6 +74,22 @@ class Connection(BaseComponent):
     admin: str = property_field("", dtype="<U16")  # 是否是admin
     created: np.double = property_field(0)  # 连接创建时间
     last_active: np.double = property_field(0)  # 最后活跃时间
+
+
+def replication_budget() -> float:
+    """
+    副本复制延迟的预算（秒），和订阅尾随重读用的是同一个：`1 / MQClient.UPDATE_FREQUENCY`。连接记账按副本读，
+    副本上没看到的东西隔这么久再确认（设计稿 docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md
+    §3.0）。测试要调小预算就 patch 它，别改 UPDATE_FREQUENCY：SQLite 的通知轮询开始时就把间隔取好了。
+
+    The replica lag budget in seconds (the same one subscriptions re-read after).
+    """
+    return 1 / MQClient.UPDATE_FREQUENCY
+
+
+async def wait_replication_budget(multiple: float = 1) -> None:
+    """等 multiple 个复制延迟预算（`replication_budget`）"""
+    await asyncio.sleep(replication_budget() * multiple)
 
 
 def is_local_address(address: str) -> bool:
@@ -268,6 +285,9 @@ class ConnectionAliveChecker:
         # 初值 True 让登录后的首个调用核一次（顺带确认副本已同步）
         self._dirty = True
         self._last_check = 0.0
+        # 已经确认过被顶号（某次核查读到过）：之后的核查都按被顶号处理、不再读。经代理的下一次读可能落到
+        # 更旧的副本，又读到 owner 是自己
+        self.kicked_seen = False
 
     def enable_notify_mode(self) -> Callable[[], None]:
         """
@@ -292,21 +312,28 @@ class ConnectionAliveChecker:
         """
         从 master 读一次本连接的 Connection 行，判断是否已被顶号（非事务、不写 last_active）。
         给收到变更通知后的主动核查、拆连接时决定断线 System 以谁的身份跑用；未登录的连接直接
-        返回 False。
+        返回 False。已经确认过被顶号的（`kicked_seen`）直接返回 True，不再读；读到被顶号就记下来。
         """
+        if self.kicked_seen:
+            return True
         if not ctx.caller:
             return False
         conn_tbl = self.conn_tbl
         conn = await conn_tbl.backend.master.get(
             conn_tbl, ctx.connection_id, RowFormat.STRUCT
         )
-        return conn is None or bool(conn.owner != ctx.caller)
+        kicked = conn is None or bool(conn.owner != ctx.caller)
+        if kicked:
+            self.kicked_seen = True
+        return kicked
 
     async def is_illegal(self, ctx: Context, ex_info: str):
         # 直接数据库检查connect数据是否是自己(可能被别人踢了)，以及要更新last activate
         conn_tbl = self.conn_tbl
         caller, conn_id = ctx.caller, ctx.connection_id
         now = time.time()
+        if caller and self.kicked_seen:
+            return True  # 已经确认过被顶号（顶号核查读到过），不再读
         if caller and self._need_check(now):
             self._dirty = False
             self._last_check = now
@@ -317,6 +344,7 @@ class ConnectionAliveChecker:
             # 所以大部分情况是servant还没有从master同步数据过来，如果有些数据库wait sync无效，
             # 这里可以考虑重试几次
             if conn is None or conn.owner != caller:
+                self.kicked_seen = True
                 err_msg = _(
                     "⚠️ [📞Endpoint] 当前连接数据已删除，可能已被踢出，将断开连接。调用：{ex_info}"
                 ).format(ex_info=ex_info)

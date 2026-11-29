@@ -436,6 +436,59 @@ async def test_kicked_closes_with_kicked(mod_runtime, caplog):
     await _wait_rows(mod_runtime, before)
 
 
+async def test_post_login_kick_recheck_runs_in_background(monkeypatch, mod_runtime):
+    """
+    登录后订上顶号通知，隔一个复制延迟预算在后台核一次：登录的回复不等它。订上通知之前就被顶号的收不到
+    通知，靠这一次以 CLOSE_KICKED 断开（设计稿 2026-11-29-lazy-connection-row §3.3）
+    """
+    release = asyncio.Event()
+    waits: list[float] = []
+
+    async def gated_wait(multiple: float = 1) -> None:
+        waits.append(multiple)
+        await release.wait()
+
+    async def always_kicked(self, ctx) -> bool:
+        return True
+
+    monkeypatch.setattr(connection, "wait_replication_budget", gated_wait)
+    client, task = await _connect(mod_runtime)
+    assert await client.call("login", 299101) == ["rsp", {"id": 299101}]
+    # 回复已经到了，核查还在后台等预算
+    assert waits == [1]
+    assert not client.conn._closed
+    # 订上通知之前就被顶号了：核查读到的是被顶号
+    monkeypatch.setattr(connection.ConnectionAliveChecker, "kicked", always_kicked)
+    release.set()
+    await _finished(task, 5)
+    assert client.conn.close_code == connection.CLOSE_KICKED
+
+
+async def test_disconnect_identity_check_waits_budget(monkeypatch, mod_runtime):
+    """
+    拆连接时、跑断线 System 之前核查是否被顶号：没记下被顶号的，先隔一个复制延迟预算再读（拆连接不赶这点
+    时间），副本落后不超过预算时就不会以用户身份跑断线 System
+    """
+    events: list[str] = []
+    kicked = connection.ConnectionAliveChecker.kicked
+
+    async def recording_wait(multiple: float = 1) -> None:
+        events.append("wait")
+
+    async def recording_kicked(self, ctx) -> bool:
+        events.append("read")
+        return await kicked(self, ctx)
+
+    monkeypatch.setattr(connection, "wait_replication_budget", recording_wait)
+    monkeypatch.setattr(connection.ConnectionAliveChecker, "kicked", recording_kicked)
+    client, task = await _connect(mod_runtime)
+    assert await client.call("login", 299102) == ["rsp", {"id": 299102}]
+    await _wait_for(lambda: "read" in events)  # 登录后的后台核查
+    client.conn.disconnect()
+    await _finished(task, 5)
+    assert events == ["wait", "read", "wait", "read"]
+
+
 async def test_setup_failure_closes_with_internal_error(monkeypatch, mod_runtime):
     """Connection 行落库之后初始化失败：CLOSE_INTERNAL_ERROR，已落库的行要删掉，断线 System 照常跑"""
 

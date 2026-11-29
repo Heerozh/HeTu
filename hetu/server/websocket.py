@@ -253,6 +253,9 @@ async def _serve_connection(
 
             async def recheck_alive():
                 try:
+                    # 隔一个复制延迟预算再读：触发这次核查的顶号刚提交，副本上可能还没有（设计稿
+                    # 2026-11-29-lazy-connection-row §3.3）
+                    await connection.wait_replication_budget()
                     kicked = await alive_checker.kicked(context)
                     if closing:
                         # 正常拆连接时自己删了本行，kicked() 读到 None 也算"被顶号"；
@@ -279,7 +282,8 @@ async def _serve_connection(
                 runtime.tasks.spawn(recheck_alive())
 
             async def watch_owner(user_id: int):
-                # 登录的那次调用返回前订上；订阅生效之前就被顶号的话收不到通知，订上后主动核一次
+                # 登录的那次调用返回前订上；订阅生效之前就被顶号的话收不到通知，订上后在后台核一次，
+                # 不拖慢登录的回复
                 assert broker is not None
                 await broker.watch_channel(
                     conn_tbl.backend.servant.index_value_channel(
@@ -287,7 +291,7 @@ async def _serve_connection(
                     ),
                     on_owner_changed,
                 )
-                await recheck_alive()
+                runtime.tasks.spawn(recheck_alive())
 
             endpoint_executor.on_elevated = watch_owner
 
@@ -594,12 +598,16 @@ async def _call_disconnect_system(
     try:
         # 被顶号的连接已经不代表这个用户：账号在新连接上，新连接的登录逻辑可能已经跑过
         # （比如把用户标成在线），再以用户身份跑断线 System 会把它覆盖掉。改以匿名身份跑，
-        # 和库里一致（顶号时本行 owner 已被改成 0）。顶号通知可能丢了、还在路上，这里从
-        # master 再核一次：刚被顶号时副本可能还是旧的。
+        # 和库里一致（顶号时本行 owner 已被改成 0）。顶号通知可能丢了、还在路上，这里再核一次；
+        # 没确认过被顶号的先隔一个复制延迟预算再读（拆连接不赶这点时间），刚被顶号时副本可能还是旧的。
         # 核查和断线 System 不在一个事务里（Connection 在自己的簇），核查之后、断线 System
         # 提交之前才被顶号的，仍会以用户身份跑
-        if context.caller and await endpoint_executor.alive_checker.kicked(context):
-            context.caller = 0
+        checker = endpoint_executor.alive_checker
+        if context.caller:
+            if not checker.kicked_seen:
+                await connection.wait_replication_budget()
+            if await checker.kicked(context):
+                context.caller = 0
         await system_caller.call(DISCONNECT_SYSTEM)
     except BaseException as e:
         err_msg = _(

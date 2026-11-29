@@ -342,6 +342,32 @@ async def test_alive_checker_kicked_by_master_read(mod_test_app, tbl_mgr, new_ct
     await executor.terminate()
 
 
+async def test_confirmed_kick_is_remembered(mod_test_app, tbl_mgr, new_ctx):
+    """看到过一次被顶号就记下来：之后的核查（kicked()、调用前的 is_illegal）都按被顶号处理，不再读。
+    经代理的下一次读可能落到更旧的副本，又读到 owner 是自己（设计稿 2026-11-29-lazy-connection-row §3.3）"""
+    from contextlib import ExitStack
+
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    ctx = executor.context
+    checker = executor.alive_checker
+    await executor.execute("login", 1)
+    executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor2.initialize("")
+    await executor2.execute("login", 1)  # 顶号
+    assert await checker.kicked(ctx) is True
+
+    with ExitStack() as stack:
+        servant_reads, master_reads = _patch_reads(
+            stack, checker.conn_tbl.backend, ctx.connection_id
+        )
+        assert await checker.kicked(ctx) is True
+        assert await checker.is_illegal(ctx, "test") is True
+        assert servant_reads() == 0 and master_reads() == 0
+    await executor2.terminate()
+    await executor.terminate()
+
+
 async def test_anonymous_calls_write_no_heartbeat(mod_test_app, tbl_mgr, new_ctx):
     """匿名连接的调用不写心跳 last_active（master 上的 HSETEX）：只有已登录连接的 last_active 有人读
     （elevate 判断旧连接是否闲置）。登录之后照常写"""
