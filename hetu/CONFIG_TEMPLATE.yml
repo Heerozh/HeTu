@@ -80,7 +80,10 @@ ENDPOINT_CALL_IDLE_TIMEOUT: !eval [ 60 * 2 ]
 # （被顶号时服务器会主动断开该连接），此间隔只在通知丢失（pubsub 缓冲溢出、节点切换）时兜底；
 # 0 表示每次调用都查
 CONNECTION_ALIVE_RECHECK_INTERVAL: 5
-# 限制每个IP可以创建多少匿名连接（提权登陆后不受此限制）
+# 限制每个 IP 同时开着多少个匿名连接（还没登录的；elevate 登录成功后不再算）。到了上限，这个 IP 的新连接在升级
+# WebSocket 之前就收到 HTTP 429（不带 Retry-After，正文 Too Many Anonymous Connections），不握手、不碰数据库，
+# 也不扣短连接额度。IPv6 按 /64 前缀算一个 IP，本机回环地址不限。每个 worker 各算一份（不碰数据库），N 个 worker 时
+# 一个 IP 实际能开 N 倍；要全局精确的限制请在网关上做。0 或不写为不限
 MAX_ANONYMOUS_CONNECTION_BY_IP: 10
 # 限制每个 IP 产生短连接的频率：活不到 SHORT_CONNECTION_SECONDS 秒就断开的连接（关服断开的、连接建立之前
 # 服务器自己出错的不算）每条从它的 IP 扣一次额度，扣完之后这个 IP 的新连接在升级 WebSocket 之前就被拒（HTTP 429，

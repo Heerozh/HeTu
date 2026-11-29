@@ -85,10 +85,15 @@ backends:
   （`INFO replication` 回 `role:master`、`connected_slaves:0`，即单机部署）时不存在复制延迟，
   这一步不等。做读写分离的代理层要把 INFO 转给 master：自己回答成"没有副本的 master"、却把读
   分给副本的话会被误判。
-- 每个登录连接还订阅 `Connection` 表 `owner == 本用户` 的索引值频道，被顶号时服务器据此主动断开它，RPC 路径上
+  连接记账也按这个预算，而且只读副本、不读 master（代理部署下发给 master 的读也可能落到副本）：被顶号的连接，
+  服务器在副本上看到它那行被打了标记才断开它，收到通知后隔约一个预算读，没看到再隔 5、25 个预算各读一次；登录被拒
+  （`kick_logged_in=False`）之前隔一个预算再读一遍；拆连接删行读不到时按它退避重试。延迟超过预算时，被顶号的连接
+  发现得更晚、偶尔会误拒一次登录，但不会把刚登录的玩家误判成被顶号。
+- 每个登录连接还订阅 `Connection` 表 `owner == 本用户` 的索引值频道，被顶号时服务器据此核实之后主动断开它，RPC 路径上
   不再每次读库；通知丢失时由 `CONNECTION_ALIVE_RECHECK_INTERVAL`（默认 5 秒）兜底重查。断开前先发
   WebSocket close 码 `4001`、原因 `kicked`，客户端可据此提示"账号已在别处登录"，并且不要自动重连（重连会重新
-  登录，把对方顶掉）。
+  登录，把对方顶掉）。要让某条连接下线（后台工具、`hetu shell`），把它那行 `Connection` 的 `owner` 改成 0，别删行：
+  删了它就再也判不出被顶号（读不到本行按副本还没同步到算）。改 `owner` 不发通知，它在下一次调用前的核查时断开。
 - 服务器断开连接时都带 close 码，客户端按码决定重不重连：`4002 rejected` 是客户端越界（非法调用、报文非法、
   超出收发频率上限等，常见于客户端比服务器新），`1011 internal error` 是服务端出错（后端连不上、System 抛异常）。
   4000-4999 段都是终态，SDK 不重连；1011 和断网（1006，不发 close 帧）退避重连。具体原因只在服务器日志里。
@@ -101,10 +106,15 @@ backends:
   IPv6 按 /64 前缀算一个 IP，本机回环地址（`127.0.0.1`、`::1` 等）不限。额度用完后，这个 IP 的新连接在升级
   WebSocket 之前就收到 HTTP `429`（带 `Retry-After`），不握手、不碰数据库。这挡的是靠断开重连刷新
   收发额度、刷数据库负载的客户端；正常玩家的长连接、NAT 后面一群人同时连、开服后大家一起重连都不扣额度。SDK 把 429
-  当作连不上：首次连接即终态，`Ready` 之后按退避重连。这个额度和 `MAX_ANONYMOUS_CONNECTION_BY_IP` 一样靠正确的
-  客户端地址（见下面"负载均衡"的 `PROXIES_COUNT`），但只在每个 worker 的内存里算：N 个 worker 时一个 IP 实际有
-  N 份。要全局精确的限速，在网关或云厂商的 WAF 上做；参考部署用的官方 Caddy 镜像不带限速，要用 xcaddy 编进
-  `caddy-ratelimit` 模块。
+  当作连不上：首次连接即终态，`Ready` 之后按退避重连。这个额度靠正确的客户端地址（见下面"负载均衡"的
+  `PROXIES_COUNT`），只在每个 worker 的内存里算：N 个 worker 时一个 IP 实际有 N 份。要全局精确的限速，在网关或
+  云厂商的 WAF 上做；参考部署用的官方 Caddy 镜像不带限速，要用 xcaddy 编进 `caddy-ratelimit` 模块。
+- **同一 IP 的匿名连接数**（`MAX_ANONYMOUS_CONNECTION_BY_IP`，模板里是 10，不写为不限）：还没登录（没成功调过
+  `elevate`）的连接，每个 IP 最多开这么多个。到了上限，这个 IP 的新连接在升级 WebSocket 之前就收到 HTTP `429`，不带
+  `Retry-After`，正文是 `Too Many Anonymous Connections`（和短连接的 429 分得开），不握手、不碰数据库，也不扣短连接
+  额度；登录成功就不再算匿名连接。和短连接限制一样：IPv6 按 /64 前缀算一个 IP、本机回环地址不限、靠正确的客户端
+  地址，而且只在每个 worker 的内存里算，N 个 worker 时一个 IP 实际能开 N 倍。没登录的连接不落库，`Connection`
+  表里只有已登录的连接。
 - **共用出口 IP**：运营商的 NAT、网吧、公司网络、同一个出口跑 CI / 自动化测试的机器，后面所有人的短连接（手机切后台
   断开、开发时反复重启客户端等）共用同一份额度，合计超过约每 worker 每 20 秒 1 次就会间歇性收到 429。服务器日志里
   某个 IP 出现"短连接太多"、这类地方的玩家偶尔连不上时，先放宽 `SHORT_CONNECTION_LIMITS_BY_IP`（调大 n 多攒几次、
@@ -303,7 +313,7 @@ ACL SETUSER hetu-dns on >口令 resetkeys ~hetu:nodes resetchannels -@all +hgeta
    提交、回复却发不出去，客户端重连后重发就会再执行一次。不能重复执行的调用（扣款、发货），让客户端带上
    单号，在 Endpoint 里用 `ctx.systems.call(..., uuid=单号)` 调声明了 `call_lock=True` 的 System 去重（见
    [高级功能](advanced.md)）；
-4. 跑断线 System、删掉 Connection 行，最多等 `GRACEFUL_SHUTDOWN_TIMEOUT`（默认 15 秒）；
+4. 跑断线 System、删掉已登录连接的 Connection 行，最多等 `GRACEFUL_SHUTDOWN_TIMEOUT`（默认 15 秒）；
 5. 停掉未来调用（FutureCalls），删掉注册表里的登记，释放 Worker ID 租约，断开后端。
 
 关服途中再来的 SIGTERM / Ctrl+C 不会打断它（例外：Windows 上单进程运行时，第二次 Ctrl+C 是强制退出）。
@@ -437,6 +447,10 @@ HeTu 自己改了索引的存储格式时也一样。比如同一个索引值下
 索引排序不对：升级 HeTu 后每张表都会报需要迁移，服务器拒绝启动，跑一次 `upgrade` 就会按新格式重建
 所有持久组件的索引（不看 `--no-rebuild-index`），不搬行数据，也不生成迁移脚本。这次升级同样不要让新旧
 版本混跑同一个库。
+
+HeTu 自己的组件改了定义时也要跑一次 `upgrade`。比如 `Connection` 表去掉了 `address` 的索引（没登录的连接不再落库
+那次改动）：升级 HeTu 后服务器报表结构需要迁移、拒绝启动，停服跑一次 `upgrade` 再开服。它是易失组件，直接按新定义
+重建，不用 `--drop-data`。之后后台工具不能再按 `address` 查询、订阅 `Connection` 表。
 
 把正在使用的单列索引改成复合索引是**破坏性变更**：之后所有不带分组值的查询都会报错，旧版客户端 SDK 订阅
 这个索引会被服务器断开（4002，SDK 视为终态、不重连），新版 SDK 带着分组值连旧服务器也一样。建议先在

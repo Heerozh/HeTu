@@ -185,9 +185,9 @@ async def on_disconnect(ctx: hetu.SystemContext):
 
 - **`permission=None`** 以保证安全。任何其他值也会生成一个同名的客户端可调用 `Endpoint`，恶意客户端可以随意触发你的“断开连接”行为。引擎本身在套接字关闭调用此钩子时会忽略权限。
 - **`ctx.caller`** 是用户 ID（如果连接已提升）或 `0`（如果它在登录前已断开连接）。请相应地进行防护。
-- **被顶号的连接以 `ctx.caller == 0` 运行钩子。** 同一账号在别的连接登录（`elevate(..., kick_logged_in=True)`）时，旧连接会被断开，它的 `on_disconnect` 按匿名连接运行：账号已经在新连接上，新连接的登录逻辑可能已经跑过（比如把用户标成在线），旧连接不能再把它标成离线。极少数情况下，旧连接恰好在账号于别处登录的同一时刻自己断开，它的钩子仍可能以用户身份运行；如果这对你很重要，就在登录时把 `ctx.connection_id` 记进用户行，钩子里比对一致后再改。
+- **被顶号的连接以 `ctx.caller == 0` 运行钩子。** 同一账号在别的连接登录（`elevate(..., kick_logged_in=True)`）时，旧连接会被断开，它的 `on_disconnect` 按匿名连接运行：账号已经在新连接上，新连接的登录逻辑可能已经跑过（比如把用户标成在线），旧连接不能再把它标成离线。极少数情况下，旧连接恰好在账号于别处登录的同一时刻自己断开，而服务器读的副本还没同步到这次顶号（落后超过复制延迟预算，见[运维](operations.md)），它的钩子仍可能以用户身份运行；如果这对你很重要，就在登录时把 `ctx.connection_id` 记进用户行，钩子里比对一致后再改。
 - 钩子在正常事务中运行，因此失败会在 `RaceCondition` 时重试。不要在此处阻塞外部服务——连接已经不存在了。
-- 触发 `on_disconnect` 是尽力而为的：如果工作器进程被杀死（`SIGKILL`、机器断电），钩子会被跳过。对于保证清理，请将此钩子与周期性 Future Call 配对，以回收过期的 `last_active` 连接。
+- 触发 `on_disconnect` 是尽力而为的：如果工作器进程被杀死（`SIGKILL`、机器断电），钩子会被跳过。对于保证清理，请将此钩子与周期性 Future Call 配对，清理你自己的数据（比如长时间没有活动、却还标着在线的玩家）。不要按 `last_active` 删 `Connection` 行：没有调用的连接不会刷新它，而行被删掉的连接再也判不出被顶号。
 
 ## 原始 `Endpoints`（多 `System` 或非数据库 RPC）
 
@@ -699,7 +699,7 @@ class GameLog(hetu.BaseComponent): ...
 
 `namespace="core"` 是唯一的例外：在启动时，集群构建器通过合成一个引用它的空全局 `System` 自动固定每个核心 `Component`。然后无论用户代码做什么，该 `Component` 都会出现在每个命名空间的表管理器中。
 
-为什么引擎需要这样：HeTu 自己的基础设施表——`Connection`（每个 websocket 的存在记录）和 `WorkerLease`（SnowflakeID 工作器 ID 池）——是通过 `tbl_mgr.get_table(Connection)` 从引擎内部直接访问的。它们从未被用户定义的 `Systems` 引用。如果没有 `core`，这些表就不会被创建，引擎也就无法跟踪连接或分配工作器 ID。
+为什么引擎需要这样：HeTu 自己的基础设施表——`Connection`（每个已登录连接的记录，登录时插入）和 `WorkerLease`（SnowflakeID 工作器 ID 池）——是通过 `tbl_mgr.get_table(Connection)` 从引擎内部直接访问的。它们从未被用户定义的 `Systems` 引用。如果没有 `core`，这些表就不会被创建，引擎也就无法跟踪连接或分配工作器 ID。
 
 对于应用程序代码，这主要是一个实现细节。合法的用户端使用场景很窄：你想让某个 `Component` 存在于数据库中，但只能通过直接后端调用（`direct_set`/`direct_get`）进行读写。如果某个常规 `System` 会触及它，那就给它一个普通的命名空间——它会被自动加载。
 
