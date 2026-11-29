@@ -696,6 +696,23 @@ volatile component, so it is simply recreated from the new definition, without
 `--drop-data`. Admin tools can no longer query or subscribe to `Connection` by
 `address` afterwards.
 
+The same change also changes how `Connection` rows are used; check your own code
+before upgrading:
+- A connection is judged kicked only when its row is seen with an `owner` other
+  than itself; a missing row is taken as "not replicated yet" and does not count.
+  Earlier versions of the Advanced guide suggested a periodic task that deletes
+  `Connection` rows whose `last_active` is stale. If you wrote one, remove it
+  before upgrading: the heartbeat is only written on calls, so a player who is
+  connected but makes no calls has a "stale" `last_active` long before leaving;
+  once that row is deleted the connection can never be detected as kicked, and
+  when the account logs in elsewhere both connections stay online. Clean up your
+  own data instead (e.g. players still marked online with no recent activity),
+  not the `Connection` rows.
+- Deleting a `Connection` row no longer kicks the connection. To take a
+  connection offline, set the `owner` of its row to 0 (see the bullet on
+  logged-in connections subscribing to the `Connection` table above for when it
+  is closed).
+
 Turning an index that is in use into a composite index is a **breaking
 change**: every query without group values fails afterwards, older client SDKs
 subscribing to that index are disconnected by the server (4002, which the SDK
