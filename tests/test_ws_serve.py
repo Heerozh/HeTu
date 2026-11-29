@@ -586,6 +586,79 @@ async def test_idle_connection_kick_found_by_backoff_rechecks(monkeypatch, mod_r
     assert waits == [*connection.KICK_RECHECK_BUDGETS, 1]
 
 
+async def test_recheck_read_error_keeps_backing_off(monkeypatch, mod_runtime):
+    """后台顶号核查某次读失败（副本抖了一下）不放弃后面几次：没有调用的连接还要靠它们发现被顶号"""
+    replied = asyncio.Event()
+    calls = {"n": 0}
+
+    async def gated_wait(multiple: float = 1) -> None:
+        await replied.wait()
+
+    async def flaky_then_kicked(self, ctx) -> bool:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ConnectionError("replica hiccup")
+        return True
+
+    monkeypatch.setattr(connection, "wait_replication_budget", gated_wait)
+    monkeypatch.setattr(connection.ConnectionAliveChecker, "kicked", flaky_then_kicked)
+    client, task = await _connect(mod_runtime)
+    assert await client.call("login", 299106) == ["rsp", {"id": 299106}]
+    replied.set()
+    await _finished(task, 5)
+    assert client.conn.close_code == connection.CLOSE_KICKED
+
+
+async def test_no_background_recheck_once_teardown_starts(monkeypatch, mod_runtime):
+    """
+    拆连接开始之后，后台顶号核查不再读库：开始拆的时候还在等的那个取消掉，退订之前又来的顶号通知也不起新的。断线
+    System 之前那次核查照常读一次
+    """
+    from hetu.data.sub import SubscriptionBroker
+
+    callbacks: list = []
+    watch = SubscriptionBroker.watch_channel
+    close = SubscriptionBroker.close
+
+    async def capturing_watch(self, channel, callback):
+        callbacks.append(callback)
+        await watch(self, channel, callback)
+
+    async def notify_then_close(self):
+        for callback in callbacks:  # 拆连接已经开始，退订之前又来了一条顶号通知
+            callback()
+        await close(self)
+
+    gate = asyncio.Event()
+    waits: list[float] = []
+    reads: list[int] = []
+    kicked = connection.ConnectionAliveChecker.kicked
+
+    async def first_wait_blocks(multiple: float = 1) -> None:
+        waits.append(multiple)
+        if len(waits) == 1:  # 登录后的后台核查卡在第一次等待上
+            await gate.wait()
+
+    async def recording_kicked(self, ctx) -> bool:
+        reads.append(1)
+        return await kicked(self, ctx)
+
+    monkeypatch.setattr(SubscriptionBroker, "watch_channel", capturing_watch)
+    monkeypatch.setattr(SubscriptionBroker, "close", notify_then_close)
+    monkeypatch.setattr(connection, "wait_replication_budget", first_wait_blocks)
+    monkeypatch.setattr(connection.ConnectionAliveChecker, "kicked", recording_kicked)
+    client, task = await _connect(mod_runtime)
+    assert await client.call("login", 299107) == ["rsp", {"id": 299107}]
+    assert waits == [1]
+    client.conn.disconnect()
+    await _finished(task, 5)
+    gate.set()  # 没取消的话，卡住的那个核查这时会接着读
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert reads == [1]  # 只有断线 System 之前那一次
+    assert waits == [1, 1]
+
+
 async def test_warns_when_own_row_never_shows_up(monkeypatch, caplog, mod_runtime):
     """
     登录之后后台核查一直读不到本连接的行（副本落后太多、主从切换丢了这次插入）：记一条警告，之后判不出它有没有

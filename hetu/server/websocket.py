@@ -265,43 +265,47 @@ async def _serve_connection(
             mark_dirty = alive_checker.enable_notify_mode()
 
             async def recheck_alive():
-                try:
-                    # 读副本，只信"看到被打了标记"：触发这次核查的顶号刚提交，副本上可能还没有，所以每次读
-                    # 之前都等几个复制延迟预算，没读到被顶号就往后再等、再读。没有调用的连接只能靠这里发现
-                    # （设计稿 2026-11-29-lazy-connection-row §3.3）
-                    for budgets in connection.KICK_RECHECK_BUDGETS:
-                        await connection.wait_replication_budget(budgets)
+                # 读副本，只信"看到被打了标记"：触发这次核查的顶号刚提交，副本上可能还没有，所以每次读之前都
+                # 等几个复制延迟预算，没读到被顶号就往后再等、再读。没有调用的连接只能靠这里发现（设计稿
+                # 2026-11-29-lazy-connection-row §3.3）
+                for budgets in connection.KICK_RECHECK_BUDGETS:
+                    await connection.wait_replication_budget(budgets)
+                    try:
                         kicked = await alive_checker.kicked(context)
-                        if closing:
-                            # 核查发起于拆连接之前、读回来时已在拆的：读到的被顶号已经记下（断线 System
-                            # 按它跑），不再断开
-                            return
-                        if kicked:
-                            close_msg = _(
-                                "⛓️ [📡WSConnect] 连接已被顶号，主动断开：{ctx}"
-                            ).format(ctx=context)
-                            replay.info(close_msg)
-                            logger.info(close_msg)
-                            # 先发带原因的 close 再断开，客户端据此提示"账号已在别处登录"
-                            close_connection(conn, connection.CLOSE_KICKED)
-                            return
-                    if not alive_checker.row_seen:
+                    except Exception as e:  # noqa: BLE001 读库失败不致命：接着等下一档再读，兜底间隔和下次调用也还会查
                         logger.warning(
-                            _(
-                                "⚠️ [📡WSConnect] 登录之后一直读不到本连接的 Connection 行（副本落后太多，"
-                                "或者主从切换丢了这次插入），之后判不出它有没有被顶号：{ctx}"
-                            ).format(ctx=context)
+                            _("⚠️ [📡WSConnect] 顶号核查读库失败：{err}").format(
+                                err=f"{type(e).__name__}:{e}"
+                            )
                         )
-                except Exception as e:  # noqa: BLE001 读库失败不致命：兜底间隔和下次调用还会再查
+                        continue
+                    if closing:
+                        # 核查发起于拆连接之前、读回来时已在拆的：读到的被顶号已经记下（断线 System 按它跑），
+                        # 不再断开
+                        return
+                    if kicked:
+                        close_msg = _(
+                            "⛓️ [📡WSConnect] 连接已被顶号，主动断开：{ctx}"
+                        ).format(ctx=context)
+                        replay.info(close_msg)
+                        logger.info(close_msg)
+                        # 先发带原因的 close 再断开，客户端据此提示"账号已在别处登录"
+                        close_connection(conn, connection.CLOSE_KICKED)
+                        return
+                if not alive_checker.row_seen:
                     logger.warning(
-                        _("⚠️ [📡WSConnect] 顶号核查读库失败：{err}").format(
-                            err=f"{type(e).__name__}:{e}"
-                        )
+                        _(
+                            "⚠️ [📡WSConnect] 登录之后一直读不到本连接的 Connection 行（副本落后太多，"
+                            "或者主从切换丢了这次插入），之后判不出它有没有被顶号：{ctx}"
+                        ).format(ctx=context)
                     )
 
             def start_recheck() -> None:
-                # 同一条连接同时只留一个后台核查：新的通知重新开始计
+                # 同一条连接同时只留一个后台核查：新的通知重新开始计。拆连接已经开始就不起了：断线 System 之前
+                # 会再核一次，开始拆的时候还在等的那个也已经取消
                 nonlocal recheck_task
+                if closing:
+                    return
                 if recheck_task is not None and not recheck_task.done():
                     recheck_task.cancel()
                 recheck_task = runtime.tasks.spawn(recheck_alive())
