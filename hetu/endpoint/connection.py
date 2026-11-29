@@ -74,8 +74,10 @@ CLOSE_REASONS = {
 class Connection(BaseComponent):
     # point_sub：顶号检测 watch 的是 "owner == 本用户" 的值频道（见 ConnectionAliveChecker）
     owner: np.int64 = property_field(0, index=True, point_sub=True)
-    # 连接地址。要放得下 IPv6：最长 39 个字符，代理头给的带方括号、内嵌 IPv4 的能到 47 个
-    address: str = property_field("", dtype="<U64", index=True)
+    # 连接地址，登录时写，给后台工具看。要放得下 IPv6：最长 39 个字符，代理头给的带方括号、内嵌 IPv4 的能到 47 个。
+    # 不建索引：没有代码按它查（匿名连接数在 worker 内存里计），去掉之后插入、删除各少维护一个索引（设计稿
+    # docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md §3.7）
+    address: str = property_field("", dtype="<U64")
     device_name: str = property_field("", dtype="<U32")  # 物理设备名
     device_id: str = property_field("", dtype="<U128")  # 设备id
     admin: str = property_field("", dtype="<U16")  # 是否是admin
