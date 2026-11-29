@@ -221,6 +221,9 @@ async def elevate(ctx: Context, user_id: int, kick_logged_in=True):
                 raise RaceCondition(_("连接数据不存在，可能是写入未同步，重试"))
                 # return False, "CONNECTION_NOT_FOUND"
             conn.owner = user_id
+            # 匿名连接不写心跳，last_active 可能还停在建连时：登录时刷新，免得刚登录就被
+            # kick_logged_in=False 的登录当成闲置的踢掉
+            conn.last_active = time.time()
             await repo.update(conn)
 
     # 如果事务成功，则设置ctx.caller (事务冲突时会跳过后面代码)
@@ -321,8 +324,9 @@ class ConnectionAliveChecker:
                 logger.warning(err_msg)
                 return True
 
-        # idle时间内只往数据库写入5次last_active，防止批量操作时频繁更新
-        if now - self.last_active_cache > (ENDPOINT_CALL_IDLE_TIMEOUT / 5):
+        # idle时间内只往数据库写入5次last_active，防止批量操作时频繁更新。只给已登录的连接写：
+        # last_active 只有 elevate 判断旧连接是否闲置时读，匿名连接写它是白占 master
+        if caller and now - self.last_active_cache > (ENDPOINT_CALL_IDLE_TIMEOUT / 5):
             await conn_tbl.direct_set(conn_id, last_active=str(now))
             self.last_active_cache = now
         return False

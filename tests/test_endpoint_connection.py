@@ -342,6 +342,51 @@ async def test_alive_checker_kicked_by_master_read(mod_test_app, tbl_mgr, new_ct
     await executor.terminate()
 
 
+async def test_anonymous_calls_write_no_heartbeat(mod_test_app, tbl_mgr, new_ctx):
+    """匿名连接的调用不写心跳 last_active（master 上的 HSETEX）：只有已登录连接的 last_active 有人读
+    （elevate 判断旧连接是否闲置）。登录之后照常写"""
+    from unittest.mock import patch
+
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    master = executor.alive_checker.conn_tbl.backend.master
+    with patch.object(master, "direct_set", wraps=master.direct_set) as direct_set:
+        for _ in range(3):
+            ok, _ = await executor.execute("report_ctx_timestamp")
+            assert ok
+        direct_set.assert_not_called()
+
+        ok, rsp = await executor.execute("login", 1)
+        assert ok and rsp.message["id"] == 1  # type: ignore[union-attr]
+        executor.alive_checker.last_active_cache = 0  # 让下一次调用到点写心跳
+        ok, _ = await executor.execute("report_ctx_timestamp")
+        assert ok
+        assert direct_set.call_count == 1
+    await executor.terminate()
+
+
+async def test_elevate_refreshes_last_active(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """登录时把 last_active 写成当时。匿名连接不写心跳，匿名停留得久的连接登录之后、第一次调用之前，
+    last_active 不能还停在很早以前，否则会被 kick_logged_in=False 的登录当成闲置的踢掉"""
+    monkeypatch.setattr(connection, "ENDPOINT_CALL_IDLE_TIMEOUT", 120)
+    executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor1.initialize("")
+    # 匿名停留了很久：行的 last_active 还是很早以前（推迟到登录时插入之后，这时还没有行，写不进去）
+    conn_tbl = executor1.alive_checker.conn_tbl
+    await conn_tbl.direct_set(executor1.context.connection_id, last_active="1.0")
+    ok, rsp = await executor1.execute("login", 1)
+    assert ok and rsp.message["id"] == 1  # type: ignore[union-attr]
+
+    executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor2.initialize("")
+    ok, rsp = await executor2.execute("login", 1, False)  # 不踢人
+    assert ok and rsp.message["id"] == 0, "刚登录的连接被当成闲置的踢掉了"  # type: ignore[union-attr]
+    await executor2.terminate()
+    await executor1.terminate()
+
+
 async def test_flood_detect(mod_test_app, tbl_mgr, caplog, new_ctx):
     connection.MAX_ANONYMOUS_CONNECTION_BY_IP = 3
 
