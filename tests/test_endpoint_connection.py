@@ -418,6 +418,71 @@ async def test_del_connection_gives_up_after_retry_window(
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
+async def test_del_connection_gives_up_when_every_commit_races(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """删行的每次提交都冲突（重试器最后一次把 RaceCondition 包成 RuntimeError）：过了窗口就算了，不往外抛"""
+    from hetu.data.backend import RaceCondition
+    from hetu.data.backend.session import Session
+
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    assert (await executor.execute("login", 92))[0]
+    conn_id = executor.context.connection_id
+    table = tbl_mgr.get_table(connection.Connection)
+    assert table is not None
+    await table.backend.wait_for_synced()
+    monkeypatch.setattr(connection, "replication_budget", lambda: 0.001)
+
+    async def always_race(self):
+        raise RaceCondition("lost the race")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Session, "commit", always_race)
+        await connection.del_connection(tbl_mgr, conn_id)  # 不抛异常
+    assert await table.backend.master.get(table, conn_id) is not None
+    await connection.del_connection(tbl_mgr, conn_id)
+    assert await table.backend.master.get(table, conn_id) is None
+
+
+async def test_first_login_does_not_read_own_row_by_id(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """第一次登录不多读：只有之前某次登录可能已经提交（行的状态不是"没有"）时，才先按 id 读一次本连接的行"""
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    reads = _lag_connection_reads(monkeypatch, executor.context.connection_id, misses=0)
+    assert (await executor.execute("login", 93))[0]
+    assert reads == []
+    monkeypatch.undo()
+    await executor.terminate()
+
+
+def test_context_internal_fields_stay_out_of_the_constructor():
+    """ctx 上引擎内部用的字段不进构造参数（docs/api 由构造签名生成），新建时都是初始值"""
+    import dataclasses
+
+    from hetu.endpoint.context import Context
+
+    # 不用 inspect.signature：它要对注解求值，而 SystemCaller 只在类型检查时才导入
+    init_of = {f.name: f.init for f in dataclasses.fields(Context)}
+    for name in ("connected_at_", "connection_row_", "stale_row_versions_"):
+        assert init_of[name] is False
+    ctx = Context(
+        caller=0,
+        connection_id=0,
+        address="",
+        group="",
+        user_data={},
+        timestamp=0,
+        request=None,
+        systems=None,  # type: ignore[arg-type]
+    )
+    assert ctx.connected_at_ == 0.0
+    assert ctx.connection_row_ is connection.ConnectionRow.NONE
+    assert ctx.stale_row_versions_ == set()
+
+
 async def test_confirmed_kick_is_remembered(mod_test_app, tbl_mgr, new_ctx):
     """看到过一次被顶号就记下来：之后的核查（kicked()、调用前的 is_illegal）都按被顶号处理，不再读。
     经代理的下一次读可能落到更旧的副本，又读到 owner 是自己（设计稿 2026-11-29-lazy-connection-row §3.3）"""
@@ -529,7 +594,7 @@ async def test_elevate_inserts_connection_row(
     assert row is not None
     assert row.owner == 31
     assert row.address == "203.0.113.10"
-    assert row.created == pytest.approx(ctx.connected_at_)
+    assert row.created == pytest.approx(ctx.connected_at_, abs=1e-3)
     assert row.created <= before_login <= row.last_active
     assert ctx.connection_row_ is connection.ConnectionRow.LOGGED_IN
 
@@ -1040,9 +1105,8 @@ async def test_elevate_refreshes_last_active(
     monkeypatch.setattr(connection, "ENDPOINT_CALL_IDLE_TIMEOUT", 120)
     executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
     await executor1.initialize("")
-    # 匿名停留了很久：行的 last_active 还是很早以前（推迟到登录时插入之后，这时还没有行，写不进去）
-    conn_tbl = executor1.alive_checker.conn_tbl
-    await conn_tbl.direct_set(executor1.context.connection_id, last_active="1.0")
+    # 匿名停留了很久：连接建立的时刻在很早以前。登录时插入的行 created 取它，last_active 不能也取它
+    executor1.context.connected_at_ = 1.0
     ok, rsp = await executor1.execute("login", 1)
     assert ok and rsp.message["id"] == 1  # type: ignore[union-attr]
 
