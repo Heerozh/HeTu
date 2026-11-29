@@ -1,8 +1,9 @@
 # 匿名连接不落库（Connection 行推迟到登录时插入）— 设计稿
 
 - 日期：2026-11-29
-- 状态：已过正确性、完整性两路独立审核（§10），待用户定 §9。来自 `2026-11-29-flood-limits-design.md` §5.3 的第三步；
-  用户另定：顺带删掉 `Connection.address` 的索引，升级要跑一次 `hetu upgrade`（§3.7）。
+- 状态：第二版，待独立审核。第一版过了正确性、完整性两路审核（§10）；之后用户定连接记账不读 master（§11），
+  改成本版。来自 `2026-11-29-flood-limits-design.md` §5.3 的第三步；用户另定：顺带删掉 `Connection.address` 的
+  索引，升级要跑一次 `hetu upgrade`（§3.7）。
 - 基线：dev `a4dba763`
 - 影响范围：`hetu/endpoint/connection.py`（`elevate`、`ConnectionAliveChecker`、`del_connection`，删
   `new_connection` / `TooManyAnonymousConnections` / `MAX_ANONYMOUS_CONNECTION_BY_IP` 占位）、
@@ -10,10 +11,10 @@
   `initialized` / `execute` 里登录成功的分支）、`hetu/server/admission.py`（匿名连接计数）、`hetu/server/runtime.py`、
   `hetu/server/config.py`、`hetu/server/websocket.py`、`hetu/server/adapters/aiohttp_app.py`、`hetu/cli/start.py`、
   `hetu/data/backend/__init__.py`（`wait_for_synced` 的说明）、`hetu/CONFIG_TEMPLATE.yml`、运维 / 进阶文档（zh / en）、
-  `tests/test_arch_master_reads.py` 的理由、测试（§6）。
+  `tests/test_arch_master_reads.py`（删掉 `endpoint/connection.py` 那一条）、测试（§6）。
 - **不改**：线协议与客户端 SDK；close 码；`MAX_ANONYMOUS_CONNECTION_BY_IP` 的名字、不写时按 0（不限）、模板里的 10；
-  顶号检测与顶号通知（`owner` 索引值频道）；被顶号的连接以 `ctx.caller == 0` 跑断线 System；关服时拆连接的先后；
-  `Sandbox.call` / `hetu call` 的用法；SDK 探活的契约（表名 `Connection`、ADMIN 权限，
+  顶号通知（`owner` 索引值频道）与顶号时把旧行 owner 改成 0；被顶号的连接以 `ctx.caller == 0` 跑断线 System；关服
+  时拆连接的先后；`Sandbox.call` / `hetu call` 的用法；SDK 探活的契约（表名 `Connection`、ADMIN 权限，
   `tests/test_sdk_probe_contract.py`）。
 
 ## 1. 背景
@@ -27,8 +28,8 @@ flood-limits §1.3 的实测（一主一从，Redis `MONITOR`），加上读代�
 - 匿名连接调用 Endpoint：`ConnectionAliveChecker.is_illegal` 不分登录与否都写心跳 `last_active`（`direct_set`，
   master 上的 `HSETEX FXX`），第一次调用就写，之后每 `ENDPOINT_CALL_IDLE_TIMEOUT / 5`（默认 24）秒一次。§1.3 的实测
   没有调用，没数到它。
-- 登录再断：另加 `elevate` 的一次提交（PUBLISH 给 `owner == 用户` 的值频道，顶号通知要用）、心跳写、两次 master 上
-  的 HGETALL（登录后、断开时各核一次是否被顶号）。
+- 登录再断：另加 `elevate` 的一次提交（PUBLISH 给 `owner == 用户` 的值频道，顶号通知要用）、心跳写、最多两次 master
+  上的 HGETALL（登录后、断开时各核一次是否被顶号）。
 - 每个新连接要等 0.36–0.66 秒才开始处理第一条消息：`wait_for_synced` 等的是调用那一刻 master 上的全部写入同步到
   所有副本（按 `master_repl_offset` 比，不只是本连接那一行），副本大约每秒才向 master 报一次复制偏移。只要 master
   下面挂着副本就要等，`servants` 留空也一样。
@@ -51,22 +52,54 @@ Connection 行没有 TTL，也没有清理任务（`connection.py` 里的 todo�
 worker 被硬杀、崩溃时留下的行，以及顶号时被改成 owner=0 的行，都一直算作那个地址的匿名连接；攒够
 `MAX_ANONYMOUS_CONNECTION_BY_IP` 条，同一出口的客户端就再也连不上（`websocket.py` 初始化那段注释说的就是这个）。
 
+### 1.4 推荐部署下"读 master"不一定读到主节点，现在就有误判顶号的窗口
+
+推荐部署走 Redis 代理层：`servants` 留空，`master` 指向代理，读写分离由代理做（配置模板 `servants` 那段）。这时
+HeTu 发给 master 的读也经代理，可能被分给副本，HeTu 没有办法保证读到主节点。
+
+现在的代码在这种部署下有一个窗口：
+
+1. 建连时插入匿名行（owner=0），等副本同步；
+2. 登录：elevate 的事务在主节点把本行 owner 从 0 改成用户，提交成功；
+3. 这次调用返回之前，服务器订上 `owner == 用户` 的顶号通知，订上后马上核一次是否被顶号（`kicked()`，代码里写的是
+   读 master，代理部署下被分给某个副本）；
+4. 那个副本还没同步到第 2 步，读到 owner 还是 0，判成被顶号，以 4001 断开；SDK 把 4001 当终态，提示"账号已在
+   别处登录"，不重连。
+
+第 3 步离第 2 步只隔一次订阅的往返，和复制延迟是同一个量级。登录后第一次调用前的核查（读副本）也是同样的判法，
+只是隔一次客户端往返，碰上的机会小一些。根子在判定规则："读不到、或者 owner 不是自己"就算被顶号，把"副本还没
+同步到"和"真被顶号了"当成了一回事。
+
 ## 2. 目标与非目标
 
 目标：
 
 1. 未登录的连接，连接本身的记账（建连、调用、断开）不发任何 master 命令。
-2. 登录的连接少一次提交；所有连接建连都不再等副本同步。
-3. 漏掉的行不再影响别人连接；崩溃留下的旧行在该用户下次登录时清掉。
-4. 顶号检测、顶号通知、断线 System 的身份、关服时拆连接的先后都不变。
+2. 登录的连接少一次提交、不读 master；所有连接建连都不再等副本同步。
+3. 漏掉的行不再影响别人连接。
+4. 正确性不靠读 master：servants、代理、单机三种部署走同一套逻辑，没有按拓扑切换的分支；修掉 §1.4 的窗口。
+5. 顶号通知、断线 System 的身份规则、关服时拆连接的先后都不变。被顶号的连接被发现得晚一点可以接受（用户定）。
 
 非目标：
 
 - 匿名客户端调用登录、会写库的 System，照样读写 master，这由收发频率上限管。
 - 全局精确的匿名连接数：要么写 master，要么在网关上做（同 flood-limits §5.2）。
-- `last_active` 超时的行定时清理（todo 照旧）。
+- `last_active` 超时、崩溃留下的行定时清理（todo 照旧）。
 
 ## 3. 设计
+
+### 3.0 一致性规则
+
+连接记账里所有的读都走副本（`master_or_servant` / `servant`，代理部署下就是代理），不读 master。对错只靠两样，
+三种部署下都成立：
+
+1. **提交时的乐观锁**：commit 的 Lua 总在主节点执行（代理必须把 EVALSHA 发给主节点，否则写都写不进去），基于旧
+   数据的事务提交时失败重试。
+2. **副本读只信正面证据**：副本上看到的东西一定在主节点上发生过；没看到的（读不到行、读到的行在主节点上可能已经
+   变了），隔一个复制延迟预算再确认。预算用订阅尾随重读的同一个：`1 / MQClient.UPDATE_FREQUENCY`（默认 10，即
+   100 ms），运维文档已经要求复制延迟远低于它。
+
+复制延迟超过预算时，下面这些地方只会变慢，或者有界地出错、能自愈，见 §8。
 
 ### 3.1 建连不碰库
 
@@ -80,9 +113,9 @@ worker 被硬杀、崩溃时留下的行，以及顶号时被改成 owner=0 的�
 ctx 上加两个内部字段：连接建立的时刻（§3.2 的 `created` 用），和"本连接的 Connection 行可能已落库"的标记（§3.4）。
 都用 `field(init=False, repr=False, compare=False)`，不出现在 `Context` 的构造签名里（`docs/api` 由它生成）。
 
-### 3.2 登录时插入，顶号删旧行
+### 3.2 登录时插入，顶号照旧打标记
 
-`elevate` 的事务改成：
+`elevate` 的事务改成（读都走副本）：
 
 ```
 already = get(owner=user_id)
@@ -91,9 +124,9 @@ if already 是本连接自己的行（already.id == ctx.connection_id）:
 else:
     if already:
         if kick_logged_in or 闲置超过 ENDPOINT_CALL_IDLE_TIMEOUT:
-            delete(already.id)                    # 原来是把 owner 改成 0
-        elif 这一遍不是 only_master 读的:
-            换一个 only_master 的事务，从头再来一遍  # 副本上可能还留着刚删掉的旧行
+            already.owner = 0; update(already)    # 顶号：打标记，同现在
+        elif 这是第一遍:
+            隔一个复制延迟预算，从头再来一遍         # 副本上可能还留着刚删掉的旧行
         else:
             返回 USER_ALREADY_LOGGED_IN
     insert(id=ctx.connection_id, owner=user_id, address=ctx.address,
@@ -102,74 +135,81 @@ else:
 ```
 
 - **通知照旧**：插入是"行进入 `owner == user_id`"，commit 照旧发这个值频道（`redis_model.py` 登记"进入"的那段：
-  insert 的值、update 后的新值），被顶的旧连接照样收到通知；删旧行是"离开"，不发。审核时实测"删 A、插 B"的提交
-  里带着 `owner == 用户` 的频道。
+  insert 的值、update 后的新值），被顶的旧连接照样收到通知。旧行打标记是"进入 `owner == 0`"，同现在一样多发一条
+  没人订的 PUBLISH，只在顶号时有。
 - **原来"读不到本连接的行就抛 RaceCondition 重试"那条路径没了**（行还没同步到副本时按 0.1、0.2、0.4 秒……退避）。
 - **同一用户两处同时登录**：两边都读空时，后提交的报区间变了（Range changed）；都读到旧行时报版本不符；重试时看到
-  前一个的行、把它删掉（审核时在 SQLite 上实测过，同现在，现在是改 owner）。
-- **被拒之前回 master 确认**：建连时的 `wait_for_synced` 是一道全局屏障，顺带保证了"上一个会话断开时删掉的行，
-  新连接登录时副本上一定已经没有了"。去掉之后，`kick_logged_in=False` 时玩家正常退出又马上重开，`get(owner)`
-  可能在落后的副本上读到刚删掉的旧行，`last_active` 还很新，就会误回 `USER_ALREADY_LOGGED_IN`；这一遍只读、不提交，
-  读到的旧行也不会被校验（`Session.commit` 里的 `if self._idmap.is_dirty`）。所以要拒之前换 `only_master` 再读一次。
-  踢人的那条路不用：删一行已经不在的行，提交时版本不符，重试时副本多半已经追上了。
+  前一个的行、给它打标记（第一版审核时在 SQLite 上实测过，同现在）。
+- **被拒之前隔一个预算再读一遍**：建连时的 `wait_for_synced` 是一道全局屏障，顺带保证了"上一个会话断开时删掉的行，
+  新连接登录时副本上一定已经没有了"。去掉之后，`kick_logged_in=False` 时玩家正常退出又马上重开，`get(owner)` 可能在
+  落后的副本上读到刚删掉的旧行，`last_active` 还很新，就会误回 `USER_ALREADY_LOGGED_IN`；这一遍只读、不提交，读到的
+  旧行也不会被校验（`Session.commit` 里的 `if self._idmap.is_dirty`）。所以第一遍要拒的话，隔一个预算从头再来一遍，
+  第二遍还在才拒。踢人的那条路不用：给一行已经不在、或已经变了的行打标记，提交时版本不符，退避重试。
 - **本连接自己的行**：提交的 Lua 已经执行、但回复丢了或超时，抛的不是 RaceCondition，异常原样往外抛
   （`RetryAttempt.__aexit__`），`ctx.caller` 还是 0。通常连接会因此以 1011 断开、拆连接时按标记删行；但 DEBUG 模式下
   Endpoint 抛异常不断连接（`receiver.py` 回 `err` 帧），用户代码也可能吞掉异常，这条连接就会再登录一次，读到的
-  "已登录的旧连接"就是自己。不特殊处理的话，同一事务里先删 X 再插 X，`repo.insert` 抛 ValueError（`repo.py`：
-  "已在本事务中删除，不能再用同一个 id insert"），之后每次登录都失败。
-- **删旧行而不是改 owner=0**：读这一行的地方都把"读不到"和"owner 不对"一样当被顶号（`kicked()` 返回
-  `conn is None or conn.owner != ctx.caller`，`is_illegal` 同）；被顶连接的心跳是 `direct_set`（`HSETEX FXX`，SQLite
-  只改已有的行），行不存在时什么都不写，不会把行写回来；它拆连接时也不会再删（§3.4）。好处：崩溃留下的旧行在该
-  用户下次登录时就删掉；顶号那次少一条没人订的 PUBLISH（改成 owner=0 是"进入 `owner == 0`"）。
+  "已登录的旧连接"就是自己。不特殊处理的话，同一事务里先给自己打上被顶号的标记、再插同一个 id，`repo.insert` 会因为
+  这个 id 已经在本事务里而断言失败，之后每次登录都失败。副本还没同步到自己那一行时，会再插一次同一个 id，主键冲突报 `UniqueViolation`（不重试），这次登录失败；副本追上
+  之后再登录就走上面的分支。只在"DEBUG 或吞异常 + 回复丢失 + 副本滞后"同时出现时才有，接受。
+- **顶号照旧打标记，不删旧行**：判被顶号要能区分"副本还没同步到本连接刚插入的行"（读不到）和"真被顶号"（读到
+  owner 不是自己，§3.3）；删旧行的话两者都是读不到。崩溃留下的旧行因此不会在下次登录时删掉，而是被打上 owner=0
+  留着（同现在）；它们已经不影响匿名计数（§3.5），只占空间，以后由定时任务清理（现有 todo）。第一版的"顶号删旧行"
+  撤回（§11）。
 - **`created` 保持"连接建立的时刻"**：`initialize` 记在 ctx 上，elevate 取用。仓库里没有读 `created` 的代码，改成
   登录时刻能省掉一个字段（§9）。
 
-### 3.3 去掉 wait_for_synced，副本上读不到回 master 核
+### 3.3 判被顶号只信正面证据
 
-以前有几处靠建连时等过副本同步：
+**规则**：读到本行、而且 owner 不是自己（被打了标记），才算被顶号；读不到就当副本还没同步到本连接刚插入的行（或者
+本连接正在拆、刚删掉），算没被顶号。本连接的行只会被三件事改动：登录时插入（owner 是自己）、被别处登录打标记
+（owner 改成 0）、自己拆连接时删掉；心跳只写 `last_active`。所以"看到 owner 不是自己"一定是真被顶号，副本落后只会
+让发现晚一点，不会把刚登录的人误判成被顶号，§1.4 的窗口没了。
 
-1. `is_illegal`（已登录连接调用前的核查）：副本上读本行，读不到或 owner 不对就判被顶号。改为：副本上对得上直接
-   放行；对不上调 `kicked()` 从 master 核一次，以它为准。刚登录、副本还没同步到的那几毫秒走 master；真被顶号的，
-   master 上也对不上。这也修掉了现有的一个窗口：配了 servants 时，登录后第一次调用可能读到 owner 还是 0 的副本，
-   被误判为顶号、以 4001 断开（SDK 视为终态）。
-2. `elevate` 读本连接的行：没了；被拒之前回 master 确认（§3.2）。
-3. `del_connection`（拆连接删行）：在事务里读本行再删，读走 `master_or_servant`。以前副本上至少有这一行的旧版本，
-   乐观锁会重试到读到新版本；改后刚登录就断开的连接，副本上可能还没有这一行，读到空就不删，而 Session 没有写入时
-   根本不提交，这次读空也就不会被校验，行就漏了。改为：读不到时开一个 `only_master` 的事务再读一次、再删。
+**读都走副本**：`is_illegal`（调用前的核查）照旧读副本，只改规则；`kicked()` 从读 master 改成读副本。
+`tests/test_arch_master_reads.py` 清单里 `endpoint/connection.py` 那一条删掉，以后这个文件里不该再有读 master 的地方。
 
-代价：副本落后于刚完成的登录时多读 master。正常情况下副本只落后毫秒级，基本走不到这一步；副本坏了时，新登录的
-连接每次核查都落到 master（通知模式下是收到通知、或每 `CONNECTION_ALIVE_RECHECK_INTERVAL` 秒一次）。
-`tests/test_arch_master_reads.py` 的清单已经放行 `endpoint/connection.py` 的 `get`（`kicked()`），理由里补上这几处；
-`only_master` 事务的读扫描看不到（见该文件开头的说明），也在理由里写明。
+**核查的时机**：
 
-建连不再是全局屏障，别的地方的影响见 §8：只读的 System、订阅在副本滞后尖峰时，可能看不到上一个会话最后写的数据。
+- 登录后订上顶号通知，隔一个预算在后台核一次，不拖慢登录的回复。订上之前就被顶号的收不到通知，要靠这一次；隔
+  预算是为了让那次顶号的标记同步到副本。
+- 收到顶号通知：置脏标记（下次调用前必查，同现在），并隔一个预算在后台核一次。
+- 调用前：通知模式下脏标记或每 `CONNECTION_ALIVE_RECHECK_INTERVAL` 秒一次，同现在。没有调用的连接靠前两条。
+
+**已经看到过被顶号的，记下来**：之后的核查、拆连接时断线 System 用谁的身份跑，都直接按被顶号处理，不再读。经代理
+的下一次读可能落到更旧的副本，又读到 owner 是自己。
+
+**断线 System 之前那次核查**：没记下被顶号的照旧读一次（副本）。副本落后时，刚被顶号的连接可能以用户身份跑断线
+System：这是文档里已经写了的竞态（被顶号的同时自己断开），窗口从几毫秒变成复制延迟那么长；代理部署下现在其实就
+是这样。
 
 ### 3.4 拆连接时删行
 
 `ctx.caller` 是 elevate 提交成功之后才设的（提交成功和设 caller 之间没有 await，所以 caller 非 0 就说明行已经
 插入）；提交途中被取消时行可能已经落库，所以另记一个标记："本连接的 Connection 行可能已落库"。elevate 在事务里
 暂存了 insert 之后、提交之前把它置真（同一个同步段里，中间没有 await），**之后不再置假**。在暂存 insert 之前就
-失败的登录（参数类型错在读的时候就抛了、被拒）不置真：否则匿名客户端发一个参数错的登录，就能让拆连接去读 master。
+失败的登录（参数类型错在读的时候就抛了、被拒）不置真：否则匿名客户端发一个参数错的登录，就能让拆连接去读库。
 
-`terminate()` 只在标记为真时删行（§3.3 第 3 条），否则什么都不做。另外，已经从 master 读到本行不在的（`kicked()`
-读到 None：顶号核查、断线 System 之前的那次核查），拆连接时也不再删。
+`terminate()` 只在标记为真时删行，否则什么都不做。`del_connection` 读副本、按版本删：
+
+- 读到了就删；版本不符照旧重试。被顶号的连接，行还在（owner=0），照常删掉。
+- 读不到：不管是行应该在（`ctx.caller` 非 0），还是不确定在不在（提交途中被取消、提交抛了异常），都按副本还没同步
+  到处理，像 elevate 现在处理"读不到本连接的行"那样按 RaceCondition 退避重试。重试窗口（`retry` 默认 5 次，约 1.5
+  秒）过了还读不到：行应该在的记一条警告（这一行漏了），不确定的当作没插入。
 
 | 情形 | 标记 | `ctx.caller` | 库里的行 | 拆连接时 |
 | --- | --- | --- | --- | --- |
 | 一直没登录；登录在暂存 insert 之前就失败 | 假 | 0 | 没有 | 不碰库 |
-| 已登录 | 真 | 用户 | 有 | 删掉（副本读不到回 master） |
-| 已登录、之后被顶号，已从 master 读到本行不在 | 真 | 用户 | 已被新连接删掉 | 不删 |
-| 已登录、之后被顶号，没核查过 | 真 | 用户 | 已被新连接删掉 | 副本、master 都读不到，不删 |
-| 提交途中被取消，或提交抛了异常 | 真 | 0 | 不确定 | 读到就删 |
+| 已登录 | 真 | 用户 | 有 | 删掉（副本读不到就退避重试） |
+| 已登录、之后被顶号 | 真 | 用户 | 有（owner=0） | 删掉 |
+| 提交途中被取消，或提交抛了异常 | 真 | 0 | 不确定 | 重试窗口内读到就删 |
 
 拆连接的顺序不变：停收发协程（等接收协程里在途的 elevate 收尾）→ 退订 → 断线 System（只给走完 initialize 的
 连接跑）→ 删行。
 
-残余竞态：登录的提交已经发出、还没收到回复时被取消，拆连接回 master 的那次读可能先于这次提交到达 master。没有订阅、
-断线 System 也不读库时，两者之间只隔一次副本往返，提交所在的 TCP 段丢包重传（RTO 至少 200 ms）就够让回读先到，
-所以是"罕见"而不是"碰不到"；SQLite 上不会发生（master 客户端单线程、按顺序执行）。碰上了，漏下的是一行 owner 为
-该用户的行，他下次登录时按顶号或闲置超时删掉（`kick_logged_in=False` 时最多挡 `ENDPOINT_CALL_IDLE_TIMEOUT` 秒）。
-现在 initialize 被取消时也有同样的窗口，只是 `wait_for_synced` 把它拉长了。不为它加"等在途的 elevate 跑完"，见 §5。
+残余竞态：登录的提交已经发出、还没收到回复时被取消，这次提交要在重试窗口（约 1.5 秒）之内到达主节点、再同步到
+副本，才会被删掉；超出窗口（比如提交所在的 TCP 段丢包重传、副本卡住）就漏下一行 owner 为该用户的行。漏下的行在该
+用户下次登录时被打标记（`kick_logged_in=False` 时最多挡 `ENDPOINT_CALL_IDLE_TIMEOUT` 秒），之后和崩溃留下的行一样
+占着空间。SQLite 上不会发生（master 客户端单线程、按顺序执行）。不为它加"等在途的 elevate 跑完"，见 §5。
 
 ### 3.5 匿名连接数在 worker 内存里计
 
@@ -226,7 +266,7 @@ else:
 
 发版说明要写（仓库里没有 CHANGELOG，写在 GitHub Release 和 dev → main 发版 PR 的描述里）：升级要停服跑
 `hetu upgrade`；后台工具按 `address` 查询、订阅 Connection 表会因为索引没了而报错；Connection 表里只剩已登录的
-连接；`MAX_ANONYMOUS_CONNECTION_BY_IP` 改成每个 worker 一份。
+连接；`MAX_ANONYMOUS_CONNECTION_BY_IP` 改成每个 worker 一份；被顶号的连接要隔约一个复制延迟预算才断开。
 
 ### 3.8 文档与注释
 
@@ -236,15 +276,18 @@ else:
   - "按 IP 限短连接"那一条后面加一条"同一 IP 的匿名连接数"（现在没有专门讲它的段落）；
   - "按 IP 限短连接"那一条里"和 `MAX_ANONYMOUS_CONNECTION_BY_IP` 一样靠正确的客户端地址，但只在每个 worker 的内存里
     算"的对比改后不成立，改写；
+  - "复制延迟预算"那一条：顶号的发现、登录被拒之前的重读、拆连接删行也按这个预算；"每个登录连接还订阅 Connection
+    表……被顶号时服务器据此主动断开它"那一条补上"隔一个预算核实之后"；
   - 关服步骤里"跑断线 System、删掉 Connection 行"改成"删掉已登录连接的 Connection 行"；
-  - 升级说明放在"HeTu 自己改了索引的存储格式时也一样"那一段旁边（§3.7）；
-  - 部署那一节写明前提：servants 留空、经代理连 Redis 时，代理要把读写都发到主节点（§8）。
-- 进阶文档（zh / en）：`Connection` 从"每个 websocket 的存在记录"改成"每个已登录连接的记录"；`on_disconnect`
-  "尽力而为、要配周期清理 `last_active` 超时的连接"那一条补一句：漏下的行会在该用户下次登录时清掉。
+  - 升级说明放在"HeTu 自己改了索引的存储格式时也一样"那一段旁边（§3.7）。
+- 进阶文档（zh / en）：`Connection` 从"每个 websocket 的存在记录"改成"每个已登录连接的记录"；被顶号的连接以
+  `ctx.caller == 0` 跑 `on_disconnect` 那一条里的竞态说明，窗口改成"复制延迟那么长"。
 - 代码注释与 docstring：
-  - `connection.py`：`elevate`（公开 API，按约定中英双语）、`ConnectionAliveChecker` 的说明（顶号是删旧行、插新行）、
-    `_dirty` 初值那条"顺带确认副本已同步"；
-  - `websocket.py`：初始化、顶号、`_call_disconnect_system` 那几段；
+  - `connection.py`：`elevate`（公开 API，按约定中英双语）、`ConnectionAliveChecker`（"只做非事务的单 key 读写
+    （`servant_get` / `master.get` / `direct_set`）"里去掉 `master.get`；判定规则）、`kicked()`（读副本）、`_dirty`
+    初值那条"顺带确认副本已同步"；
+  - `websocket.py`：初始化、顶号核查、`_call_disconnect_system` 那几段（"刚被顶号时副本可能还是旧的，这里从 master
+    再核一次"改掉）；
   - `runtime.py`：`live_connections` 的注释（"Connection 行已落库的连接协程"）；
   - `data/backend/__init__.py`：`wait_for_synced` 的说明里"比如创建新用户连接"。
 
@@ -254,33 +297,38 @@ else:
 | --- | --- | --- |
 | 匿名连上就断 | 2 次提交（含 1 条 PUBLISH）、5–6 次 INFO、1 次计数读 | 不碰 master |
 | 匿名连接调用 Endpoint | 第一次起每 24 秒写一次心跳 | 不写 |
-| 登录再断 | 3 次提交、5–6 次 INFO、心跳写、2 次 master 读 | 2 次提交、2 次 master 读，登录后第一次调用不写心跳 |
-| 被顶号的连接拆连接 | 删行（读一次） | 已从 master 读到本行不在的不再删 |
-| 顶号 | 旧行改 owner=0（多 1 条 PUBLISH） | 删旧行 |
-| 登录被拒（`kick_logged_in=False`） | 读副本 | 另加一次 master 读 |
+| 登录再断 | 3 次提交、5–6 次 INFO、心跳写、最多 2 次 master 读 | 2 次提交，不读 master；登录后第一次调用不写心跳 |
+| 发现被顶号 | 收到通知马上读 master | 隔一个预算（约 100 ms）读副本 |
+| 登录被拒（`kick_logged_in=False`） | 读一次副本 | 隔一个预算再读一次副本，多等约 100 ms |
 | 建连到处理第一条消息 | master 下挂着副本时多等 0.36–0.66 秒 | 不等 |
 
-"2 次 master 读"是登录后订顶号通知时核一次、拆连接时跑断线 System 之前核一次，后者只在定义了断线 System 时才有；
-副本落后于登录时，`is_illegal`、删行另有回 master 的读（§3.3）。
+副本落后于登录时，拆连接删行另有退避重试（§3.4），都读副本。
 
 实现之后用 `MONITOR` 复测（同 flood-limits §1.3 的方法），把实测数补进本节。
 
 ## 5. 不做的事，以及理由
 
+- **回 master 读**（第一版的做法）：代理部署下发给 master 的读也经代理、可能落到副本，挡不住副本滞后；要求代理把
+  读发给主节点又违背读写分离（§11）。
+- **用 Lua 做强一致读**（EVALSHA 总在主节点执行，经代理也一样）：能读到最新值，但要耗 master；这里正面证据加预算
+  就够了。
+- **顶号删旧行**（第一版的做法）：§3.2。
 - **全局的匿名连接数**：要写 master（正是要省的），或者各 worker 共享内存（supervisor 起的是独立进程，跨节点也
   不管用）。要全局精确的限制在网关上做。
 - **按 worker 数折算上限**、**和短连接的表合成一张**：见 §3.5。
 - **等在途的 elevate 跑完再删行**：要 shield 登录事务、在 ctx 上挂任务、拆连接时先等它跑完再跑断线 System，还要
-  处理任务跑完时 `ctx.caller` 变了的情况。为一个罕见、碰上了也能自愈的窗口（§3.4），不值。
+  处理任务跑完时 `ctx.caller` 变了的情况。为一个罕见、碰上了也有界的窗口（§3.4），不值。
 - **匿名连接异步落库、批量落库**：命令数省不下来，计数照样要读库。
 - **区分"后端故障引起的 1011"免记短连接**：见 §8。
 - **保留建连时的全局同步屏障**：每个连接 0.36–0.66 秒、5–6 次 INFO，正是要省的；它顺带挡住的情况见 §3.2、§8。
 
 ## 6. 测试计划
 
-TDD 时 `HETU_TEST_BACKENDS=redis` 或 `sqlite`，推送前全量。每条写明落在 §7 的哪一步。
+TDD 时 `HETU_TEST_BACKENDS=redis` 或 `sqlite`，推送前全量。每条写明落在 §7 的哪一步。副本滞后用桩模拟：包一层
+servant 客户端的读，按次数（前几次给旧值 / 给空）或按事件循环的时刻决定返回什么；复制延迟预算在测试里调小
+（`MQClient.UPDATE_FREQUENCY` 调大）。等效果用轮询加超时，不靠 sleep 排先后。
 
-单元（第 6 步）：
+单元（第 5 步）：
 
 - `AnonymousConnectionLimiter`：到上限给 None；释放之后放行；`release()` 重复调用只减一次；上下文管理器退出时释放；
   归零的 IP 从计数表里删掉；IPv6 同一 /64 共用、IPv4 映射按 IPv4；回环地址、上限为 0 不限；警告同一 IP 10 分钟一条
@@ -289,41 +337,45 @@ TDD 时 `HETU_TEST_BACKENDS=redis` 或 `sqlite`，推送前全量。每条写明
 
 Endpoint 层（`tests/test_endpoint_connection.py`，executor + tbl_mgr）：
 
-- 第 2 步：原有三个顶号用例（`test_connect_kick` / `test_connect_not_kick` / `test_connect_kick_timeout`）照旧要过，
-  另加断言旧行已删、新行在。
-- 第 3 步：`is_illegal` 副本读不到 / owner 不对、master 上对得上 → 不判被顶号；两边都对不上 → 判被顶号（用桩模拟
-  副本滞后）。
-- 第 4 步：`del_connection` 副本读不到 → `only_master` 再读、删掉；哪里都没有 → 不提交。已从 master 读到本行不在的
-  连接，terminate 不读库。
-- 第 5 步：匿名连接的调用不写心跳。
-- 第 6 步：删掉按库计数的三个用例（`test_flood_detect`、`test_flood_detect_exact_limit_and_ipv6`、
+- 第 2 步：匿名连接的调用不写心跳。
+- 第 3 步：第一次看到被顶号之后，副本桩再给 owner 是自己的行，断线 System 前的核查仍判被顶号、不再读。
+- 第 4 步：`del_connection` 副本前几次读不到（桩）→ 退避重试后删掉；一直读不到 → 窗口过后放弃，不读 master；行应该
+  在的记警告。
+- 第 5 步：删掉按库计数的三个用例（`test_flood_detect`、`test_flood_detect_exact_limit_and_ipv6`、
   `test_flood_detect_same_ip_concurrent_no_race`）和 `test_future_call_bypass_flood_detect`，由上面的单元用例代替。
-- 第 7 步：
+- 第 6 步：
   - initialize 不调后端：包上 master / servant 的读写方法计数，全是 0；匿名 executor 的调用、terminate 也是 0。
   - elevate 插入的行：owner、address、created（连接建立的时刻）、last_active；登录后第一次调用不写心跳，之后按
     IDLE/5 写。
+  - 判定规则：副本读不到本行 → 不算被顶号；读到 owner=0 → 被顶号；读到 owner 是自己 → 没被顶。`kicked()` 不读
+    master。原有三个顶号用例（`test_connect_kick` / `test_connect_not_kick` / `test_connect_kick_timeout`）照旧要过，
+    另加断言旧行 owner=0、新行在。
   - 参数类型错的登录：不置标记，terminate 不读库。
-  - `kick_logged_in=False`：真有人登录着 → 被拒、不插行；副本上留着已删的旧行（桩）→ 回 master 确认后登录成功。
-  - 本连接自己的行：让提交执行之后抛异常（包一层 commit），再登录一次成功、没有 ValueError，标记仍为真，terminate
+  - `kick_logged_in=False`：真有人登录着 → 重读一遍后仍被拒、不插行；副本桩第一遍给一行已删的旧行、第二遍给空 →
+    登录成功。
+  - 本连接自己的行：让提交执行之后抛异常（包一层 commit），再登录一次成功，不会给自己打标记，标记仍为真，terminate
     删掉这一行。
 
 连接层（`tests/test_ws_serve.py`，假连接 + 真 runtime）：
 
-- 第 6 步：`mod_runtime` 夹具里 `mp.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 0)` 跟着占位一起删（不删
+- 第 3 步：登录的回复不等顶号核查；订上通知之前就被顶号的（副本桩在预算之后才给出 owner=0），隔一个预算后以 4001
+  断开；收到通知之后同样。
+- 第 5 步：`mod_runtime` 夹具里 `mp.setattr(connection, "MAX_ANONYMOUS_CONNECTION_BY_IP", 0)` 跟着占位一起删（不删
   的话整个文件在夹具阶段就 AttributeError）；`test_anonymous_limit_rejection_does_no_cleanup_work`、
   `test_anonymous_limit_rejection_is_not_charged` 挪到适配层（下面）；登录释放名额：上限 1 时第一条连接登录之后第二条
   能连上，不登录时第二条被拒；非通知模式（配一个不排第一、名叫 "default" 的后端）下登录也释放。
-- 第 7 步：
+- 第 6 步：
   - 匿名连接握手、调用、断开，master 上一条命令都没有（提交、`direct_set`、`is_synced`、读）。
+  - 登录、调用、断开（含被顶号的那条），master 上一条读都没有：`master_weight: 0` 下是确定的，不用等同步。放在这个
+    文件里（假连接 `FakeWsConnection` 在这里），或者把假连接挪进 `tests/fixtures`；`tests/test_master_read_budget.py`
+    那边同步加一条。
+  - 刚登录、副本还读不到本行（桩）：不判被顶号，调用照常。
   - `test_cancel_during_initialize_still_deletes_connection_row` 改成"登录的提交途中被取消"：提交已执行的，行被删掉、
     断线 System 以 `caller == 0` 跑；没执行的，库里没有行。
   - 匿名连接断言"Connection 行删掉"的用例（收发超限、发送出错等）改成"全程没有行"，否则恒为真；
     `test_setup_failure_closes_with_internal_error` 的说明改掉（初始化失败时已经没有行了），断线 System 照常跑。
-  - master 预算：匿名连接整个生命周期 master 读 0 次（确定）；登录连接先 `wait_for_synced()` 再数，或给副本打桩，
-    否则回退读不读 master 取决于副本同步了没有，次数会抖。放在这个文件里（假连接 `FakeWsConnection` 在这里），或者
-    把假连接挪进 `tests/fixtures`。
 
-适配层（`tests/test_short_connection_limit.py` 的 ServerHarness，SQLite，`PROXIES_COUNT: 1` + `X-Forwarded-For`；第 6 步）：
+适配层（`tests/test_short_connection_limit.py` 的 ServerHarness，SQLite，`PROXIES_COUNT: 1` + `X-Forwarded-For`；第 5 步）：
 
 - 超上限：升级前 429、不带 `Retry-After`、正文和短连接的不同、不扣短连接额度；别的 IP 不受影响。
 - 名额释放：处理函数结束（握手超时要 patch `HANDSHAKE_TIMEOUT`；握手前对端断开）后，轮询 `count(ip)` 回到 0。握手前
@@ -332,37 +384,40 @@ Endpoint 层（`tests/test_endpoint_connection.py`，executor + tbl_mgr）：
   `test_close_code_when_serve_connection_raises` 的 `broken`）要收 `**kwargs`，否则适配层传 `anonymous_slot=` 时
   用 `_hetu_app` 的用例全挂。
 
-端到端（`tests/test_websocket.py`，第 7 步）：
+端到端（`tests/test_websocket.py`，第 6 步）：
 
-- 登录 → 别处登录顶号：旧连接收到 4001、旧行被删、新行在；都断开之后表是空的。
+- 登录 → 别处登录顶号：旧连接收到 4001，旧行先被打上 owner=0、再在它自己拆连接时删掉，新行在；都断开之后表是空的。
 - 断言 Connection 行数的几个用例：初始化失败那个（`test_websocket_setup_failure_deletes_connection_row`，订阅管理器
   在接收循环之前就构造失败，没法先登录）改成"初始化失败时不碰库"；"没收到 FIN 就断线""握手完立刻断开"两个改成在
   登录之后断开。
 
 其他：
 
-- `Sandbox.call(caller=…)` 照常（elevate 插行、调用完删掉）；`caller=0` 不落行（第 7 步）。
+- `tests/test_arch_master_reads.py`：删掉 `endpoint/connection.py` 那一条之后照样通过（第 6 步）。
+- `Sandbox.call(caller=…)` 照常（elevate 插行、调用完删掉）；`caller=0` 不落行（第 6 步）。
 - 带 address 索引的旧 Connection 表，不带 `--drop-data` 跑 `hetu upgrade` 能过、之后能开服（已有的
-  `test_manager_volatile_drop_column_without_force` 覆盖删列，另加一个删索引的；第 8 步）。
-- 改坏代码的试验：去掉 `del_connection` 的 master 回读、去掉 `is_illegal` 的 master 核查、标记在暂存 insert 之前或
-  提交之后才置真、被拒分支不回 master 确认、不认本连接自己的行、登录不释放名额、只在通知模式释放、`release()`
-  减两次，各自要有用例变红。
+  `test_manager_volatile_drop_column_without_force` 覆盖删列，另加一个删索引的；第 7 步）。
+- 改坏代码的试验，各自要有用例变红：判定规则改回"读不到也算被顶号"、核查不隔预算（副本桩在预算之后才同步）、不记
+  已确认的顶号、删行读不到不重试、被拒之前不重读、标记在暂存 insert 之前或提交之后才置真、不认本连接自己的行、登录
+  不释放名额、只在通知模式释放、`release()` 减两次。
 
 ## 7. 分步与提交计划
 
 1. 设计稿（本文）。
-2. 顶号删旧行（现在的行为下也成立）。
-3. `is_illegal` 副本对不上回 master 核（现在的行为下也成立，顺带修掉 §3.3 第 1 条的现有窗口）。
-4. `del_connection` 副本读不到回 master；已从 master 读到本行不在的，拆连接不删。
-5. 匿名连接不写心跳。
-6. 匿名计数挪进内存：`AnonymousConnectionLimiter`、适配层 429、登录释放名额、配置校验与 `hetu start`；删掉
-   `new_connection` 里按库计数的那段和 `connection.MAX_ANONYMOUS_CONNECTION_BY_IP` 占位。同一个提交里删 / 挪 §6 列的
-   计数用例，改 `mod_runtime` 夹具和 `test_aiohttp_adapter.py` 的两个假 `serve_connection`。
-7. Connection 行推迟到登录时插入：initialize 不碰库、ctx 的两个内部字段、elevate 插入（本连接自己的行、被拒之前回
-   master 确认、标记）、去掉 `wait_for_synced`、登录后第一次调用不写心跳、删 `new_connection` /
-   `TooManyAnonymousConnections`；master 守门清单的理由、预算用例；同一个提交里改写 §6 列的依赖匿名行的用例。
-8. 删 address 索引，加删索引的升级用例。
-9. 文档：配置模板、运维（zh / en，含升级说明）、进阶（zh / en）、代码注释（§3.8）。
+2. 匿名连接不写心跳（现在的行为下也成立）。
+3. 顶号核查改到后台、隔一个复制延迟预算再做；已确认的顶号记下来，之后的核查、断线 System 直接按被顶号处理
+   （`kicked()` 这一步仍读 master，现在的行为下也成立）。
+4. `del_connection` 读不到时按副本还没同步到退避重试（现在 initialize 走完行一定在，也成立）。
+5. 匿名计数挪进内存：`AnonymousConnectionLimiter`、适配层 429、登录释放名额（总是挂登录钩子）、配置校验与
+   `hetu start`；删掉 `new_connection` 里按库计数的那段和 `connection.MAX_ANONYMOUS_CONNECTION_BY_IP` 占位。同一个
+   提交里删 / 挪 §6 列的计数用例，改 `mod_runtime` 夹具和 `test_aiohttp_adapter.py` 的两个假 `serve_connection`。
+6. Connection 行推迟到登录时插入：initialize 不碰库、ctx 的两个内部字段、elevate 插入（本连接自己的行、被拒之前
+   隔预算重读、标记）、判被顶号只信正面证据（`is_illegal`、`kicked()`，`kicked()` 改读副本）、去掉
+   `wait_for_synced`、登录后第一次调用不写心跳、删 `new_connection` / `TooManyAnonymousConnections`；master 守门清单
+   删掉 `connection.py` 那一条、预算用例；同一个提交里改写 §6 列的依赖匿名行的用例。判定规则必须和推迟插入一起改：
+   现在建连时就有 owner=0 的行，副本落后时读到的 owner=0 分不清是没同步到还是被顶号。
+7. 删 address 索引，加删索引的升级用例。
+8. 文档：配置模板、运维（zh / en，含升级说明）、进阶（zh / en）、代码注释（§3.8）。
 
 每步带测试、单独提交后全绿，PR 指向 dev。
 
@@ -370,22 +425,22 @@ Endpoint 层（`tests/test_endpoint_connection.py`，executor + tbl_mgr）：
 
 - **升级要停服**（§3.7）：运维文档、发版说明写明。
 - **匿名连接数上限放宽到每 worker 一份**（§3.5）：文档写明，全局限制在网关上做。
+- **复制延迟超过预算时**：
+  - 发现被顶号更晚：要等兜底的下次调用（通知模式下每 `CONNECTION_ALIVE_RECHECK_INTERVAL` 秒一次）；没有调用的
+    连接要等副本追上之后的下一次核查。期间新旧两条连接同时在线，事务有乐观锁兜着，代码注释里本来就接受这种情况；
+    不会误判。
+  - 登录可能被误拒（`kick_logged_in=False`、玩家退出又马上重开、副本落后超过预算）：玩家再登录一次就好。
+  - 拆连接删行在重试窗口里都读不到：漏一行（记警告），见 §3.4。
+  - 刚被顶号又自己断开的连接，断线 System 可能以用户身份跑（§3.3，文档里已有的竞态，窗口变长）。
 - **建连不再是全局同步屏障**：以前每条新连接都等过"调用那一刻 master 上的全部写入同步到所有副本"。去掉之后，新连接
   和别的连接一样按副本读：玩家刚断开又马上重开，只读的 System、订阅在副本滞后尖峰时可能看不到上一个会话最后写的
-  数据（写事务有乐观锁，不受影响）。会给出错误答案的登录被拒那条路已经回 master 确认（§3.2）。副本只落后毫秒级时
-  碰不到。
+  数据（写事务有乐观锁，不受影响）。副本只落后毫秒级时碰不到。
 - **后端故障期间的短连接记账**：以前后端连不上时 initialize 就失败，按服务器故障不扣短连接额度；改后 initialize 不碰
   库，连接能建立起来，到第一次调用（SDK 的 bootstrap 登录）或订阅时才以 1011 断开，按"会话中的 1011 照扣"扣额度。
   故障期间 SDK 每次退避重连都会扣，NAT 后面的出口 IP 可能被扣空；准入只看不扣，故障恢复后最多等补回 1 次的时间
   （默认 20 秒，每个 worker 各算）就都能连上。本稿接受，不为它区分"后端故障引起的 1011"。
-- **前提：`backend.master` 的读落在主节点**。回 master 核、回 master 删、被拒之前确认，都靠它。servants 留空、经读写
-  分离的代理时，代理要是把 master 上的读分给副本，这几处就挡不住副本滞后（刚登录的连接可能被误判顶号、以 4001
-  断开）。现有的 `kicked()` 也是这个前提，不是本稿新引入的；运维文档里写明代理要把读写都发到主节点。
-- **副本坏了时 master 读增加**（§3.3）。
-- **匿名客户端能触发的 master 读**：登录被拒之前的确认（§3.2），每次登录尝试一次，受收发频率上限约束；和登录本身
-  读写 master 同属非目标里的"登录照样读写 master"。
+- **崩溃留下的行不会被清掉**：被打上 owner=0 后一直留着（同现在），不影响匿名计数，只占空间；以后加定时清理。
 - **Connection 表看不到匿名连接**：后台面板看不到；排查攻击时只能看日志，拒绝时的警告带 IP 和计数。
-- **残余竞态**（§3.4）：罕见，碰上了能自愈。
 
 ## 9. 待定
 
@@ -393,37 +448,54 @@ Endpoint 层（`tests/test_endpoint_connection.py`，executor + tbl_mgr）：
 - 后端故障期间的短连接记账（§8）：本稿接受。
 
 已定：被拒的 429 不带 `Retry-After`，正文和短连接的 429 不同（SDK 不读 `Retry-After`、不单独处理 429，这个选择不
-影响客户端）。
+影响客户端）。被顶号的连接隔约一个复制延迟预算才被发现，可以接受（用户定）。
 
-## 10. 设计审核
+## 10. 第一版的设计审核
 
-2026-11-29 正确性、完整性两路独立审核了本稿第一版（`e138dd47`）。下表的发现都已对照代码核实；正确性那一路的 SQLite
-复现脚本（"删 X 再插 X"、两处同时登录）在会话的临时目录里，会被清掉。两路都核实为成立的说法：插入登记"进入"、删除
-不发；两处同时登录的区间校验；`HSETEX FXX` 和 SQLite 不会把删掉的行写回来；Session 读空又没有写入时不提交、不校验；
-删索引改变 schema 版本、`hetu start` 拒启、`hetu upgrade` 按前缀重建；C# SDK 首次 Ready 前任何失败都进终态；C# 代码
-生成跳过 ADMIN 组件；要删的名字都不在公开导出里；顶号删旧行在现在的行为下单独提交也成立。
+2026-11-29 正确性、完整性两路独立审核了第一版（`e138dd47`）。下表的发现都已对照代码核实；正确性那一路的 SQLite
+复现脚本（"删 X 再插 X"、两处同时登录）也重跑确认过，脚本在会话的临时目录里，会被清掉。两路都核实为成立的说法：
+插入登记"进入"、删除不发；两处同时登录的区间校验；`HSETEX FXX` 和 SQLite 不会把删掉的行写回来；Session 读空又没有
+写入时不提交、不校验；删索引改变 schema 版本、`hetu start` 拒启、`hetu upgrade` 按前缀重建；C# SDK 首次 Ready 前
+任何失败都进终态；C# 代码生成跳过 ADMIN 组件；要删的名字都不在公开导出里。"处理"一栏按第二版写，第二版改了的标出。
 
 | # | 程度 | 来源 | 发现 | 处理 |
 | --- | --- | --- | --- | --- |
 | 1 | 高 | 完整性 | 漏列两处会让整个测试文件变红的地方：`test_ws_serve.py` 的 `mod_runtime` 夹具 setattr 占位（删占位就 AttributeError）、`test_aiohttp_adapter.py` 两个假 `serve_connection` 不收关键字参数；§7 没写测试改动落在哪一步 | §6 补上，§7 每步写明连带改的测试 |
 | 2 | 中 | 两路 | 登录释放名额挂在 `on_elevated` 上，它只在 Connection 表的后端就是默认后端时才挂；配了不排第一、名叫 "default" 的后端时登录不释放，之后同 IP 一律 429 | 总是挂登录钩子，先释放名额，通知模式下才订通知（§3.5）；补用例 |
-| 3 | 中 | 两路 | 标记"开事务之前置真"太早：参数类型错的登录在读的时候就抛了、没提交，拆连接却去读 master，匿名客户端能借此制造 master 读；被拒时置回假，上次提交结果不明时会漏行 | 暂存 insert 之后、提交之前才置真，只置真不置假（§3.4） |
-| 4 | 中 | 正确性 | `wait_for_synced` 是全局屏障：去掉后 `kick_logged_in=False` 时正常退出又马上重开，落后副本上的旧行让登录被误拒（只读、不提交、不校验）；只读 System 同理 | 被拒之前换 `only_master` 确认（§3.2）；只读 System、订阅写进 §8 |
+| 3 | 中 | 两路 | 标记"开事务之前置真"太早：参数类型错的登录在读的时候就抛了、没提交，拆连接却要读库，匿名客户端能借此制造读；被拒时置回假，上次提交结果不明时会漏行 | 暂存 insert 之后、提交之前才置真，只置真不置假（§3.4） |
+| 4 | 中 | 正确性 | `wait_for_synced` 是全局屏障：去掉后 `kick_logged_in=False` 时正常退出又马上重开，落后副本上的旧行让登录被误拒（只读、不提交、不校验）；只读 System 同理 | 第二版改：被拒之前隔一个预算再读一遍副本（§3.2）；只读 System、订阅写进 §8 |
 | 5 | 低 | 两路 | 上次提交已执行但回复丢了、连接没断（DEBUG 下 Endpoint 抛异常不断连接、用户代码吞了异常）时再登录，同一事务删 X 再插 X 抛 ValueError，之后每次都失败 | 读到的是本连接自己的行就当作已插入（§3.2） |
-| 6 | 中 | 两路 | §6 有几条会抖或不可行：登录连接的 master 预算（测试用真副本）；适配层"握手超时后释放"（要 patch 超时，握手前结束的连接不进 `live_connections`）；初始化失败的端到端用例没法先登录；匿名连接"行删掉"的断言会变成恒为真 | §6 改写：先 `wait_for_synced()` 或打桩；限制器提供 `count(ip)`、可注入时钟；改成"初始化失败时不碰库"；改成"全程没有行" |
-| 7 | 中 | 完整性 | 文档段落没列全：短连接那条里和匿名上限的对比改后不成立；没有现成的"连接限制那一节"；关服步骤里的"删掉 Connection 行"；`on_disconnect` 尽力而为那条；仓库没有 CHANGELOG | §3.8 逐段列出；发版说明写在 GitHub Release 和发版 PR 描述里（§3.7） |
+| 6 | 中 | 两路 | §6 有几条会抖或不可行：登录连接的 master 预算（测试用真副本）；适配层"握手超时后释放"（要 patch 超时，握手前结束的连接不进 `live_connections`）；初始化失败的端到端用例没法先登录；匿名连接"行删掉"的断言会变成恒为真 | §6 改写；第二版不读 master，登录连接的预算是确定的 0 |
+| 7 | 中 | 完整性 | 文档段落没列全：短连接那条里和匿名上限的对比改后不成立；没有现成的"连接限制那一节"；关服步骤里的"删掉 Connection 行"；仓库没有 CHANGELOG | §3.8 逐段列出；发版说明写在 GitHub Release 和发版 PR 描述里（§3.7） |
 | 8 | 低 | 两路 | 配置缺省：不写这个键时是 0（不限），10 只是模板值；`null` 现在按不限，新校验会让它以 2 退出 | 不写、`null` 都按 0，不进 `DEFAULTS`（§3.5） |
 | 9 | 低 | 两路 | 计数归零就删，会连上次警告的时刻一起删，反复占满再归零的 IP 每轮都警告 | 警告时刻另存（§3.5） |
-| 10 | 低 | 两路 | 被顶号的连接拆连接时，`kicked()` 已经从 master 读到本行不在，删行又要副本、master 各读一次 | 读到不在就跳过删行（§3.4） |
-| 11 | 低 | 正确性 | 残余竞态"实际碰不到"说得太满：没有订阅、断线 System 不读库时只隔一次副本往返，TCP 重传就够让回读先到 | 改成"罕见"，SQLite 上不会发生（§3.4） |
+| 10 | 低 | 两路 | 被顶号的连接拆连接时，`kicked()` 已经从 master 读到本行不在，删行又要读两次 | 第二版撤销：顶号照旧打标记，被顶号连接的行还在，拆连接照常删 |
+| 11 | 低 | 正确性 | 残余竞态"实际碰不到"说得太满：没有订阅、断线 System 不读库时只隔一次副本往返，TCP 重传就够让回读先到 | 第二版改：删行读不到按退避重试，窗口约 1.5 秒（§3.4） |
 | 12 | 低 | 正确性 | 后台工具按 `address` 查询、订阅 Connection 会因为索引没了而报错 | 发版说明写明（§3.7） |
 | 13 | 低 | 完整性 | ctx 的内部字段会出现在 `Context` 的构造签名里（`docs/api` 由它生成） | `field(init=False, repr=False, compare=False)`（§3.1） |
 | 14 | 低 | 完整性 | 占名额和 try 之间有 await 的话，处理函数在那里被取消，名额永远还不回去 | 接口做成上下文管理器，受保护区域从 `ws.prepare()` 之前开始（§3.5） |
-| 15 | 低 | 完整性 | 原第 4 步可以再拆：回 master 核、回 master 删、匿名不写心跳在现在的行为下都成立 | §7 拆成第 3、4、5 步 |
-| 16 | 低 | 完整性 | §4 的"2 次 master 读"有前提（定义了断线 System、副本不滞后） | §4 注明 |
+| 15 | 低 | 完整性 | 第 4 步可以再拆：在现在的行为下也成立的几项单独提交 | §7 拆开；判定规则必须和推迟插入一起改（§7 第 6 步） |
+| 16 | 低 | 完整性 | §4 的"2 次 master 读"有前提（定义了断线 System、副本不滞后） | 第二版不读 master，§4 改写 |
 | 17 | 低 | 完整性 | 没列到的注释：`wait_for_synced` 的说明、`_dirty` 初值那条、`elevate` 是公开 API 要中英双语 | §3.8 |
 | 18 | 低 | 完整性 | 两种 429 正文一样，运维分不清；SDK 不读 `Retry-After` | 正文不同，不带 `Retry-After`（§3.5、§9） |
-| 19 | 存疑 | 正确性 | 回 master 核默认 `backend.master` 的读一定落在主节点；经读写分离的代理时可能被分给副本 | 现有 `kicked()` 是同一个前提；§8 写明，运维文档要求代理把读写都发到主节点 |
+| 19 | 存疑 | 正确性 | 回 master 核默认 `backend.master` 的读一定落在主节点；经读写分离的代理时可能被分给副本 | 第二版不再读 master（§11） |
 
-另外，正确性那一路指出 §3.3 第 1 条顺带修掉了一个现有窗口（配了 servants 时，登录后第一次调用读到 owner 还是 0 的
-副本、被误判顶号），已写进 §3.3，并在 §7 第 3 步单独提交。
+## 11. 第二版：连接记账不读 master
+
+审核之后，旁路提醒：第一版防"刚登录被误判顶号"、拆连接删行、登录被拒之前确认，靠的都是"读 master 一定读到主节点"，
+而推荐部署走的是代理，代理可能把读分给副本（§10 第 19 条）；要求代理把读发给主节点又违背读写分离。用户确认推荐部署
+就是代理、分不出主从，也要减少 master 读、架构简洁，被顶号的连接发现得晚一点可以接受，定了本版的方向。和第一版的区别：
+
+- 新增一致性规则（§3.0）：只靠提交时的乐观锁和副本读；副本读只信正面证据，没看到的隔复制延迟预算再确认。
+- 判被顶号改成"读到本行、owner 不是自己"，读不到算没被顶（§3.3）；`kicked()` 改读副本，master 读守门清单里删掉
+  `connection.py` 那一条。
+- 顶号照旧打标记，撤回"顶号删旧行"（§3.2）：删了的话"读不到"分不清没同步到还是被顶号。
+- 登录后、收到通知的核查隔一个预算在后台做；已确认的顶号记下来（§3.3）。
+- 删行读不到按退避重试，代替 `only_master` 再读（§3.4）。
+- 被拒之前隔一个预算再读一遍副本，代替 `only_master` 确认（§3.2）。
+- 顺带修掉现在代理部署下的误判顶号窗口（§1.4）。
+- 分步（§7）：判定规则必须和推迟插入一起改，第一版拆出来单独提交的"回 master 核"不再有。
+
+## 12. 第二版的设计审核
+
+（待填）
