@@ -95,6 +95,12 @@ class Context:
     )
     """内部：本连接的 Connection 行落没落库（`ConnectionRow`），elevate 写、拆连接时读。"""
 
+    stale_row_versions_: set[int] = field(
+        default_factory=set, init=False, repr=False, compare=False
+    )
+    """内部：本连接重新登录时改写掉的本行旧版本（`_version`）。副本上读到这些版本，说明它还没同步到那次改写，
+    判被顶号时当作没看到。"""
+
     def __str__(self):
         return f"[{self.connection_id}|{self.address}|{self.caller}]"
 

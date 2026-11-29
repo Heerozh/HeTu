@@ -755,6 +755,88 @@ async def test_login_again_after_lost_reply_and_kick(
     await executor1.terminate()
 
 
+class _StaleReplica:
+    """checker.conn_tbl 的替身：副本读给定的行（还没同步到最近一次写入的旧版本），别的照常"""
+
+    def __init__(self, real, row):
+        self._real = real
+        self.row = row
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    async def servant_get(self, row_id, row_format=None):
+        return self.row
+
+
+async def test_relogin_stale_replica_is_not_a_kick(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """
+    之前那次登录的提交已经执行（回复丢了），之后被别处登录打了标记，再登录时把本行从 owner=0 改回自己。副本还没
+    同步到这次改回：读到的旧版本 owner=0 不是被顶号的证据，不能误发 4001、也不能记成已确认的顶号。之后真被顶号
+    （新的标记，版本不同）照样判得出来
+    """
+    executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor1.initialize("")
+    table = executor1.alive_checker.conn_tbl
+    _lose_first_commit_reply(monkeypatch)
+    ok, _ = await executor1.execute("login", 172)
+    assert not ok
+    executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor2.initialize("")
+    assert (await executor2.execute("login", 172))[0]  # 给 executor1 的行打标记
+    await table.backend.wait_for_synced()
+    marked = await _row(table, executor1.context.connection_id)
+    assert marked is not None and marked.owner == 0
+    ok, rsp = await executor1.execute("login", 172)  # 改回自己
+    assert ok and rsp.message["id"] == 172  # type: ignore[union-attr]
+
+    checker = executor1.alive_checker
+    checker.conn_tbl = _StaleReplica(table, marked)  # type: ignore[assignment]
+    try:
+        ok, _ = await executor1.execute("report_ctx_timestamp")
+        assert ok and not executor1.kicked
+        assert await checker.kicked(executor1.context) is False
+        assert checker.kicked_seen is False
+    finally:
+        checker.conn_tbl = table
+
+    executor3 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor3.initialize("")
+    assert (await executor3.execute("login", 172))[0]  # 真被顶号
+    await table.backend.wait_for_synced()
+    assert await checker.kicked(executor1.context) is True
+    for executor in (executor3, executor2, executor1):
+        await executor.terminate()
+
+
+async def test_relogin_as_other_user_stale_replica_is_not_a_kick(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """登录 A 的提交已经执行（回复丢了），同一条连接改登录 B：本行 owner 从 A 改成 B。副本上还是 A 的旧版本不算被顶号"""
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    table = executor.alive_checker.conn_tbl
+    _lose_first_commit_reply(monkeypatch)
+    ok, _ = await executor.execute("login", 181)
+    assert not ok
+    await table.backend.wait_for_synced()
+    as_a = await _row(table, executor.context.connection_id)
+    assert as_a is not None and as_a.owner == 181
+    ok, rsp = await executor.execute("login", 182)
+    assert ok and rsp.message["id"] == 182  # type: ignore[union-attr]
+
+    checker = executor.alive_checker
+    checker.conn_tbl = _StaleReplica(table, as_a)  # type: ignore[assignment]
+    try:
+        ok, _ = await executor.execute("report_ctx_timestamp")
+        assert ok and not executor.kicked
+    finally:
+        checker.conn_tbl = table
+    await executor.terminate()
+
+
 async def test_terminate_warns_only_when_row_must_exist(
     monkeypatch, caplog, mod_test_app, tbl_mgr, new_ctx
 ):

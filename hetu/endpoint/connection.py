@@ -262,7 +262,10 @@ async def _elevate_txn(
                     return "USER_ALREADY_LOGGED_IN"
             now = time.time()
             if own is not None:
-                # 之前提交过、之后又被别处的登录打了标记：改回自己（再插同一个 id 会主键冲突）
+                # 之前提交过、之后又被别处的登录打了标记：改回自己（再插同一个 id 会主键冲突）。owner 从 0（或别的
+                # 用户）变回自己，副本上还没同步到这次改写的旧版本就成了"owner 不是自己"：记下被改写掉的版本，
+                # 判被顶号时当作没看到
+                ctx.stale_row_versions_.add(int(own._version))
                 own.owner = user_id
                 own.last_active = now
                 await repo.update(own)
@@ -290,8 +293,10 @@ class ConnectionAliveChecker:
 
     判定只信正面证据：读到本行、而且 owner 不是自己（被别处的登录打了标记，改成 0）才算被顶号；读不到
     当作副本还没同步到本连接刚插入的行，算没被顶号。本连接的行只会被三件事改动：登录时插入、被别处登录
-    打标记、自己拆连接时删掉，所以副本落后只会让发现晚一点，不会误判。前提是别人不删本连接的行：要让
-    一条连接下线只能打标记，删了它就再也判不出被顶号。
+    打标记、自己拆连接时删掉，所以副本落后只会让发现晚一点，不会误判。还有一种：之前那次登录的提交结果
+    不明（回复丢了、连接没断），重新登录时把本行改回自己，这时副本上没同步到的旧版本 owner 不是自己，
+    所以改写掉的版本记在 `ctx.stale_row_versions_`，读到它们也当作没看到。前提是别人不删本连接的行：
+    要让一条连接下线只能打标记，删了它就再也判不出被顶号。
 
     两种模式：
 
@@ -351,15 +356,16 @@ class ConnectionAliveChecker:
         if not ctx.caller:
             return False
         conn = await self.conn_tbl.servant_get(ctx.connection_id, RowFormat.STRUCT)
-        return self._judge(conn, ctx.caller)
+        return self._judge(conn, ctx)
 
-    def _judge(self, conn: np.record | None, caller: int) -> bool:
+    def _judge(self, conn: np.record | None, ctx: Context) -> bool:
         """按读到的本行判断是否被顶号，顺带记下 row_seen / kicked_seen"""
-        if conn is None:
-            # 副本还没同步到本连接刚插入的行（或者本连接正在拆、刚删掉）：算没被顶号
+        if conn is None or int(conn._version) in ctx.stale_row_versions_:
+            # 读不到：副本还没同步到本连接刚插入的行（或者本连接正在拆、刚删掉）；读到的是本连接重新登录时
+            # 改写掉的旧版本：副本还没同步到那次改写。都算没被顶号
             return False
         self.row_seen = True
-        if conn.owner != caller:
+        if conn.owner != ctx.caller:
             self.kicked_seen = True
             return True
         return False
@@ -378,7 +384,7 @@ class ConnectionAliveChecker:
             # 问题不大，因为事务是有冲突判断的。不冲突的事务就算一起执行也没啥问题。
             conn = await conn_tbl.servant_get(conn_id, RowFormat.STRUCT)
             # 读不到（副本还没同步到刚插入的行）算没被顶号，见类的说明
-            if self._judge(conn, caller):
+            if self._judge(conn, ctx):
                 err_msg = _(
                     "⚠️ [📞Endpoint] 当前连接已被顶号（本行被别处的登录打了标记），将断开连接。调用：{ex_info}"
                 ).format(ex_info=ex_info)
