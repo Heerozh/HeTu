@@ -2113,7 +2113,7 @@ class SubscriptionBroker:
         self._borrowed.clear()
         self._synced.clear()
         # 两个退订并发，只等一个往返。内部关注的先撤：MQClient.close 在第一次 await 之前就同步
-        # 清掉回调，等订阅退订回来的期间顶号检测不会再触发（它会去 master 核一次，白读）
+        # 清掉回调，等订阅退订回来的期间顶号检测不会再触发（它会去副本核一次，白读）
         detach = asyncio.ensure_future(self._detach_all(subs)) if subs else None
         try:
             if self._watch_mq is not None:

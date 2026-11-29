@@ -22,7 +22,7 @@ from ..common.token_bucket import TokenBuckets
 from ..data import BaseComponent, Permission, define_component, property_field
 from ..i18n import _
 from ..safelogging.filter import ContextFilter
-from .context import Context
+from .context import ConnectionRow, Context
 
 if TYPE_CHECKING:
     from ..data.backend.table import Table
@@ -36,6 +36,11 @@ ENDPOINT_CALL_IDLE_TIMEOUT = 0  # 占位符，实际由Config里修改
 CONNECTION_ALIVE_RECHECK_INTERVAL = 0
 # 拆连接删行最多读几次：读不到时按复制延迟预算的 1、2、4、8 倍退避（默认预算下约 1.5 秒）
 DEL_CONNECTION_ATTEMPTS = 5
+# 后台顶号核查（登录后、收到顶号通知后）每次读之前等几个复制延迟预算：读到被顶号就停，没读到再往后等。只读一次的话，
+# 那一次落到落后超过预算的副本，没有调用的连接就再也发现不了（默认预算下约 0.1、0.5、2.5 秒）
+KICK_RECHECK_BUDGETS = (1, 5, 25)
+# elevate 的事务第一遍要拒时的返回值：隔一个复制延迟预算再来一遍
+_RECHECK = "RECHECK"
 
 # 服务器断开连接时发的 WebSocket close 码。4000-4999 是留给应用自定义的段，河图约定这一段都是
 # 终态：客户端别自动重连。其余的码（1006 没收到 close 帧的断网、1011 服务端内部出错）可以重连。
@@ -114,51 +119,17 @@ def is_local_address(address: str) -> bool:
     return ip.is_loopback
 
 
-async def new_connection(
-    tbl_mgr: ComponentTableManager, address: str, connection_id: int | None = None
-) -> int:
-    """
-    通过connection component分配自己一个连接id，如果失败，Raise各种异常
-    此方法不会事务冲突，因为只插入Connection，且Connection没有Unique属性。
-    connection_id 给了就用它作这一行的 id，不给就新分配一个。同一 IP 的匿名连接数不在这里计，
-    在适配层升级 WebSocket 之前就按 worker 内存里的计数把关（`hetu/server/admission.py`）。
-    """
-    table = tbl_mgr.get_table(Connection)
-    assert table, _("未初始化ComponentTableManager，无法使用Connection组件")
-
-    # 不会事务冲突只会连接错误
-    async with table.session() as session:
-        repo = session.using(Connection)
-        row = Connection.new_row(connection_id)
-        row.owner = 0
-        row.created = time.time()
-        row.last_active = row.created
-        row.address = address
-        await repo.insert(row)
-
-    # 等待数据同步完成，防止后续ConnectionAliveChecker.is_illegal操作找不到关键连接数据
-    await table.backend.wait_for_synced()
-    return row.id
-
-
 async def del_connection(
-    tbl_mgr: ComponentTableManager,
-    connection_id: int,
-    *,
-    wait_synced: bool = False,
-    expected: bool = True,
+    tbl_mgr: ComponentTableManager, connection_id: int, *, expected: bool = True
 ) -> None:
     """
     删掉一个连接的 Connection 行。读副本、按版本删；读不到时当作副本还没同步到这一行，按复制延迟预算
     退避重试（`DEL_CONNECTION_ATTEMPTS` 次，默认预算下约 1.5 秒，设计稿
     2026-11-29-lazy-connection-row §3.4），过了窗口还读不到就算了，不抛异常：expected（这一行应该在）
-    时记一条警告，说明这一行漏了。wait_synced：这一行可能刚提交、副本还没同步到（落库途中被打断）时传真，
-    先等副本同步
+    时记一条警告，说明这一行漏了
     """
     table = tbl_mgr.get_table(Connection)
     assert table, _("未初始化ComponentTableManager，无法使用Connection组件")
-    if wait_synced:
-        await table.backend.wait_for_synced()
 
     retries = AsyncSessionRetryGenerator(
         session=table.session(),
@@ -195,17 +166,28 @@ async def elevate(ctx: Context, user_id: int, kick_logged_in=True):
     """
     提升到User权限。如果该连接已提权，或user_id已在其他连接登录，返回False。
     如果成功，则ctx.caller会被设置为user_id，同时事务结束，之后将无法调用ctx[Components]。
+    本连接的 Connection 行在这里插入（owner 是 user_id），没登录的连接不落库。
 
     kick_logged_in:
-        如果user_id已在其他连接登录，则标记该连接断开并返回True。服务器随后主动断开该连接，
-        断开前先发 WebSocket close 码 `CLOSE_KICKED` (4001)、原因 "kicked"，客户端可据此提示。
-        被顶掉的连接的 `on_disconnect` 以匿名身份（`ctx.caller == 0`）运行，不会动已在新连接
-        上的这个用户。
+        如果user_id已在其他连接登录，则标记该连接断开并返回True：把它那行的 owner 改成 0（不删行）。
+        服务器发现之后（隔约一个复制延迟预算）主动断开该连接，断开前先发 WebSocket close 码
+        `CLOSE_KICKED` (4001)、原因 "kicked"，客户端可据此提示。被顶掉的连接的 `on_disconnect` 以
+        匿名身份（`ctx.caller == 0`）运行，不会动已在新连接上的这个用户。
+
+    Elevate this connection to USER: on success ``ctx.caller`` becomes ``user_id`` and
+    the connection's Connection row is inserted (anonymous connections have no row).
+    Returns ``(False, reason)`` if this connection is already elevated, or ``user_id`` is
+    logged in on another connection and ``kick_logged_in`` is false (unless that one has
+    been idle longer than ``ENDPOINT_CALL_IDLE_TIMEOUT``). With ``kick_logged_in`` the
+    other connection is marked (its row's owner set to 0); the server then closes it
+    with ``CLOSE_KICKED`` (4001), and its ``on_disconnect`` runs with ``ctx.caller == 0``.
 
     Notes
     -----
     本方法是一个独立的事务，如果你在System中(另一个事务中）调用此方法，父事务回退时不会回退此方法的结果。
+    读都走副本，不读 master（设计稿 docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md §3.2）。
 
+    This is a separate transaction: rolling back a calling System does not undo it.
     """
     # 以下方法可以考虑在system里面再写一套？
     # 不过这个是endpoint负责的东西，用system写会导致互相耦合。但这里已经用了ctx.systems了。
@@ -220,35 +202,17 @@ async def elevate(ctx: Context, user_id: int, kick_logged_in=True):
     if ctx.caller:
         return False, "CURRENT_CONNECTION_ALREADY_ELEVATED"
 
-    async for attempt in table.session().retry(5):
-        async with attempt as session:
-            repo = session.using(Connection)
-            # 如果此用户已经登录
-            already_logged = await repo.get(owner=user_id)
-            if already_logged is not None:
-                idle = time.time() - already_logged.last_active
-                # 如果要求强制踢人，或者该连接last_active时间已经超时（说明服务器强关数据残留了）
-                if kick_logged_in or idle > ENDPOINT_CALL_IDLE_TIMEOUT:
-                    # 去掉该连接的owner，当该连接下次执行Endpoint时会被关闭
-                    already_logged.owner = 0
-                    await repo.update(already_logged)
-                else:
-                    return False, "USER_ALREADY_LOGGED_IN"
+    rejected = await _elevate_txn(ctx, table, user_id, kick_logged_in, confirm=False)
+    if rejected == _RECHECK:
+        # 第一遍读到一条还没闲置的旧连接：落后的副本上可能还留着上一个会话断开时刚删掉的行。隔一个复制延迟
+        # 预算再来一遍，还在才拒（以前建连时等过一次全局的副本同步，顺带挡住了这种情况）
+        await wait_replication_budget()
+        rejected = await _elevate_txn(ctx, table, user_id, kick_logged_in, confirm=True)
+    if rejected is not None:
+        return False, rejected
 
-            # 在数据库中关联connection和user
-            conn = await repo.get(id=ctx.connection_id)
-            if not conn:
-                # 连接断开时才会找不到conn，但是连接断开时会cancel所有task，不应该到这
-                # 所以大部分情况还是race condition导致，也就是还没读到新建的连接
-                raise RaceCondition(_("连接数据不存在，可能是写入未同步，重试"))
-                # return False, "CONNECTION_NOT_FOUND"
-            conn.owner = user_id
-            # 匿名连接不写心跳，last_active 可能还停在建连时：登录时刷新，免得刚登录就被
-            # kick_logged_in=False 的登录当成闲置的踢掉
-            conn.last_active = time.time()
-            await repo.update(conn)
-
-    # 如果事务成功，则设置ctx.caller (事务冲突时会跳过后面代码)
+    # 事务成功：行一定落过库。和设 ctx.caller 在同一个同步段里（中间没有 await），caller 非 0 就说明行已插入
+    ctx.connection_row_ = ConnectionRow.LOGGED_IN
     ctx.caller = user_id
 
     # 已登录用户扩张限制
@@ -262,22 +226,80 @@ async def elevate(ctx: Context, user_id: int, kick_logged_in=True):
     return True, "SUCCESS"
 
 
+async def _elevate_txn(
+    ctx: Context, table: Table, user_id: int, kick_logged_in: bool, *, confirm: bool
+) -> str | None:
+    """
+    elevate 的事务，RaceCondition 退避重试。成功（含"之前某次登录已经提交，行已经是自己的"）返回 None，要拒返回
+    原因；confirm 为假时第一遍要拒的返回 `_RECHECK`，由 elevate 隔一个复制延迟预算再来一遍
+    """
+    async for attempt in table.session().retry(5):
+        async with attempt as session:
+            repo = session.using(Connection)
+            # 之前某次登录可能已经提交（回复丢了、连接没断：DEBUG 模式下 Endpoint 抛异常不断连接，用户代码也
+            # 可能吞掉异常），先按 id 读一次本连接的行。第一次登录不多读
+            own = None
+            if ctx.connection_row_ is not ConnectionRow.NONE:
+                own = await repo.get(id=ctx.connection_id)
+            # 如果此用户已经登录
+            already = await repo.get(owner=user_id)
+            if already is not None and int(already.id) == ctx.connection_id:
+                # 已登录的"旧连接"就是自己：之前那次提交成功了。只读，不提交
+                return None
+            if already is not None:
+                idle = time.time() - already.last_active
+                # 如果要求强制踢人，或者该连接last_active时间已经超时（说明服务器强关数据残留了）
+                if kick_logged_in or idle > ENDPOINT_CALL_IDLE_TIMEOUT:
+                    # 顶号：打标记（owner 改成 0），不删行。该连接读到 owner 不是自己才算被顶号，读不到当作
+                    # 副本还没同步到（ConnectionAliveChecker），删了它就再也判不出来
+                    already.owner = 0
+                    await repo.update(already)
+                elif not confirm:
+                    return _RECHECK
+                else:
+                    return "USER_ALREADY_LOGGED_IN"
+            now = time.time()
+            if own is not None:
+                # 之前提交过、之后又被别处的登录打了标记：改回自己（再插同一个 id 会主键冲突）
+                own.owner = user_id
+                own.last_active = now
+                await repo.update(own)
+            else:
+                row = Connection.new_row(ctx.connection_id)
+                row.owner = user_id
+                # 字符串列写入时按列宽截断
+                row.address = ctx.address
+                row.created = ctx.connected_at_ or now
+                row.last_active = now
+                await repo.insert(row)
+            # 暂存了写入、提交之前（同一个同步段，中间没有 await）：之后提交途中被取消、提交抛了异常，行都可能
+            # 已经落库，拆连接时要去删。在这之前就失败的（参数错、被拒）不记，拆连接不碰库
+            ctx.connection_row_ = ConnectionRow.MAYBE
+    return None
+
+
 class ConnectionAliveChecker:
     """
     连接合规性检查（本连接是否已被顶号）。
 
-    **只做非事务的单 key 读写**（`servant_get` / `master.get` / `direct_set`），绝不开 Session：
-    它在 System 事务之外的 Endpoint 入口执行，开事务会造成嵌套。
+    **只做非事务的单 key 读写**（`servant_get` / `direct_set`），绝不开 Session：
+    它在 System 事务之外的 Endpoint 入口执行，开事务会造成嵌套。读都走副本，不读 master：代理部署下
+    发给 master 的读也可能落到副本（设计稿 docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md §3.3）。
+
+    判定只信正面证据：读到本行、而且 owner 不是自己（被别处的登录打了标记，改成 0）才算被顶号；读不到
+    当作副本还没同步到本连接刚插入的行，算没被顶号。本连接的行只会被三件事改动：登录时插入、被别处登录
+    打标记、自己拆连接时删掉，所以副本落后只会让发现晚一点，不会误判。前提是别人不删本连接的行：要让
+    一条连接下线只能打标记，删了它就再也判不出被顶号。
 
     两种模式：
 
     - 默认：登录用户每次调用都读一次 Connection 行（裸 executor / Sandbox / future call）。
     - 通知模式（websocket 层 `enable_notify_mode()` 后）：ws 连接登录后订阅了 Connection 表
       "owner == 本用户" 的索引值频道（`owner` 声明了 point_sub）。顶号发生在别处登录的
-      `elevate()` 事务里：本行 owner 改成 0 的同时，新连接那行 owner 改成本用户——有行进入
-      这个值，commit 发值频道，一定会通知到它；本连接自己的心跳写 last_active 走行频道，
-      碰不到它。只在收到通知（脏标记）或距上次检查超过 `CONNECTION_ALIVE_RECHECK_INTERVAL`
-      时才读。RPC 路径上的那次读因此省掉；间隔是通知丢失时的兜底。
+      `elevate()` 事务里：给本行打标记（owner 改成 0，离开本用户，不发）的同时，插入新连接那行
+      （owner 是本用户）——有行进入这个值，commit 发值频道，一定会通知到它；本连接自己的心跳写
+      last_active 走行频道，碰不到它。只在收到通知（脏标记）或距上次检查超过
+      `CONNECTION_ALIVE_RECHECK_INTERVAL` 时才读。RPC 路径上的那次读因此省掉；间隔是通知丢失时的兜底。
     """
 
     def __init__(self, tbl_mgr: ComponentTableManager):
@@ -287,12 +309,15 @@ class ConnectionAliveChecker:
         self.last_active_cache = 0
         self._notify_mode = False
         # 通知模式下：收到本用户 owner 索引值频道的通知置位，下次 is_illegal 必查；
-        # 初值 True 让登录后的首个调用核一次（顺带确认副本已同步）
+        # 初值 True 让登录后的首个调用核一次
         self._dirty = True
         self._last_check = 0.0
         # 已经确认过被顶号（某次核查读到过）：之后的核查都按被顶号处理、不再读。经代理的下一次读可能落到
         # 更旧的副本，又读到 owner 是自己
         self.kicked_seen = False
+        # 读到过本连接的行（任何一次核查）。登录后的后台核查一直读不到时告警：副本落后太多，或者主从切换丢了
+        # 这次插入，之后判不出它是否被顶号
+        self.row_seen = False
 
     def enable_notify_mode(self) -> Callable[[], None]:
         """
@@ -315,22 +340,27 @@ class ConnectionAliveChecker:
 
     async def kicked(self, ctx: Context) -> bool:
         """
-        从 master 读一次本连接的 Connection 行，判断是否已被顶号（非事务、不写 last_active）。
-        给收到变更通知后的主动核查、拆连接时决定断线 System 以谁的身份跑用；未登录的连接直接
-        返回 False。已经确认过被顶号的（`kicked_seen`）直接返回 True，不再读；读到被顶号就记下来。
+        读一次本连接的 Connection 行（副本），判断是否已被顶号（非事务、不写 last_active）：读到本行、
+        owner 不是自己才算，读不到算没被顶号。给后台的顶号核查、拆连接时决定断线 System 以谁的身份跑用；
+        未登录的连接直接返回 False。已经确认过被顶号的（`kicked_seen`）直接返回 True，不再读。
         """
         if self.kicked_seen:
             return True
         if not ctx.caller:
             return False
-        conn_tbl = self.conn_tbl
-        conn = await conn_tbl.backend.master.get(
-            conn_tbl, ctx.connection_id, RowFormat.STRUCT
-        )
-        kicked = conn is None or bool(conn.owner != ctx.caller)
-        if kicked:
+        conn = await self.conn_tbl.servant_get(ctx.connection_id, RowFormat.STRUCT)
+        return self._judge(conn, ctx.caller)
+
+    def _judge(self, conn: np.record | None, caller: int) -> bool:
+        """按读到的本行判断是否被顶号，顺带记下 row_seen / kicked_seen"""
+        if conn is None:
+            # 副本还没同步到本连接刚插入的行（或者本连接正在拆、刚删掉）：算没被顶号
+            return False
+        self.row_seen = True
+        if conn.owner != caller:
             self.kicked_seen = True
-        return kicked
+            return True
+        return False
 
     async def is_illegal(self, ctx: Context, ex_info: str):
         # 直接数据库检查connect数据是否是自己(可能被别人踢了)，以及要更新last activate
@@ -345,13 +375,10 @@ class ConnectionAliveChecker:
             # 此方法无法通过事务，这里判断通过后可能有其他连接踢了你，等于同时可能有2个连接在执行1个用户的事务，但
             # 问题不大，因为事务是有冲突判断的。不冲突的事务就算一起执行也没啥问题。
             conn = await conn_tbl.servant_get(conn_id, RowFormat.STRUCT)
-            # 连接断开时才会conn is None，但是连接断开时会cancel所有task，不应该到这
-            # 所以大部分情况是servant还没有从master同步数据过来，如果有些数据库wait sync无效，
-            # 这里可以考虑重试几次
-            if conn is None or conn.owner != caller:
-                self.kicked_seen = True
+            # 读不到（副本还没同步到刚插入的行）算没被顶号，见类的说明
+            if self._judge(conn, caller):
                 err_msg = _(
-                    "⚠️ [📞Endpoint] 当前连接数据已删除，可能已被踢出，将断开连接。调用：{ex_info}"
+                    "⚠️ [📞Endpoint] 当前连接已被顶号（本行被别处的登录打了标记），将断开连接。调用：{ex_info}"
                 ).format(ex_info=ex_info)
                 replay.info(err_msg)
                 logger.warning(err_msg)
@@ -365,7 +392,9 @@ class ConnectionAliveChecker:
         return False
 
 
-# todo last_active超时的连接，要定时任务统一批量删除
+# todo 崩溃留下的行、last_active超时的连接，要定时任务统一批量删除。只能删确定已经没有活连接的行，不能按
+#  last_active 删：心跳只在调用时写，没有调用的活连接早就"超时"了，而别人删了本连接的行，它就再也判不出
+#  被顶号（ConnectionAliveChecker 的判定把读不到当作副本还没同步到）
 
 
 class ConnectionFloodChecker:

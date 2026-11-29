@@ -319,7 +319,7 @@ class WorkerRuntime:
         self.tasks = TaskRegistry()
         # 后台任务：FutureCalls。续约、水位预留两个循环由 SnowflakeLease 自己管
         self.background = TaskRegistry()
-        # Connection 行已落库的连接协程、拆连接的清理任务，结束后自动移除，关服时要等它们
+        # 连接协程、拆连接的清理任务，结束后自动移除，关服时要等它们
         # 都结束（见 wait_connections_closed）
         self.live_connections: set[asyncio.Task] = set()
         self.cleanup_tasks: set[asyncio.Task] = set()

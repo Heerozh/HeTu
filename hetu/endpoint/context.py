@@ -6,6 +6,7 @@
 """
 
 from dataclasses import dataclass, field
+from enum import IntEnum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -16,6 +17,23 @@ if TYPE_CHECKING:
 
 # rls_check 用的"未找到"哨兵；不能用 np.nan 当哨兵，因为 np.isnan 对字符串/None 会抛 TypeError
 _UNSET = "__UNSET__"
+
+
+class ConnectionRow(IntEnum):
+    """
+    本连接的 Connection 行落没落库（`Context.connection_row_`）。行在登录时才插入（设计稿
+    docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md §3.4），拆连接时据此决定删不删、删不掉时告不告警：
+    `ctx.caller` 判断不了，它在提交成功之后才设，被顶号的连接跑断线 System 之前又会被置回 0。
+
+    Whether this connection's Connection row may exist.
+    """
+
+    NONE = 0
+    """没有：没登录过，或者登录在暂存写入之前就失败了（参数错、被拒）"""
+    MAYBE = 1
+    """可能已落库：elevate 暂存了写入、发了提交，结果不确定（提交途中被取消、提交抛了异常）"""
+    LOGGED_IN = 2
+    """登录成功过：提交成功了，行一定落过库"""
 
 
 @dataclass
@@ -67,6 +85,15 @@ class Context:
 
     max_table_sub: int = 0
     """整表订阅数量限制。"""
+
+    # 以下是引擎内部用的，不进构造参数（init=False），也不进 repr、比较
+    connected_at_: float = field(default=0.0, init=False, repr=False, compare=False)
+    """内部：连接建立的时刻（`EndpointExecutor.initialize` 记下），登录时插入的 Connection 行的 created 用。"""
+
+    connection_row_: ConnectionRow = field(
+        default=ConnectionRow.NONE, init=False, repr=False, compare=False
+    )
+    """内部：本连接的 Connection 行落没落库（`ConnectionRow`），elevate 写、拆连接时读。"""
 
     def __str__(self):
         return f"[{self.connection_id}|{self.address}|{self.caller}]"

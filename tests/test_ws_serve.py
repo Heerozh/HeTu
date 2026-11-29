@@ -389,7 +389,7 @@ async def test_wellformed_messages_still_work(mod_runtime):
 
 
 async def test_recv_flooding_closes_with_rejected(monkeypatch, mod_runtime):
-    """收到的消息超过频率上限：CLOSE_REJECTED，Connection 行删掉"""
+    """收到的消息超过频率上限：CLOSE_REJECTED。没登录的连接全程不落 Connection 行"""
     monkeypatch.setitem(mod_runtime.config, "CLIENT_SEND_LIMITS", [[2, 60]])
     before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
@@ -401,7 +401,7 @@ async def test_recv_flooding_closes_with_rejected(monkeypatch, mod_runtime):
 
 
 async def test_send_flooding_closes_with_rejected(monkeypatch, mod_runtime):
-    """发出的消息超过频率上限：CLOSE_REJECTED，Connection 行删掉"""
+    """发出的消息超过频率上限：CLOSE_REJECTED。没登录的连接全程不落 Connection 行"""
     monkeypatch.setitem(mod_runtime.config, "SERVER_SEND_LIMITS", [[2, 60]])
     before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
@@ -545,14 +545,131 @@ async def test_disconnect_identity_check_waits_budget(monkeypatch, mod_runtime):
     monkeypatch.setattr(connection.ConnectionAliveChecker, "kicked", recording_kicked)
     client, task = await _connect(mod_runtime)
     assert await client.call("login", 299102) == ["rsp", {"id": 299102}]
-    await _wait_for(lambda: "read" in events)  # 登录后的后台核查
+    # 登录后的后台核查：没看到被顶号，按退避读满几次
+    rechecks = len(connection.KICK_RECHECK_BUDGETS)
+    await _wait_for(lambda: events.count("read") == rechecks)
     client.conn.disconnect()
     await _finished(task, 5)
-    assert events == ["wait", "read", "wait", "read"]
+    assert events == ["wait", "read"] * (rechecks + 1)
+
+
+async def test_idle_connection_kick_found_by_backoff_rechecks(monkeypatch, mod_runtime):
+    """
+    没有调用的连接只能靠后台核查发现被顶号：一次读落到落后的副本、没看到标记，就再隔 5、25 个预算各读一次，看到
+    了就以 CLOSE_KICKED 断开。只读一次的话，没有调用的连接就再也发现不了（设计稿 2026-11-29-lazy-connection-row
+    §3.3）
+    """
+    import itertools
+
+    waits: list[float] = []
+    results = itertools.chain([False, False], itertools.repeat(True))
+    # 真的预算至少 100 ms，登录的回复早就发出去了；这里等待是瞬时的，收到回复之前先卡住
+    replied = asyncio.Event()
+
+    async def recording_wait(multiple: float = 1) -> None:
+        waits.append(multiple)
+        await replied.wait()
+
+    async def lagging_then_kicked(self, ctx) -> bool:
+        return next(results)
+
+    monkeypatch.setattr(connection, "wait_replication_budget", recording_wait)
+    monkeypatch.setattr(
+        connection.ConnectionAliveChecker, "kicked", lagging_then_kicked
+    )
+    client, task = await _connect(mod_runtime)
+    assert await client.call("login", 299103) == ["rsp", {"id": 299103}]
+    replied.set()
+    await _finished(task, 5)
+    assert client.conn.close_code == connection.CLOSE_KICKED
+    # 后台核查三次，加上断线 System 之前那次核查（桩不记被顶号，它照样先等一个预算）
+    assert waits == [*connection.KICK_RECHECK_BUDGETS, 1]
+
+
+async def test_warns_when_own_row_never_shows_up(monkeypatch, caplog, mod_runtime):
+    """
+    登录之后后台核查一直读不到本连接的行（副本落后太多、主从切换丢了这次插入）：记一条警告，之后判不出它有没有
+    被顶号；不断开
+    """
+    caplog.set_level(logging.WARNING, logger="HeTu.root")
+
+    async def instant_wait(multiple: float = 1) -> None:
+        pass
+
+    async def never_sees_row(self, ctx) -> bool:
+        return False  # 读不到：row_seen 一直是 False
+
+    monkeypatch.setattr(connection, "wait_replication_budget", instant_wait)
+    monkeypatch.setattr(connection.ConnectionAliveChecker, "kicked", never_sees_row)
+    client, task = await _connect(mod_runtime)
+    assert await client.call("login", 299104) == ["rsp", {"id": 299104}]
+    await _wait_for(
+        lambda: any(
+            "一直读不到本连接的 Connection 行" in r.getMessage() for r in caplog.records
+        )
+    )
+    assert not client.conn._closed
+    client.conn.disconnect()
+    await _finished(task, 5)
+
+
+async def test_fresh_login_with_lagging_replica_is_not_kicked(monkeypatch, mod_runtime):
+    """
+    刚登录、副本还读不到本连接的行：调用前的核查、后台核查都不判被顶号，调用照常。以前读不到就当被顶号，配了副本、
+    走代理时刚登录的玩家可能被 4001 踢下线（设计稿 2026-11-29-lazy-connection-row §1.4）
+    """
+    from hetu.data.backend.table import Table
+
+    original = Table.servant_get
+
+    def lagging(self):
+        real = original.fget(self)  # type: ignore[union-attr]
+        if self.comp_cls is not Connection:
+            return real
+
+        async def not_there_yet(row_id, *args, **kwargs):
+            return None
+
+        return not_there_yet
+
+    async def instant_wait(multiple: float = 1) -> None:
+        pass
+
+    monkeypatch.setattr(Table, "servant_get", property(lagging))
+    monkeypatch.setattr(connection, "wait_replication_budget", instant_wait)
+    monkeypatch.setattr(connection, "CONNECTION_ALIVE_RECHECK_INTERVAL", 0)
+    client, task = await _connect(mod_runtime)
+    assert await client.call("login", 299105) == ["rsp", {"id": 299105}]
+    for i in range(3):
+        assert await client.call("echo_response", [i]) == ["rsp", [i]]
+    assert not client.conn._closed
+    client.conn.disconnect()
+    await _finished(task, 5)
+
+
+async def test_anonymous_connection_touches_no_backend(mod_runtime):
+    """没登录的连接，建连、调用、断开都不读写库（设计稿 2026-11-29-lazy-connection-row §2）"""
+    from contextlib import ExitStack
+    from unittest.mock import patch
+
+    backend = mod_runtime.default_backend
+    names = ("get", "get_many", "range", "commit", "direct_set", "is_synced")
+    with ExitStack() as stack:
+        mocks = [
+            stack.enter_context(patch.object(client, name, wraps=getattr(client, name)))
+            for client in [backend.master, *backend._servants]
+            for name in names
+            if hasattr(client, name)
+        ]
+        client, task = await _connect(mod_runtime)
+        assert await client.call("report_ctx_timestamp") == ["rsp", "ok"]
+        client.conn.disconnect()
+        await _finished(task, 5)
+        assert sum(m.call_count for m in mocks) == 0
 
 
 async def test_setup_failure_closes_with_internal_error(monkeypatch, mod_runtime):
-    """Connection 行落库之后初始化失败：CLOSE_INTERNAL_ERROR，已落库的行要删掉，断线 System 照常跑"""
+    """初始化失败（订阅管理器建不起来）：CLOSE_INTERNAL_ERROR，断线 System 照常跑；还没登录，不落 Connection 行"""
 
     class BrokenBroker:
         def __init__(self, *args, **kwargs):
@@ -685,42 +802,62 @@ async def test_framework_cancel_stops_both_sides_before_unsubscribe(
     assert await _disconnect_count(mod_runtime, user_id) == 1
 
 
-async def test_cancel_during_initialize_still_deletes_connection_row(
-    monkeypatch, mod_runtime
-):
+def _stall_first_commit(monkeypatch, *, applied: bool) -> asyncio.Event:
     """
-    Connection 行已经提交、initialize 还在等副本同步时，连接协程被取消（框架在客户端握手完立刻
-    断开时取消 handler）：拆连接照样要把这一行删掉，删之前先等副本同步；连接没建立起来，不跑断线 System。以前
-    initialize 在拆连接的 try 外面、行 id 也是返回之后才记下，这一行就永远留在库里
+    下一次提交（登录的那次）卡住，直到被取消：applied 为真时提交已经执行、回复还没收到，为假时还没发出去。返回
+    卡住时置位的事件
     """
-    from hetu.data.backend import Backend
+    from hetu.data.backend.session import Session
 
-    entered = asyncio.Event()
-    calls: list[int] = []
-    wait_for_synced = Backend.wait_for_synced
+    commit = Session.commit
+    stalled = asyncio.Event()
 
-    async def blocked_once(self):
-        calls.append(1)
-        if not entered.is_set():
-            entered.set()
-            await asyncio.Event().wait()  # 卡在这里，直到被取消
-        await wait_for_synced(self)
+    async def stall_once(self):
+        if stalled.is_set():
+            return await commit(self)
+        if applied:
+            await commit(self)
+        stalled.set()
+        await asyncio.Event().wait()  # 卡在这里，直到被取消
 
-    monkeypatch.setattr(Backend, "wait_for_synced", blocked_once)
-    disconnects = _spy_disconnect_system(monkeypatch)
+    monkeypatch.setattr(Session, "commit", stall_once)
+    return stalled
+
+
+def _spy_disconnect_callers(monkeypatch) -> list[int]:
+    """记下拆连接时断线 System 以谁的身份跑（ctx.caller），照常调原来的"""
+    callers: list[int] = []
+    call = websocket_server._call_disconnect_system
+
+    async def spy(system_caller, context, endpoint_executor):
+        await call(system_caller, context, endpoint_executor)
+        callers.append(context.caller)
+
+    monkeypatch.setattr(websocket_server, "_call_disconnect_system", spy)
+    return callers
+
+
+@pytest.mark.parametrize("applied", [True, False], ids=["applied", "not_applied"])
+async def test_cancel_during_login_commit_cleans_up(applied, monkeypatch, mod_runtime):
+    """
+    登录的提交发出去之后、回复回来之前，连接协程被取消（客户端登录完立刻断开，框架取消 handler）：提交可能已经
+    执行。ctx.caller 还是 0，断线 System 以匿名身份跑；拆连接按行的状态（可能已落库）去删，已经插入的删掉，没插入的
+    重试窗口过后算了（设计稿 2026-11-29-lazy-connection-row §3.4）
+    """
+    monkeypatch.setattr(connection, "replication_budget", lambda: 0.01)
+    callers = _spy_disconnect_callers(monkeypatch)
     before = await _connection_rows(mod_runtime)
-    conn = FakeWsConnection()
-    task = _serve(mod_runtime, conn)
-    await FakeClient(conn).handshake()
-    await asyncio.wait_for(entered.wait(), 5)
-    await _wait_rows(mod_runtime, before + 1)  # 行已经提交（副本上也看得到了）
+    client, task = await _connect(mod_runtime)
+    stalled = _stall_first_commit(monkeypatch, applied=applied)
+    client.send(["rpc", "login", 299301])
+    await asyncio.wait_for(stalled.wait(), 5)
+    if applied:
+        await _wait_rows(mod_runtime, before + 1)  # 行已经提交（副本上也看得到了）
+    # 收发期间被取消：照常拆完再返回，取消不往外抛
     task.cancel()
-    await _finished(task, 5, cancelled=True)
+    await _finished(task, 5)
     await _wait_rows(mod_runtime, before)
-    # 删行之前又等了一次副本同步：这一行刚提交时副本上可能还没有，随机读到副本就删不掉
-    assert len(calls) == 2
-    # 连接没建立起来（initialize 没走完），游戏逻辑从没见过它，不跑断线 System
-    assert disconnects == []
+    assert callers == [0]
 
 
 # ==== 关服排空（第 4b 步）====

@@ -293,8 +293,9 @@ async def test_owner_value_channel_ignores_own_heartbeat(
     await executor.terminate()
 
 
-async def test_alive_checker_kicked_by_master_read(mod_test_app, tbl_mgr, new_ctx):
-    """kicked()：从 master 读一次判断是否被顶号，不开 Session、不写 last_active"""
+async def test_alive_checker_kicked_reads_replica(mod_test_app, tbl_mgr, new_ctx):
+    """kicked()：读一次副本判断是否被顶号，不读 master（代理部署下发给 master 的读也可能落到副本，靠不住），
+    不开 Session、不写 last_active"""
     from contextlib import ExitStack
     from unittest.mock import patch
 
@@ -313,7 +314,7 @@ async def test_alive_checker_kicked_by_master_read(mod_test_app, tbl_mgr, new_ct
     await executor.execute("login", 1)
 
     def guarded():
-        # kicked() 本身不开 Session、不写 last_active，只读 master
+        # kicked() 本身不开 Session、不写 last_active，只读副本
         return (
             patch.object(backend, "session", wraps=backend.session),
             patch.object(checker.conn_tbl.backend.master, "direct_set"),
@@ -323,19 +324,20 @@ async def test_alive_checker_kicked_by_master_read(mod_test_app, tbl_mgr, new_ct
         m_session, m_direct = (stack.enter_context(p) for p in guarded())
         servant_reads, master_reads = _patch_reads(stack, backend, ctx.connection_id)
         assert await checker.kicked(ctx) is False
-        assert master_reads() == 1 and servant_reads() == 0
+        assert servant_reads() == 1 and master_reads() == 0
         m_session.assert_not_called()
         m_direct.assert_not_called()
 
     executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
     await executor2.initialize("")
     await executor2.execute("login", 1)  # 顶号（这里会开事务，放在守卫之外）
+    await backend.wait_for_synced()  # 让副本读到顶号的标记
 
     with ExitStack() as stack:
         m_session, m_direct = (stack.enter_context(p) for p in guarded())
         servant_reads, master_reads = _patch_reads(stack, backend, ctx.connection_id)
         assert await checker.kicked(ctx) is True
-        assert master_reads() == 1 and servant_reads() == 0
+        assert servant_reads() == 1 and master_reads() == 0
         m_session.assert_not_called()
         m_direct.assert_not_called()
     await executor2.terminate()
@@ -383,12 +385,16 @@ async def test_del_connection_retries_until_row_visible(
     （设计稿 2026-11-29-lazy-connection-row §3.4）"""
     executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
     await executor.initialize("")
+    ok, _ = await executor.execute("login", 91)  # 登录时才插入本连接的行
+    assert ok
     conn_id = executor.context.connection_id
+    table = tbl_mgr.get_table(connection.Connection)
+    assert table is not None
+    await table.backend.wait_for_synced()  # 桩之外的读要读得到
     monkeypatch.setattr(connection, "replication_budget", lambda: 0.001)
     reads = _lag_connection_reads(monkeypatch, conn_id, misses=2)
     await connection.del_connection(tbl_mgr, conn_id)
     assert len(reads) == 3
-    table = tbl_mgr.get_table(connection.Connection)
     assert await table.backend.master.get(table, conn_id) is None
 
 
@@ -436,6 +442,379 @@ async def test_confirmed_kick_is_remembered(mod_test_app, tbl_mgr, new_ctx):
         assert servant_reads() == 0 and master_reads() == 0
     await executor2.terminate()
     await executor.terminate()
+
+
+# ==== Connection 行推迟到登录时插入（设计稿 2026-11-29-lazy-connection-row §3.1–3.4）====
+
+_IO_METHODS = (
+    "get",
+    "get_many",
+    "get_many_array_",
+    "range",
+    "range_read_",
+    "range_index_",
+    "commit",
+    "direct_set",
+    "is_synced",
+)
+_READ_METHODS = _IO_METHODS[:6]
+
+
+def _mock_io(stack, clients, names=_IO_METHODS) -> list:
+    """把这些 client 上读写库的方法都包上计数（照常调原来的），返回 mock 列表"""
+    from unittest.mock import patch
+
+    mocks = []
+    for client in clients:
+        for name in names:
+            if hasattr(client, name):
+                original = getattr(client, name)
+                mocks.append(
+                    stack.enter_context(patch.object(client, name, wraps=original))
+                )
+    return mocks
+
+
+def _all_clients(backend) -> list:
+    return [backend.master, *backend._servants]
+
+
+async def _row(table, conn_id: int):
+    """测试里直接读 master 上的行（测试代码不受"不读 master"的约束）"""
+    from hetu.data.backend.base import RowFormat
+
+    return await table.backend.master.get(table, conn_id, RowFormat.STRUCT)
+
+
+async def test_initialize_and_anonymous_calls_touch_no_backend(
+    mod_test_app, tbl_mgr, new_ctx
+):
+    """建连不碰库：initialize 只分配 id、记下地址和连接建立的时刻；匿名连接的调用、拆连接也不读写库"""
+    from contextlib import ExitStack
+
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    backend = executor.alive_checker.conn_tbl.backend
+    with ExitStack() as stack:
+        mocks = _mock_io(stack, _all_clients(backend))
+        await executor.initialize("203.0.113.9")
+        ok, _ = await executor.execute("report_ctx_timestamp")
+        assert ok
+        await executor.terminate()
+        assert sum(m.call_count for m in mocks) == 0
+    ctx = executor.context
+    assert ctx.connection_id != 0
+    assert ctx.address == "203.0.113.9"
+    assert ctx.connected_at_ > 0
+    assert ctx.connection_row_ is connection.ConnectionRow.NONE
+
+
+async def test_elevate_inserts_connection_row(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """登录时才插入本连接的行：owner 是用户，address，created 是连接建立的时刻，last_active 是登录时刻；登录后
+    第一次调用不写心跳（插入时就写好了），拆连接删掉这一行"""
+    from unittest.mock import patch
+
+    # 心跳每 IDLE/5 秒最多写一次；模块级的占位默认是 0（每次调用都到点），这里按服务器的默认值设
+    monkeypatch.setattr(connection, "ENDPOINT_CALL_IDLE_TIMEOUT", 120)
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("203.0.113.10")
+    ctx = executor.context
+    table = executor.alive_checker.conn_tbl
+    assert await _row(table, ctx.connection_id) is None  # 匿名连接没有行
+    before_login = time.time()
+    ok, rsp = await executor.execute("login", 31)
+    assert ok and rsp.message["id"] == 31  # type: ignore[union-attr]
+    row = await _row(table, ctx.connection_id)
+    assert row is not None
+    assert row.owner == 31
+    assert row.address == "203.0.113.10"
+    assert row.created == pytest.approx(ctx.connected_at_)
+    assert row.created <= before_login <= row.last_active
+    assert ctx.connection_row_ is connection.ConnectionRow.LOGGED_IN
+
+    master = table.backend.master
+    with patch.object(master, "direct_set", wraps=master.direct_set) as direct_set:
+        ok, _ = await executor.execute("report_ctx_timestamp")
+        assert ok
+        direct_set.assert_not_called()
+    await executor.terminate()
+    assert await _row(table, ctx.connection_id) is None
+
+
+async def test_kick_marks_old_row_instead_of_deleting(mod_test_app, tbl_mgr, new_ctx):
+    """顶号给旧连接那行打标记（owner 改成 0），不删：旧连接读到 owner 不是自己才算被顶号，读不到算副本还没
+    同步到，删了它就再也判不出来。新连接那行 owner 是用户"""
+    executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor1.initialize("")
+    await executor1.execute("login", 41)
+    executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor2.initialize("")
+    ok, rsp = await executor2.execute("login", 41)
+    assert ok and rsp.message["id"] == 41  # type: ignore[union-attr]
+    table = executor1.alive_checker.conn_tbl
+    old = await _row(table, executor1.context.connection_id)
+    new = await _row(table, executor2.context.connection_id)
+    assert old is not None and old.owner == 0
+    assert new is not None and new.owner == 41
+    await table.backend.wait_for_synced()
+    assert await executor1.alive_checker.kicked(executor1.context) is True
+    await executor2.terminate()
+    await executor1.terminate()
+    assert await _row(table, executor1.context.connection_id) is None
+
+
+async def test_kick_judgement_trusts_only_what_it_sees(mod_test_app, tbl_mgr, new_ctx):
+    """判被顶号只信正面证据：读到本行、owner 不是自己（被打了标记）才算；读不到（副本还没同步到刚插入的行）
+    算没被顶号，刚登录的人不会被误判。kicked() 和调用前的 is_illegal 一样判"""
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    await executor.execute("login", 51)
+    ctx = executor.context
+    checker = executor.alive_checker
+    real = checker.conn_tbl
+    seen: dict[str, object] = {"row": None}
+
+    class StubReads:
+        """副本读给定的行，别的照常"""
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        async def servant_get(self, row_id, row_format=None):
+            return seen["row"]
+
+    checker.conn_tbl = StubReads()  # type: ignore[assignment]
+    try:
+        assert await checker.kicked(ctx) is False
+        assert await checker.is_illegal(ctx, "test") is False
+        assert checker.row_seen is False
+
+        own = connection.Connection.new_row(ctx.connection_id)
+        own.owner = 51
+        seen["row"] = own
+        assert await checker.kicked(ctx) is False
+        assert checker.row_seen is True
+
+        marked = connection.Connection.new_row(ctx.connection_id)
+        marked.owner = 0
+        seen["row"] = marked
+        assert await checker.kicked(ctx) is True
+        assert checker.kicked_seen is True
+    finally:
+        checker.conn_tbl = real
+    await executor.terminate()
+
+
+async def test_bad_login_args_leave_nothing_to_clean(mod_test_app, tbl_mgr, new_ctx):
+    """参数类型错的登录在读的时候就抛了、没写：行的状态还是"没有"，拆连接不碰库。否则匿名客户端发一个参数
+    错的登录，就能让拆连接去读库"""
+    from contextlib import ExitStack
+
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    ok, _ = await executor.execute("login", {"x": 1})
+    assert not ok
+    assert executor.context.connection_row_ is connection.ConnectionRow.NONE
+    backend = executor.alive_checker.conn_tbl.backend
+    with ExitStack() as stack:
+        mocks = _mock_io(stack, _all_clients(backend))
+        await executor.terminate()
+        assert sum(m.call_count for m in mocks) == 0
+
+
+async def test_rejected_login_rereads_after_budget(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """
+    kick_logged_in=False 时读到一条还没闲置的旧连接：隔一个复制延迟预算再读一遍才拒。真有人登录着的照样被拒；
+    落后的副本上读到的若是上一个会话断开时刚删掉的行（这里在等预算的时候删掉它来模拟），第二遍读不到就照常登录
+    """
+    monkeypatch.setattr(connection, "ENDPOINT_CALL_IDLE_TIMEOUT", 120)
+    executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor1.initialize("")
+    await executor1.execute("login", 61)
+    backend = executor1.alive_checker.conn_tbl.backend
+    waits: list[float] = []
+
+    async def recording_wait(multiple: float = 1) -> None:
+        waits.append(multiple)
+
+    monkeypatch.setattr(connection, "wait_replication_budget", recording_wait)
+    executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor2.initialize("")
+    ok, rsp = await executor2.execute("login", 61, False)
+    assert ok and rsp.message["id"] == 0  # type: ignore[union-attr]
+    assert waits == [1]
+    assert executor2.context.connection_row_ is connection.ConnectionRow.NONE
+
+    async def old_session_ends(multiple: float = 1) -> None:
+        waits.append(multiple)
+        await executor1.terminate()
+        await backend.wait_for_synced()
+
+    monkeypatch.setattr(connection, "wait_replication_budget", old_session_ends)
+    executor3 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor3.initialize("")
+    ok, rsp = await executor3.execute("login", 61, False)
+    assert ok and rsp.message["id"] == 61  # type: ignore[union-attr]
+    assert waits == [1, 1]
+    await executor2.terminate()
+    await executor3.terminate()
+
+
+def _lose_first_commit_reply(monkeypatch) -> None:
+    """下一次提交照常执行，但调用方收到的是异常（回复丢了），ctx.caller 还是 0"""
+    from hetu.data.backend.session import Session
+
+    commit = Session.commit
+    state = {"lose": True}
+
+    async def lose_reply_once(self):
+        result = await commit(self)
+        if state["lose"]:
+            state["lose"] = False
+            raise ConnectionError("reply lost")
+        return result
+
+    monkeypatch.setattr(Session, "commit", lose_reply_once)
+
+
+async def test_login_again_after_lost_commit_reply(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """
+    登录的提交已经执行、回复丢了，连接没断（DEBUG 下 Endpoint 抛异常不断连接、用户代码吞了异常）：再登录一次
+    照常成功，不会给自己打上被顶号的标记（同一事务里先删再插同一个 id 会断言失败，每次登录都失败）
+    """
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    table = executor.alive_checker.conn_tbl
+    _lose_first_commit_reply(monkeypatch)
+    ok, _ = await executor.execute("login", 71)
+    assert not ok and executor.context.caller == 0
+    assert executor.context.connection_row_ is connection.ConnectionRow.MAYBE
+    await table.backend.wait_for_synced()
+    ok, rsp = await executor.execute("login", 71)
+    assert ok and rsp.message["id"] == 71  # type: ignore[union-attr]
+    row = await _row(table, executor.context.connection_id)
+    assert row is not None and row.owner == 71
+    await executor.terminate()
+    assert await _row(table, executor.context.connection_id) is None
+
+
+async def test_login_again_when_replicas_disagree(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """
+    之前那次登录已经提交（回复丢了）。再登录时按 id 读本行的那次落到还没同步到的副本、读不到，按 owner 读的那次
+    落到同步了的副本，读到的"已登录的旧连接"就是自己：当作已经登录成功。不特殊处理的话会给自己打上被顶号的标记、
+    再插同一个 id（repo.insert 断言失败）
+    """
+    executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor.initialize("")
+    table = executor.alive_checker.conn_tbl
+    _lose_first_commit_reply(monkeypatch)
+    ok, _ = await executor.execute("login", 73)
+    assert not ok
+    await table.backend.wait_for_synced()
+    _lag_connection_reads(monkeypatch, executor.context.connection_id, misses=1)
+    ok, rsp = await executor.execute("login", 73)
+    assert ok and rsp.message["id"] == 73  # type: ignore[union-attr]
+    row = await _row(table, executor.context.connection_id)
+    assert row is not None and row.owner == 73
+    await executor.terminate()
+
+
+async def test_login_again_after_lost_reply_and_kick(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """
+    之前那次登录的提交已经执行（回复丢了），之后别处又以同一用户登录、给本行打了标记：再登录一次也成功，把本行
+    改回自己、给对方打上标记，不报主键冲突（再插同一个 id 会 UNIQUE 冲突，之后每次登录都失败）
+    """
+    executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor1.initialize("")
+    table = executor1.alive_checker.conn_tbl
+    _lose_first_commit_reply(monkeypatch)
+    ok, _ = await executor1.execute("login", 72)
+    assert not ok
+    executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor2.initialize("")
+    ok, rsp = await executor2.execute("login", 72)
+    assert ok and rsp.message["id"] == 72  # type: ignore[union-attr]
+    await table.backend.wait_for_synced()
+
+    ok, rsp = await executor1.execute("login", 72)
+    assert ok and rsp.message["id"] == 72  # type: ignore[union-attr]
+    mine = await _row(table, executor1.context.connection_id)
+    theirs = await _row(table, executor2.context.connection_id)
+    assert mine is not None and mine.owner == 72
+    assert theirs is not None and theirs.owner == 0
+    await executor2.terminate()
+    await executor1.terminate()
+
+
+async def test_terminate_warns_only_when_row_must_exist(
+    monkeypatch, caplog, mod_test_app, tbl_mgr, new_ctx
+):
+    """拆连接删不掉行：登录成功过的记警告（这一行漏了），只是"可能已落库"（登录的提交途中被取消）的不记"""
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="HeTu.root")
+    monkeypatch.setattr(connection, "replication_budget", lambda: 0.001)
+    executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor1.initialize("")
+    await executor1.execute("login", 81)
+    conn_id = executor1.context.connection_id
+    executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor2.initialize("")
+    executor2.context.connection_row_ = connection.ConnectionRow.MAYBE
+
+    # 被顶号的连接跑断线 System 之前 ctx.caller 会被置回 0：告不告警按行的状态，不按它
+    executor1.context.caller = 0
+    with pytest.MonkeyPatch.context() as mp:
+        _lag_connection_reads(mp, conn_id, misses=1000)
+        await executor1.terminate()
+        assert any(str(conn_id) in r.getMessage() for r in caplog.records)
+        caplog.clear()
+        _lag_connection_reads(mp, executor2.context.connection_id, misses=1000)
+        await executor2.terminate()
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    await connection.del_connection(tbl_mgr, conn_id)  # 桩撤掉之后把漏下的那行删掉
+
+
+async def test_logged_in_connection_reads_no_master(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """
+    连接记账不读 master：登录（elevate 事务里的读）、调用前的顶号核查、kicked()、被顶号、拆连接删行都读副本。事务
+    读的加权随机换成只选副本（等于 master_weight: 0），master 上一次读都没有
+    """
+    import random
+    from contextlib import ExitStack
+
+    from hetu.data.backend import Backend
+
+    monkeypatch.setattr(
+        Backend,
+        "master_or_servant",
+        property(lambda self: random.choice(self._servants)),
+    )
+    executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    backend = executor1.alive_checker.conn_tbl.backend
+    with ExitStack() as stack:
+        reads = _mock_io(stack, [backend.master], _READ_METHODS)
+        await executor1.initialize("")
+        assert (await executor1.execute("login", 101))[0]
+        assert (await executor1.execute("report_ctx_timestamp"))[0]
+        executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+        await executor2.initialize("")
+        assert (await executor2.execute("login", 101))[0]  # 顶号
+        await executor1.alive_checker.kicked(executor1.context)
+        await executor2.terminate()
+        await executor1.terminate()
+        assert sum(m.call_count for m in reads) == 0
 
 
 async def test_anonymous_calls_write_no_heartbeat(mod_test_app, tbl_mgr, new_ctx):

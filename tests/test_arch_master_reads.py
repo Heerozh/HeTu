@@ -45,13 +45,8 @@ ALLOWED: dict[tuple[str, str], str] = {
         "data/backend/snowflake_timestamp.py",
         "get",
     ): "开服读时钟高水位：读到滞后值会把 ID 发重，每进程只读一两次",
-    (
-        "endpoint/connection.py",
-        "get",
-    ): (
-        "kicked()：顶号核查不能用滞后数据，只在收到顶号通知时、已登录连接拆连接时（决定断线 "
-        "System 以谁的身份跑）才读；RPC 热路径用的是 servant_get"
-    ),
+    # endpoint/connection.py 不在这里：连接记账（顶号核查、登录、删行）只读副本，代理部署下发给 master 的读也
+    # 可能落到副本，靠不住（设计稿 docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md §3.0）
 }
 
 

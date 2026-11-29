@@ -1818,11 +1818,11 @@ def test_websocket_motd(test_server):
 
 
 @pytest.mark.timeout(20)
-def test_websocket_setup_failure_deletes_connection_row(
+def test_websocket_setup_failure_writes_no_connection_row(
     monkeypatch, test_server, ws_redis_url
 ):
-    """initialize() 落库之后初始化再出错（这里让订阅管理器构造失败）：连接断开，
-    且本连接那行 Connection 必须被删掉，不能永远留在库里（匿名连接数按 IP 计数）"""
+    """初始化出错（这里让订阅管理器构造失败）：连接断开。这时还没登录，不落 Connection 行（行在登录时才插入，
+    设计稿 2026-11-29-lazy-connection-row §3.1）"""
     import redis
 
     class BrokenBroker:
@@ -2017,9 +2017,13 @@ def test_websocket_streaming_close_mid_fragment(test_server):
         # Redis 整个 session 共用、不清库，前面的用例可能留下行：只看本连接带来的变化
         before = await count_rows()
         client = await connect()
-        # 确认初始化完成，然后停在下一条消息的分片中间。
-        await client.send(["rpc", "echo_response", ["ready"]])
-        assert await client.recv() == ["rsp", ["ready"]]
+        # 登录（行在登录时才插入），然后停在下一条消息的分片中间。
+        await client.send(["rpc", "login", 199981])
+        assert await client.recv() == ["rsp", {"id": 199981}]
+        for _ in range(100):  # 副本上看得到这一行
+            if await count_rows() == before + 1:
+                break
+            await asyncio.sleep(0.02)
         assert await count_rows() == before + 1
         await client.write_frame(False, Opcode.BINARY, b"incomplete")
         await client.close()
@@ -2115,41 +2119,29 @@ def test_websocket_handshake_timeout_closes_with_rejected(monkeypatch, test_serv
 
 
 @pytest.mark.timeout(30)
-def test_websocket_disconnect_during_initialize_deletes_connection_row(
-    monkeypatch, test_server, ws_redis_url
+def test_websocket_disconnect_right_after_login_deletes_connection_row(
+    test_server, ws_redis_url
 ):
     """
-    客户端握手完立刻断开，服务端还在 initialize 里（Connection 行已经提交、在等副本同步）：拆连接
-    照样要删掉这一行。以前 initialize 在拆连接的 try 外面、行 id 也是返回之后
-    才记下，这一行就永远留在库里
+    客户端发完登录就断开，服务端的登录可能已经提交、也可能还在途中（行在登录时才插入）：拆连接照样要删掉这一行，
+    不能留在库里。行刚提交时副本上可能还没有，删行读不到会按复制延迟预算退避重试（设计稿
+    2026-11-29-lazy-connection-row §3.4）
     """
     import redis
 
-    from hetu.data.backend import Backend
-
-    entered = asyncio.Event()
-    wait_for_synced = Backend.wait_for_synced
-
-    async def slow_once(self):
-        if not entered.is_set():
-            entered.set()
-            await asyncio.sleep(1)  # 客户端趁这时断开
-        await wait_for_synced(self)
-
-    monkeypatch.setattr(Backend, "wait_for_synced", slow_once)
     r = redis.Redis.from_url(ws_redis_url)
     pattern = "pytest_1:Connection:*:id:*"
     before = len(r.keys(pattern))
 
     async def routine(connect):
         client = await connect()
-        await asyncio.wait_for(entered.wait(), 5)
+        await client.send(["rpc", "login", 199982])
         client.transport.abort()
         await _wait_server_connections(test_server.runtime, 0)
 
     test_server.websocket("/hetu/pytest_1", mimic=routine)
     assert len(r.keys(pattern)) == before, (
-        "初始化途中断开的连接把 Connection 行留在库里了"
+        "登录之后马上断开的连接把 Connection 行留在库里了"
     )
 
 
