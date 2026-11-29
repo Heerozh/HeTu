@@ -181,8 +181,9 @@ async def elevate(ctx: Context, user_id: int, kick_logged_in=True):
     Returns ``(False, reason)`` if this connection is already elevated, or ``user_id`` is
     logged in on another connection and ``kick_logged_in`` is false (unless that one has
     been idle longer than ``ENDPOINT_CALL_IDLE_TIMEOUT``). With ``kick_logged_in`` the
-    other connection is marked (its row's owner set to 0); the server then closes it
-    with ``CLOSE_KICKED`` (4001), and its ``on_disconnect`` runs with ``ctx.caller == 0``.
+    other connection is marked (its row's owner set to 0); about one replication budget
+    later, once a replica shows the mark, the server closes it with ``CLOSE_KICKED``
+    (4001), and its ``on_disconnect`` runs with ``ctx.caller == 0``.
 
     Notes
     -----

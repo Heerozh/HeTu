@@ -132,8 +132,11 @@ population while staying consistent.
   a connection offline yourself (admin tools, `hetu shell`), set the `owner` of
   its `Connection` row to 0 — do not delete the row: a connection whose row is
   gone can never be detected as kicked (a missing row reads as not yet
-  replicated). Changing `owner` sends no notification; the connection is closed
-  at the check before its next call.
+  replicated). Changing `owner` sends no notification: the connection is only
+  closed at the check before its first call made once
+  `CONNECTION_ALIVE_RECHECK_INTERVAL` has passed since its last check, and a
+  connection that makes no calls is never closed (it keeps receiving that
+  user's pushes).
 - Every server-initiated disconnect carries a close code, and clients decide
   whether to reconnect from it: `4002 rejected` means the client broke the
   rules (illegal call, malformed message, send-rate limit — typically a
@@ -169,7 +172,7 @@ population while staying consistent.
   the official Caddy image used by the reference deployment has no rate
   limiting, it needs the `caddy-ratelimit` module built in with xcaddy.
 - **Anonymous connections per IP** (`MAX_ANONYMOUS_CONNECTION_BY_IP`, 10 in the
-  template, unlimited when unset): an IP may hold at most this many connections
+  template; 0, unset or `null` means unlimited): an IP may hold at most this many connections
   that have not logged in yet (no successful `elevate`). At the limit, new
   connections from that IP get HTTP `429` before the WebSocket upgrade, with no
   `Retry-After` and the body `Too Many Anonymous Connections` (so it can be told
@@ -177,7 +180,8 @@ population while staying consistent.
   short-connection token is used. A connection stops counting once it logs in.
   As with the short-connection limit, an IPv6 /64 counts as one IP, loopback
   addresses are not limited, it relies on the real client address, and it is
-  counted in each worker's memory, so with N workers an IP can hold N times as
+  counted in each worker's memory (summed over all instances the worker
+  serves), so with N workers an IP can hold N times as
   many. Connections that have not logged in are not stored, so the
   `Connection` table only holds logged-in connections.
 - **Shared outgoing IPs**: behind a carrier NAT, an internet café, an office
