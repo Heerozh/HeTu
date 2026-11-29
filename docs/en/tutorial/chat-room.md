@@ -39,15 +39,18 @@ class ChatMessage(hetu.BaseComponent):
     name: str = hetu.property_field("", dtype="U32")
     text: str = hetu.property_field("", dtype="U256")
     kind: str = hetu.property_field("chat", dtype="U16")
-    created_at_ms: np.int64 = hetu.property_field(0, index=True)
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
 ```
 
 Notes on this declaration:
 
 - `permission=Permission.EVERYBODY` lets unauthenticated clients **read** this
   table. (Writes still go through `Systems`, which can have stricter permissions.)
-- `index=True` on `owner` and `created_at_ms` builds sorted indexes that
-  clients can `range`-query.
+- `index=True` on `owner` and `created_at_ms` builds sorted indexes. For
+  clients to query by them they must also be opened with `client_query` (by
+  default only point queries on `id`, see
+  [Concepts · What clients may query](../concepts.md#what-clients-may-query)):
+  here only `created_at_ms` opens `"range"`, to fetch the latest messages.
 - `dtype="U256"` declares a fixed-width 256-character UTF-32 column. Strings
   are stored in NumPy structured arrays, which is why widths are explicit.
 
@@ -220,10 +223,11 @@ HeTuClient.Instance.Connect("ws://127.0.0.1:2466/hetu/chat-room-1");
 // will automatically wait for the connection to be established before sending.
 await HeTuClient.Instance.CallSystem("user_login", 1001, "Alice");
 
-// The latest 1024 messages: desc takes them from the newest end. Ascending would
-// stay on the oldest 1024 and new messages could never enter once it is full
+// The latest 200 messages (limit is at most the server's MAX_RANGE_LIMIT, 200 by
+// default): desc takes them from the newest end. Ascending would stay on the
+// oldest 200 and new messages could never enter once it is full
 var messages = await HeTuClient.Instance.WatchRange<ChatMessage>(
-    "created_at_ms", 0, long.MaxValue, 1024, desc: true);
+    "created_at_ms", 0, long.MaxValue, 200, desc: true);
 
 messages.AddTo(gameObject);
 messages.ObserveAdd()  // the initial rows are emitted first, newest first

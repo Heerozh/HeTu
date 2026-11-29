@@ -546,7 +546,16 @@ async def _client_main(args, uids, url, ready, ctrl):
             msg = pipe.decode(ctx, _bytes(await ws.recv()))
             assert isinstance(msg, list) and msg[0] == "rsp", msg
             if chat:
-                req = ["sub", "ChatMessage", "range", "id", 0, MAX_ID, args.limit, True]
+                req = [
+                    "sub",
+                    "ChatMessage",
+                    "range",
+                    "created_at_ms",
+                    0,
+                    MAX_ID,
+                    args.limit,
+                    True,
+                ]
             else:
                 req = ["sub", "Item", "range", "owner", uid, None, args.limit, False]
             await ws.send(pipe.encode(ctx, [*req, True]))
@@ -961,7 +970,7 @@ async def check_consistency(args, states: dict[int, set[int]]) -> dict[str, Any]
         table = tables.get_table(app.ChatMessage)
         assert table
         ids = await master.range(
-            table, "id", 0, MAX_ID, args.limit, True, RowFormat.ID_LIST
+            table, "created_at_ms", 0, MAX_ID, args.limit, True, RowFormat.ID_LIST
         )
         want = {int(i) for i in ids}
         diffs = [(len(want - have), len(have - want)) for have in states.values()]
@@ -1444,9 +1453,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--port", type=int, default=23466)
     ap.add_argument("--workers", type=int, default=1, help="服务器 WORKER_NUM")
     ap.add_argument("--conns", type=int, default=2000)
-    ap.add_argument(
-        "--limit", type=int, default=0, help="item 默认 100，chat 默认 1024"
-    )
+    ap.add_argument("--limit", type=int, default=0, help="item 默认 100，chat 默认 200")
     ap.add_argument("--items", type=int, default=30, help="item：每人初始物品数")
     ap.add_argument("--items-min", type=int, default=20)
     ap.add_argument("--items-max", type=int, default=40)
@@ -1521,7 +1528,7 @@ def parse_args() -> argparse.Namespace:
     args.cprofile_steps = set(cpus(args.cprofile_steps))
     args.replicas = [u for u in args.replica.split(",") if u]
     if not args.limit:
-        args.limit = 100 if args.scenario == "item" else 1024
+        args.limit = 100 if args.scenario == "item" else 200
     if not args.rates:
         args.rates = "500,1000,2000" if args.scenario == "item" else "0.5,1,2,5"
     if not args.writers:

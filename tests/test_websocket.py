@@ -2172,3 +2172,36 @@ def test_no_access_log(test_server, caplog):
     assert response.status == 200
     access = [r for r in caplog.records if r.name == "aiohttp.access"]
     assert access == []
+
+
+@pytest.mark.timeout(20)
+def test_websocket_disallowed_query_replies_none(test_server):
+    """
+    客户端查询白名单：没开放的查法回 None（get 回 None 行，range 回空列表），连接不断开，之后的
+    消息照常处理。PublicConfig.key 没声明 client_query；id 不能做区间查询
+    """
+    replies = []
+
+    async def routine(connect):
+        client = await connect()
+        await client.send(["rpc", "set_public_name", 7301, "A"])
+        await client.recv()
+        for frame in (
+            ["sub", "PublicConfig", "get", "key", "motd"],
+            ["sub", "PublicConfig", "range", "key", "a", "z", 10],
+            ["sub", "PublicNames", "range", "id", 0, 2**63 - 1, 10],
+            ["sub", "PublicNames", "get", "owner", 7301],
+        ):
+            await client.send(frame)
+            replies.append(await client.recv())
+        await client.send(["rpc", "echo_response", ["still open"]])
+        replies.append(await client.recv())
+
+    test_server.websocket("/hetu/pytest_1", mimic=routine)
+    assert replies[:3] == [
+        ["sub", None, None],
+        ["sub", None, []],
+        ["sub", None, []],
+    ]
+    assert replies[3][0] == "sub" and replies[3][1] and replies[3][2]["name"] == "A"
+    assert replies[4] == ["rsp", ["still open"]]

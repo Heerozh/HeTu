@@ -71,7 +71,8 @@ import hetu
 class Player(hetu.BaseComponent):
     """玩家数据表。/ The player data table."""
 
-    owner: np.int64 = hetu.property_field(0, unique=True)
+    # 客户端只能按 owner 查自己那行 / clients may only look up their own row
+    owner: np.int64 = hetu.property_field(0, unique=True, client_query="caller")
     name: str = hetu.property_field("", dtype="U32")
     online: bool = hetu.property_field(False)
 '''

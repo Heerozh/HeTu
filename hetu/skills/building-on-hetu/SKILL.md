@@ -22,7 +22,7 @@ Everything an app touches is exported at the top level:
 | Symbol                                                                               | Role                                                     |
 |--------------------------------------------------------------------------------------|----------------------------------------------------------|
 | `@define_component(namespace=, permission=, backend=, volatile=)`                    | Declare a typed table                                    |
-| `property_field(default, dtype=, index=, unique=, point_sub=, hidden=, groupby=, commit_seq=)` | Declare a column                               |
+| `property_field(default, dtype=, index=, unique=, point_sub=, hidden=, groupby=, commit_seq=, client_query=)` | Declare a column                 |
 | `BaseComponent`                                                                      | Base class for a component; `.new_row()`, `.new_rows(n)` |
 | `@define_system(namespace=, components=, permission=, depends=, retry=, call_lock=)` | Declare a transactional RPC                              |
 | `@define_endpoint(namespace=, permission=)`                                          | Declare a raw (non-transactional) RPC                    |
@@ -40,7 +40,8 @@ import numpy as np
 
 @hetu.define_component(namespace="Game", permission=hetu.Permission.EVERYBODY)
 class Player(hetu.BaseComponent):
-    owner: np.int64 = hetu.property_field(0, unique=True)
+    # clients may only look up their own row by owner
+    owner: np.int64 = hetu.property_field(0, unique=True, client_query="caller")
     name: str = hetu.property_field("", dtype="U32")  # strings are fixed-width!
 
 
@@ -142,6 +143,16 @@ working examples — read them first.
   every subscription push (admins included; writes touching only hidden columns
   push nothing), and clients may not subscribe by it. Systems still read/write
   it, and `ResponseToClient` data is not filtered.
+- **Client queries are closed by default** — clients may only point-query `id`,
+  plus the judgment column and unique indexes of `eq`-checked `OWNER` / `RLS`
+  components (`owner` of `OWNER` only for the caller's own value). Open other
+  indexes with `property_field(..., client_query="point" | "range" | "caller")`;
+  `id` never allows ranges, so "latest N" needs an indexed timestamp column with
+  `client_query="range"`. Disallowed queries return null to the client and log a
+  server warning. Not part of the schema (no `hetu upgrade`); the field must
+  already be indexed. On `OWNER` / `RLS` components, opening `range` on another
+  index means filter-after-read (other users' rows still use up `limit`); sort
+  your own rows with a composite index grouped by the judgment column instead.
 - **Subscriptions** — clients `select` one row (by unique key) or `range` over an
   indexed column; the server pushes deltas via Redis pub/sub, permission-filtered.
   No polling.

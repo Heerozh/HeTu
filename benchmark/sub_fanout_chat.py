@@ -4,7 +4,7 @@
 模型
 ----
 - 一个进程 = 一个 worker：C 个 SubscriptionBroker（= C 个连接，不经过 WebSocket），每个都
-  subscribe_range(ChatMessage, "id", 0, MAX, LIMIT, desc=True)——examples/chat 客户端
+  subscribe_range(ChatMessage, "created_at_ms", 0, MAX, LIMIT, desc=True)——examples/chat 客户端
   "最近 N 条消息"的写法。
 - 先灌 LIMIT 条消息，再按 RATE 条/秒插入 M 条（同进程写，写入本身的成本可忽略）。每条消息
   让每个连接收到"新行进入 + 最旧一行离开"。
@@ -64,7 +64,7 @@ class ChatMessage(hetu.BaseComponent):
     name: str = hetu.property_field("", dtype="U32")
     text: str = hetu.property_field("", dtype="U256")
     kind: str = hetu.property_field("chat", dtype="U16")
-    created_at_ms: np.int64 = hetu.property_field(0, index=True)
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
 
 
 @hetu.define_system(
@@ -143,7 +143,7 @@ async def run(args) -> None:
     for _ in range(args.conns):
         broker = SubscriptionBroker(backend)
         sub_id, rows = await broker.subscribe_range(
-            table, ctx, "id", 0, MAX_ID, args.limit, True
+            table, ctx, "created_at_ms", 0, MAX_ID, args.limit, True
         )
         assert sub_id and len(rows) == args.limit, (sub_id, len(rows))
         brokers.append(broker)
@@ -255,7 +255,7 @@ def main() -> None:
     ap.add_argument("--master", default="redis://127.0.0.1:23400/0")
     ap.add_argument("--replica", default="", help="读副本；不给则读 master")
     ap.add_argument("--conns", type=int, default=200, help="连接数（同一 worker）")
-    ap.add_argument("--limit", type=int, default=1024, help="每个连接订阅最近多少条")
+    ap.add_argument("--limit", type=int, default=200, help="每个连接订阅最近多少条")
     ap.add_argument("--msgs", type=int, default=10, help="计时窗口里发多少条消息")
     ap.add_argument("--rate", type=float, default=2.0, help="每秒几条消息")
     ap.add_argument("--profile", action="store_true", help="计时窗口里跑 cProfile")

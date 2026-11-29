@@ -2779,7 +2779,7 @@ async def agent_ref(new_component_env, mod_auto_backend):
     @define_component(namespace="pytest", permission=Permission.OWNER, table_sub=True)
     class Agent(BaseComponent):
         owner: np.int64 = property_field(0, index=True, hidden=True)
-        level: np.int32 = property_field(0, index=True)
+        level: np.int32 = property_field(0, index=True, client_query="range")
         hp: np.int32 = property_field(100)
         role: str = property_field("", dtype="U8", index=True, hidden=True)
         secret: np.int64 = property_field(0, hidden=True)

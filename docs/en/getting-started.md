@@ -89,6 +89,8 @@ and move `hello.py`/`main.py` (or whatever stub it generated) out of the way.
 Put this in `src/app.py`:
 
 ```python
+import time
+
 import hetu
 import numpy as np
 
@@ -97,6 +99,8 @@ import numpy as np
 class Greeting(hetu.BaseComponent):
     owner: np.int64 = hetu.property_field(0, index=True)
     text: str = hetu.property_field("", dtype="U64")
+    # client_query: lets clients run range queries on it (by default only id point queries)
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
 
 
 @hetu.define_system(
@@ -106,6 +110,7 @@ async def say_hello(ctx: hetu.SystemContext, name: str):
     row = Greeting.new_row()
     row.owner = ctx.caller or 0
     row.text = f"Hello, {name}!"
+    row.created_at_ms = int(time.time() * 1000)
     await ctx.repo[Greeting].insert(row)
 ```
 
@@ -159,10 +164,10 @@ After calling `say_hello`, the row exists in the SQLite file (or Redis). You
 can prove it by adding a temporary client subscription:
 
 ```csharp
-// desc: take the 100 rows with the largest (newest) ids. Snowflake ids grow over
-// time; ascending would stay on the oldest 100 rows and new rows could never enter
+// desc: take the 100 rows with the largest (newest) created_at_ms. Ascending would
+// stay on the oldest 100 rows and new rows could never enter
 var sub = await HeTuClient.Instance.WatchRange<Greeting>(
-    "id", 0, long.MaxValue, 100, desc: true);
+    "created_at_ms", 0, long.MaxValue, 100, desc: true);
 sub.AddTo(gameObject); // dont forget! Otherwise, you will receive a warning about GC leaks when you stop playing.
 sub.ObserveAdd().Subscribe(row => Debug.Log(row.Text));
 ```

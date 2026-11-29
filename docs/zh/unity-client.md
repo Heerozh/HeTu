@@ -168,6 +168,12 @@ HeTuClient.Instance.SystemLocalCallbacks["move_to"] = args =>
 `ArgumentOutOfRangeException`，请求不会发出去；超过上限的，服务端当作非法操作，以 4002 断开连接，
 SDK 不会重连。要看的行更多，就分页订多个窗口；"行多、行小、很少变"的整张表用 `WatchTable`。
 
+按哪些索引能查由服务端决定：`WatchRow` / `WatchRange` 按非 `id` 的索引查，要服务端在组件上用 `client_query`
+开放（判定为相等的 RLS 组件的判定列、`unique` 索引默认能点查，`OWNER` 的 `owner` 只能查自己，见
+[概念 · 客户端能怎么查](concepts.md#客户端能怎么查)）。没开放的
+查询返回 `null`，连接不断开，原因只写在服务端日志里，开发时请留意。`id` 只能点查：按时间取最新 N 条，请按带索引的
+时间戳字段（比如 `created_at_ms`）用 `desc: true` 查。
+
 `WatchTable` 返回的对象和 `WatchRange` 是同一个 `IndexSubscription<T>`，事件与 R3 流用法完全一样，
 区别在服务端：`WatchRange` 为结果集里的每一行各订阅一个频道，一次最多 `MAX_RANGE_LIMIT` 行；
 `WatchTable` 不管多少行都只订一个表级频道。代价是该表**任何**写入都会触发一次
@@ -232,6 +238,8 @@ var log = await HeTuClient.Instance.WatchRange<ChangeLog>(
     group: new Dictionary<string, object> { ["owner"] = myId });
 ```
 
+- **服务端要开放区间查询**：提交序号列要声明 `client_query="range"`，比如
+  `seq = property_field(0, commit_seq=True, groupby="owner", client_query="range")`，否则订阅返回 `null`。
 - **游标只沿连续的号推进**：同一批推送里有多行时，按 `seq` 排好，从游标加一开始一个号接一个号地处理，处理到哪就把
   游标推到哪。遇到缺号就停下，后面的行先缓存起来：读写分离代理按命令分流、原生 cluster 下有多个副本时，服务器读回
   这一批时可能漏掉中间某一行，下一批推送会补上。不要直接把游标推到这一批里最大的号，那样漏掉的那一行就永远不会被
