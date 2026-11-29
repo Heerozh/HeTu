@@ -755,6 +755,116 @@ async def test_login_again_after_lost_reply_and_kick(
     await executor1.terminate()
 
 
+async def test_relogin_with_stale_owner_index_does_not_skip_the_kick(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """
+    之前那次登录已经提交（回复丢了），之后被别处登录打了标记。再登录时按 id 读本行落到同步了的副本（owner=0），按
+    owner 读落到更旧的副本（索引里 owner 等于用户的还是本行），取到的是缓存里那份 owner=0 的本行。不能把它当成
+    "已登录的旧连接就是自己"直接返回成功：那样对方没被顶，本连接之后反被判成被顶号。要重读，照常顶掉对方、改回自己
+    """
+    import copy
+
+    from hetu.data.backend.session import Session
+
+    executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor1.initialize("")
+    table = executor1.alive_checker.conn_tbl
+    _lose_first_commit_reply(monkeypatch)
+    ok, _ = await executor1.execute("login", 174)
+    assert not ok
+    await table.backend.wait_for_synced()
+
+    # 记下此刻（别处登录之前）按 owner 读索引的结果，之后当成落后的副本重放一次
+    original = Session.master_or_servant
+    captured: dict = {}
+
+    class Recording:
+        def __init__(self, client):
+            self._client = client
+
+        def __getattr__(self, name):
+            return getattr(self._client, name)
+
+        async def range_read_(self, ref, index_name, *args, **kwargs):
+            result = await self._client.range_read_(ref, index_name, *args, **kwargs)
+            if ref.comp_cls is connection.Connection and index_name == "owner":
+                captured.setdefault("stale", copy.deepcopy(result))
+            return result
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            Session,
+            "master_or_servant",
+            property(lambda s: Recording(original.fget(s))),  # type: ignore[union-attr]
+        )
+        async with table.session() as session:
+            assert await session.using(connection.Connection).get(owner=174)
+    assert captured["stale"][0] == [executor1.context.connection_id]
+
+    executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor2.initialize("")
+    assert (await executor2.execute("login", 174))[0]  # 给 executor1 的行打标记
+    await table.backend.wait_for_synced()
+
+    replays = {"left": 1}
+
+    class StaleOwnerIndex(Recording):
+        async def range_read_(self, ref, index_name, *args, **kwargs):
+            if (
+                ref.comp_cls is connection.Connection
+                and index_name == "owner"
+                and replays["left"] > 0
+            ):
+                replays["left"] -= 1
+                return copy.deepcopy(captured["stale"])
+            return await self._client.range_read_(ref, index_name, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            Session,
+            "master_or_servant",
+            property(lambda s: StaleOwnerIndex(original.fget(s))),  # type: ignore[union-attr]
+        )
+        ok, rsp = await executor1.execute("login", 174)
+    assert ok and rsp.message["id"] == 174  # type: ignore[union-attr]
+    mine = await _row(table, executor1.context.connection_id)
+    theirs = await _row(table, executor2.context.connection_id)
+    assert mine is not None and mine.owner == 174
+    assert theirs is not None and theirs.owner == 0
+    await executor2.terminate()
+    await executor1.terminate()
+
+
+async def test_relogin_as_self_refreshes_last_active(
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+):
+    """
+    之前那次登录已经提交（回复丢了），隔了超过 ENDPOINT_CALL_IDLE_TIMEOUT 才重新登录：读到的"已登录的旧连接"就是
+    自己，也要刷新 last_active，否则刚重新登录就会被 kick_logged_in=False 的登录当成闲置的踢掉
+    """
+    monkeypatch.setattr(connection, "ENDPOINT_CALL_IDLE_TIMEOUT", 120)
+    executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor1.initialize("")
+    table = executor1.alive_checker.conn_tbl
+    _lose_first_commit_reply(monkeypatch)
+    ok, _ = await executor1.execute("login", 195)
+    assert not ok
+    await table.backend.wait_for_synced()
+    time_time = time.time
+    monkeypatch.setattr(time, "time", lambda: time_time() + 1000)  # 隔了很久才重新登录
+    ok, rsp = await executor1.execute("login", 195)
+    assert ok and rsp.message["id"] == 195  # type: ignore[union-attr]
+    await table.backend.wait_for_synced()
+
+    executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
+    await executor2.initialize("")
+    ok, rsp = await executor2.execute("login", 195, False)
+    assert ok and rsp.message["id"] == 0, "刚重新登录的连接被当成闲置的踢掉了"  # type: ignore[union-attr]
+    await executor2.terminate()
+    await executor1.terminate()
+
+
 class _StaleReplica:
     """checker.conn_tbl 的替身：副本读给定的行（还没同步到最近一次写入的旧版本），别的照常"""
 

@@ -246,9 +246,18 @@ async def _elevate_txn(
             # 如果此用户已经登录
             already = await repo.get(owner=user_id)
             if already is not None and int(already.id) == ctx.connection_id:
-                # 已登录的"旧连接"就是自己：之前那次提交成功了。只读，不提交
-                return None
-            if already is not None:
+                if already.owner != user_id:
+                    # 按 owner 读的索引和按 id 读到的本行对不上（两次读落到了同步进度不同的副本）：缓存里的本行
+                    # 已经不是自己的了，重读
+                    raise RaceCondition(
+                        _(
+                            "登录时读到的本连接的行前后不一致，可能是副本还没同步到，重试"
+                        )
+                    )
+                # 已登录的"旧连接"就是自己：之前那次提交成功了。下面照常改回自己、刷新 last_active（隔了很久才
+                # 重新登录的，不刷新会被 kick_logged_in=False 的登录当成闲置踢掉），提交时按版本校验
+                own = already
+            elif already is not None:
                 idle = time.time() - already.last_active
                 # 如果要求强制踢人，或者该连接last_active时间已经超时（说明服务器强关数据残留了）
                 if kick_logged_in or idle > ENDPOINT_CALL_IDLE_TIMEOUT:
