@@ -245,6 +245,29 @@ class ServerHarness:
             raise errors[0]
         return result
 
+    def client(self, path: str, routine: Callable[[str], Awaitable[Any]]) -> Any:
+        """
+        起服，用 `routine(url)` 跑客户端逻辑，再停服，返回 routine 的返回值。url 是
+        `ws://127.0.0.1:<端口><path>`：给自带客户端的测试用（如 Python 客户端 SDK 的 hetu_client）。
+        routine 的异常、超时同 `websocket()`：等服务停下之后原样抛给测试
+        """
+        errors: list[BaseException] = []
+
+        async def body(host: str) -> Any:
+            try:
+                async with asyncio.timeout(self.routine_timeout):
+                    return await routine(f"ws://{host}{path}")
+            except _PASS_THROUGH:
+                raise
+            except BaseException as e:  # noqa: BLE001 留到服务停下之后原样抛给测试
+                errors.append(e)
+                return None
+
+        result = self._run(body)
+        if errors:
+            raise errors[0]
+        return result
+
     def request(self, method: str, path: str, **kwargs: Any) -> HttpResult:
         """起服，发一个 HTTP 请求，再停服。kwargs 原样传给 aiohttp 客户端的 request（比如 data）"""
 
