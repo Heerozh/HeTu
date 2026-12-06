@@ -76,7 +76,7 @@ ChaCha20-Poly1305）；测试用 pytest + pytest-asyncio 和 HeTu 的 `ServerHar
 - Create: `ClientSDK/python/src/hetu_client/__init__.py`（临时，Task 2 换掉）
 - Modify: `pyproject.toml`（HeTu 根）
 
-- [ ] **Step 1: 写 `ClientSDK/python/pyproject.toml`**
+- [x] **Step 1: 写 `ClientSDK/python/pyproject.toml`**
 
 ```toml
 [build-system]
@@ -108,7 +108,7 @@ asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
 ```
 
-- [ ] **Step 2: 写占位的 `ClientSDK/python/README.md`**（`readme` 指着它，没有它装不上）
+- [x] **Step 2: 写占位的 `ClientSDK/python/README.md`**（`readme` 指着它，没有它装不上）
 
 ```markdown
 # hetudb-client
@@ -116,7 +116,7 @@ asyncio_default_test_loop_scope = "function"
 河图（HeTu）的 Python 客户端。
 ```
 
-- [ ] **Step 3: 写临时的 `ClientSDK/python/src/hetu_client/__init__.py`**
+- [x] **Step 3: 写临时的 `ClientSDK/python/src/hetu_client/__init__.py`**
 
 ```python
 """
@@ -126,7 +126,7 @@ HeTu Python client (asyncio + aiohttp). See README.md.
 """
 ```
 
-- [ ] **Step 4: 改 HeTu 根 `pyproject.toml`**
+- [x] **Step 4: 改 HeTu 根 `pyproject.toml`**
 
 `[tool.uv.workspace]` 加成员：
 
@@ -148,12 +148,12 @@ members = ["benchmark", "ClientSDK/python"]
 hetudb-client = { workspace = true }
 ```
 
-- [ ] **Step 5: 装上并确认能导入**
+- [x] **Step 5: 装上并确认能导入**
 
 Run: `uv lock && uv sync && uv run python -c "import hetu_client; print(hetu_client.__file__)"`
 Expected: `uv lock` 打出 `Added hetudb-client v0.1.0`，最后打印 `…/ClientSDK/python/src/hetu_client/__init__.py`
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add ClientSDK/python pyproject.toml uv.lock
@@ -170,7 +170,7 @@ git commit -m "build(client-sdk): ClientSDK/python 包骨架（hetudb-client）�
 - Create: `ClientSDK/python/src/hetu_client/pipeline.py`
 - Modify: `ClientSDK/python/src/hetu_client/__init__.py`（这一步的版本只导出 errors 与 pipeline）
 
-- [ ] **Step 1: 写测试 `ClientSDK/python/tests/test_pipeline.py`**
+- [x] **Step 1: 写测试 `ClientSDK/python/tests/test_pipeline.py`**
 
 ```python
 """
@@ -293,12 +293,12 @@ def test_crypto_rejects_truncated_frames():
         client.decode(b"short")
 ```
 
-- [ ] **Step 2: 跑，确认失败**
+- [x] **Step 2: 跑，确认失败**
 
 Run: `uv run pytest -c ClientSDK/python/pyproject.toml ClientSDK/python/tests -q`
 Expected: 收集时报错 `ImportError: cannot import name 'ClientPipeline' from 'hetu_client'`
 
-- [ ] **Step 3: 写 `ClientSDK/python/src/hetu_client/errors.py`**
+- [x] **Step 3: 写 `ClientSDK/python/src/hetu_client/errors.py`**
 
 ```python
 """
@@ -429,7 +429,7 @@ class SubscribeFailed(HeTuError):
         self.info = info
 ```
 
-- [ ] **Step 4: 写 `ClientSDK/python/src/hetu_client/pipeline.py`**
+- [x] **Step 4: 写 `ClientSDK/python/src/hetu_client/pipeline.py`**
 
 ```python
 """
@@ -693,7 +693,7 @@ def layers_from_config(
     return layers
 ```
 
-- [ ] **Step 5: 这一步的 `__init__.py`（Task 4 换成完整版）**
+- [x] **Step 5: 这一步的 `__init__.py`（Task 4 换成完整版）**
 
 ```python
 """
@@ -743,17 +743,17 @@ __all__ = [
 ]
 ```
 
-- [ ] **Step 6: 跑，确认通过**
+- [x] **Step 6: 跑，确认通过**
 
 Run: `uv run pytest -c ClientSDK/python/pyproject.toml ClientSDK/python/tests -q`
 Expected: `10 passed`
 
-- [ ] **Step 7: 检查**
+- [x] **Step 7: 检查**
 
 Run: `uv run ruff format ClientSDK/python && uv run ruff check ClientSDK/python && uv run basedpyright ClientSDK/python`
 Expected: 无报错
 
-- [ ] **Step 8: 提交**
+- [x] **Step 8: 提交**
 
 ```bash
 git add ClientSDK/python
@@ -767,7 +767,7 @@ git commit -m "feat(client-sdk): 客户端一侧的 jsonb / zlib / crypto 层与
 **Files:**
 - Create: `tests/test_client_sdk_pipeline.py`
 
-- [ ] **Step 1: 写 `tests/test_client_sdk_pipeline.py`**
+- [x] **Step 1: 写 `tests/test_client_sdk_pipeline.py`**
 
 ```python
 """
@@ -870,13 +870,13 @@ def test_layers_from_config_rejects_unsupported_layers():
         hetu_client.layers_from_config([{"type": "zstd"}])
 ```
 
-- [ ] **Step 2: 跑**
+- [x] **Step 2: 跑**
 
 Run: `uv run pytest tests/test_client_sdk_pipeline.py -q`
 Expected: `9 passed`。这是两份实现对跑，Task 2 写对了就直接过；不过说明客户端的层和服务端不一致，以服务端为准改
 客户端。
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git add tests/test_client_sdk_pipeline.py
@@ -899,7 +899,7 @@ git commit -m "test(client-sdk): 客户端的层对服务端的层——三种 a
 
 连接层和订阅放在一个 Task 里：读循环收到 `sub` 回复时就要在订阅表里登记（之后的推送紧跟着就可能到），两边分不开。
 
-- [ ] **Step 1: 写假传输 `ClientSDK/python/tests/fakes.py`**
+- [x] **Step 1: 写假传输 `ClientSDK/python/tests/fakes.py`**
 
 ```python
 """
@@ -999,7 +999,7 @@ async def settle() -> None:
         await asyncio.sleep(0)
 ```
 
-- [ ] **Step 2: 写调用的测试 `ClientSDK/python/tests/test_calls.py`**
+- [x] **Step 2: 写调用的测试 `ClientSDK/python/tests/test_calls.py`**
 
 ```python
 """调用：回复按顺序对应、rej / err、等推送的调用、超时不撤位置、断开收尾。"""
@@ -1157,7 +1157,7 @@ async def test_counters_and_close_hook():
     assert t.closed_by_client == 1000
 ```
 
-- [ ] **Step 3: 写订阅的测试 `ClientSDK/python/tests/test_subscriptions.py`**
+- [x] **Step 3: 写订阅的测试 `ClientSDK/python/tests/test_subscriptions.py`**
 
 ```python
 """订阅：本地数据与事件、共享核心与计数、退订的时机、迟到的回复、本地校验。"""
@@ -1406,7 +1406,7 @@ async def test_close_drops_parked_unsubs_and_keeps_data():
     assert len(t.sent) == 2
 ```
 
-- [ ] **Step 4: 写 `connect()` 的测试 `ClientSDK/python/tests/test_connect.py`**
+- [x] **Step 4: 写 `connect()` 的测试 `ClientSDK/python/tests/test_connect.py`**
 
 对端是本地的 aiohttp 服务器，只做 WebSocket 升级。最后一条钉的是 aiohttp 的一个坑：共用的 `ClientSession` 缺省最多
 100 条连接，WebSocket 也占名额，满了之后 `ws_connect` 只是干等（2026-12-06 在 aiohttp 3.14.5 上实测第 101 条卡住）。
@@ -1500,13 +1500,13 @@ async def test_timeout_on_a_full_shared_session_names_the_pool_limit(serve):
         await first.close()
 ```
 
-- [ ] **Step 5: 跑，确认失败**
+- [x] **Step 5: 跑，确认失败**
 
 Run: `uv run pytest -c ClientSDK/python/pyproject.toml ClientSDK/python/tests -q`
 Expected: 收集时报 2 个 `ImportError: cannot import name 'HeTuClient' from 'hetu_client'`（`test_calls.py`、
 `test_subscriptions.py` 都 import `fakes`），整轮中断
 
-- [ ] **Step 6: 写 `ClientSDK/python/src/hetu_client/observer.py`**
+- [x] **Step 6: 写 `ClientSDK/python/src/hetu_client/observer.py`**
 
 ```python
 """
@@ -1549,7 +1549,7 @@ class Observer:
         pass
 ```
 
-- [ ] **Step 7: 写 `ClientSDK/python/src/hetu_client/subscription.py`**
+- [x] **Step 7: 写 `ClientSDK/python/src/hetu_client/subscription.py`**
 
 ```python
 """
@@ -1993,7 +1993,7 @@ class SubscriptionTable:
         self.in_flight = 0
 ```
 
-- [ ] **Step 8: 写 `ClientSDK/python/src/hetu_client/client.py`**
+- [x] **Step 8: 写 `ClientSDK/python/src/hetu_client/client.py`**
 
 ```python
 """
@@ -2650,7 +2650,7 @@ def _retry_after(headers: Any) -> float | None:
         return None
 ```
 
-- [ ] **Step 9: 换成完整的 `__init__.py`**
+- [x] **Step 9: 换成完整的 `__init__.py`**
 
 ```python
 """
@@ -2710,17 +2710,17 @@ __all__ = [
 ]
 ```
 
-- [ ] **Step 10: 跑，确认通过**
+- [x] **Step 10: 跑，确认通过**
 
 Run: `uv run pytest -c ClientSDK/python/pyproject.toml ClientSDK/python/tests -q`
 Expected: `50 passed`
 
-- [ ] **Step 11: 检查**
+- [x] **Step 11: 检查**
 
 Run: `uv run ruff format ClientSDK/python && uv run ruff check ClientSDK/python && uv run basedpyright ClientSDK/python`
 Expected: 无报错
 
-- [ ] **Step 12: 提交**
+- [x] **Step 12: 提交**
 
 ```bash
 git add ClientSDK/python
@@ -2735,7 +2735,7 @@ git commit -m "feat(client-sdk): 连接层——调用 / 等推送的调用 / �
 - Modify: `tests/fixtures/server_harness.py`（`ServerHarness` 加 `client` 方法）
 - Create: `tests/test_client_sdk_ws.py`
 
-- [ ] **Step 1: `ServerHarness` 加 `client`，放在 `websocket()` 之后、`request()` 之前**
+- [x] **Step 1: `ServerHarness` 加 `client`，放在 `websocket()` 之后、`request()` 之前**
 
 ```python
     def client(self, path: str, routine: Callable[[str], Awaitable[Any]]) -> Any:
@@ -2766,7 +2766,7 @@ git commit -m "feat(client-sdk): 连接层——调用 / 等推送的调用 / �
 `client()` 不吞任何异常，方法说明里写了；模块说明第 3 条（routine 抛的 `ConnectionClosedOK` 被吞掉）只说 `websocket()`，
 不用改。
 
-- [ ] **Step 2: 写 `tests/test_client_sdk_ws.py`**
+- [x] **Step 2: 写 `tests/test_client_sdk_ws.py`**
 
 ```python
 """
@@ -3008,18 +3008,18 @@ def test_many_connections_in_one_loop(make_server):
     make_server().client(PATH, routine)
 ```
 
-- [ ] **Step 3: 跑（Redis 与 SQLite）**
+- [x] **Step 3: 跑（Redis 与 SQLite）**
 
 Run: `uv run pytest tests/test_client_sdk_ws.py -q`
 Expected: `16 passed`（8 条 × 2 个后端，约 6 秒）。没有 Docker 时
 `HETU_TEST_BACKENDS=sqlite uv run pytest tests/test_client_sdk_ws.py -q`，`8 passed, 8 skipped`
 
-- [ ] **Step 4: 检查**
+- [x] **Step 4: 检查**
 
 Run: `uv run ruff format --check tests/test_client_sdk_pipeline.py tests/test_client_sdk_ws.py tests/fixtures/server_harness.py && uv run ruff check tests/test_client_sdk_pipeline.py tests/test_client_sdk_ws.py tests/fixtures/server_harness.py && uv run basedpyright tests/test_client_sdk_pipeline.py tests/test_client_sdk_ws.py tests/fixtures/server_harness.py`
 Expected: 无报错
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tests/fixtures/server_harness.py tests/test_client_sdk_ws.py
@@ -3050,23 +3050,23 @@ C# 连接层的用例逐条过一遍：适用的找到对应的 Python 用例（
 | `SessionClientBaseTest*.cs` | 153 | 第二期，不在本计划 |
 | `FrameTimerQueueTest`、`FutureTest`、`LoggerTest`、headless 的 `SerialExecutorTests`、`WebSocketTransportTests` | 9、22、10、2、3 | 不适用：C# 自己的基础设施 |
 
-- [ ] **Step 1: 列出 C# 用例名**
+- [x] **Step 1: 列出 C# 用例名**
 
 Run: `grep -hE -A2 '^\s*\[(Test|UnityTest|TestCase)' ClientSDK/unity/cn.hetudb.clientsdk/Tests/Editor/SubscriptionHandleTest.cs | grep -oE 'public [^(]+' | sort -u`
 （其余文件同理）
 
-- [ ] **Step 2: 逐条对照，在「实施记录」里写成三列表格：C# 用例 → Python 用例 / 不适用的原因**
+- [x] **Step 2: 逐条对照，在「实施记录」里写成三列表格：C# 用例 → Python 用例 / 不适用的原因**
 
 已知会落到"语言差异、不适用"的几类：R3 的 `Observable` 相关（Python 版是回调 + `wait_for`）、`[MustDisposeResource]` /
 终结器的泄漏告警（Python 版不做）、Unity 主线程 / 泵线程（Python 版只有事件循环）。
 
-- [ ] **Step 3: 补漏的用例**：单元的补进 `ClientSDK/python/tests/`，对真服务器的补进 `tests/test_client_sdk_ws.py`。每补一条
+- [x] **Step 3: 补漏的用例**：单元的补进 `ClientSDK/python/tests/`，对真服务器的补进 `tests/test_client_sdk_ws.py`。每补一条
 先跑到红（或者确认它本来就该过、过了），要改代码的再改到绿
 
 Run: `uv run pytest -c ClientSDK/python/pyproject.toml ClientSDK/python/tests -q && uv run pytest tests/test_client_sdk_ws.py -q`
 Expected: 全过
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add ClientSDK/python/tests tests/test_client_sdk_ws.py docs/superpowers/plans/2026-12-06-python-client-sdk.md
@@ -3088,12 +3088,12 @@ git commit -m "test(client-sdk): 对照 C# 连接层用例补齐，对照表记�
 下面的 diff 都是在 worktree 里改完、过了检查之后生成的。可以存成文件 `git apply`；对不上（那几个文件在这之后又改过）
 就照 diff 手改。
 
-- [ ] **Step 1: 先跑一遍用到 harness 的测试，记下条数**
+- [x] **Step 1: 先跑一遍用到 harness 的测试，记下条数**
 
 Run: `uv run pytest -n 8 -q tests/test_websocket.py tests/test_sdk_probe_contract.py tests/test_short_connection_limit.py tests/test_range_limit_cap.py tests/test_headless_ws.py tests/test_listen_backlog.py tests/test_webext.py`
 Expected: 全过（2026-12-06 是 `158 passed`）
 
-- [ ] **Step 2: harness 的握手换成 `hetu_client`**
+- [x] **Step 2: harness 的握手换成 `hetu_client`**
 
 ```diff
 --- a/tests/fixtures/server_harness.py
@@ -3178,12 +3178,12 @@ Expected: 全过（2026-12-06 是 `158 passed`）
          ws.recv = recv
 ```
 
-- [ ] **Step 3: 再跑同一组测试**
+- [x] **Step 3: 再跑同一组测试**
 
 Run: 同 Step 1
 Expected: 条数和 Step 1 一样、全过
 
-- [ ] **Step 4: 4 个 benchmark 与 `benchmark/pyproject.toml`**
+- [x] **Step 4: 4 个 benchmark 与 `benchmark/pyproject.toml`**
 
 ```diff
 diff --git a/benchmark/connect_storm.py b/benchmark/connect_storm.py
@@ -3542,7 +3542,7 @@ index cba58952..ccdcf9b7 100644
 
 Run: `uv lock && uv sync`
 
-- [ ] **Step 5: 检查有没有漏改**
+- [x] **Step 5: 检查有没有漏改**
 
 Run: `uv run ruff check benchmark/ya_hetu_rpc.py benchmark/connect_storm.py benchmark/sub_budget_ws.py benchmark/sub_scenarios_ws.py && uv run ruff format --check benchmark/ya_hetu_rpc.py benchmark/connect_storm.py benchmark/sub_budget_ws.py benchmark/sub_scenarios_ws.py && uv run basedpyright benchmark/ya_hetu_rpc.py benchmark/connect_storm.py benchmark/sub_budget_ws.py benchmark/sub_scenarios_ws.py`
 Expected: 无报错（漏改的三元组解包、`ctx` 参数都会被 basedpyright 报出来）
@@ -3550,7 +3550,7 @@ Expected: 无报错（漏改的三元组解包、`ctx` 参数都会被 basedpyri
 Run: `grep -rn "client_handshake(" --include='*.py' tests benchmark | grep -v "^tests/test_pipeline.py"`
 Expected: 没有输出（`tests/test_pipeline.py` 测的是服务端的层本身，保留）
 
-- [ ] **Step 6: 冒烟**
+- [x] **Step 6: 冒烟**
 
 `sub_budget_ws.py` 会 FLUSHALL 它连的 Redis：起一对专用容器，**别指向 dev 的 Redis**。
 
@@ -3569,7 +3569,7 @@ Expected: 正常打出结果表（2026-12-06：`subscribe_s` 0.2、`delivered_ps
 `connect_storm.py`、`sub_scenarios_ws.py`、`ya_hetu_rpc.py` 照各自模块说明里的用法，用最小参数各跑一次；跑不了的（要 Caddy、
 要别的组件）在 PR 说明里写明没跑。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add tests/fixtures/server_harness.py benchmark uv.lock
@@ -3589,7 +3589,7 @@ git commit -m "refactor(client-sdk): harness 与 4 个 benchmark 的手写握手
 客户端每帧推送的 CPU、建连速率。收到的行数要等于"改了的行数 × 订阅者数"（`row_ratio` = 1.0），不等说明有丢失，那一轮
 作废。服务端会把一次 bump 的几行拆成几帧发，所以按帧数核对不准，按行核对。
 
-- [ ] **Step 1: 写服务端应用 `benchmark/client_sdk_app.py`**
+- [x] **Step 1: 写服务端应用 `benchmark/client_sdk_app.py`**
 
 ```python
 """
@@ -3639,7 +3639,7 @@ async def bump(ctx: hetu.SystemContext, zone, per_zone):
         await ctx.repo[Tick].update(row)
 ```
 
-- [ ] **Step 2: 写 `benchmark/client_sdk_cost.py`**
+- [x] **Step 2: 写 `benchmark/client_sdk_cost.py`**
 
 ```python
 """
@@ -3884,12 +3884,12 @@ if __name__ == "__main__":
     main()
 ```
 
-- [ ] **Step 3: 检查**
+- [x] **Step 3: 检查**
 
 Run: `uv run ruff format --check benchmark/client_sdk_app.py benchmark/client_sdk_cost.py && uv run ruff check benchmark/client_sdk_app.py benchmark/client_sdk_cost.py && uv run basedpyright benchmark/client_sdk_app.py benchmark/client_sdk_cost.py`
 Expected: 无报错
 
-- [ ] **Step 4: 跑三档**（绑核按机器改；混合架构的笔记本绑两个不同的 P 核）
+- [x] **Step 4: 跑三档**（绑核按机器改；混合架构的笔记本绑两个不同的 P 核）
 
 ```bash
 uv run python benchmark/client_sdk_cost.py --conns 100 --zones 10 --rate 50 --client-cpus 2 --server-cpus 0
@@ -3907,7 +3907,7 @@ uv run python benchmark/client_sdk_cost.py --conns 1000 --zones 100 --rate 400 -
 
 （第一档那次只跑了 5 秒。）纯解码（解密 + 解压 + msgpack）每帧只有 1.3–3.3 µs，其余是 aiohttp 收帧、事件循环、合并。
 
-- [ ] **Step 5: 写 `benchmark/client_sdk_cost_result.md`**
+- [x] **Step 5: 写 `benchmark/client_sdk_cost_result.md`**
 
 ```markdown
 # Python 客户端 SDK 的开销（client_sdk_cost.py）
@@ -3927,7 +3927,7 @@ uv run python benchmark/client_sdk_cost.py --conns 1000 --zones 100 --rate 400 -
 
 表里填 Step 4 的数，结论按实测写。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add benchmark/client_sdk_app.py benchmark/client_sdk_cost.py benchmark/client_sdk_cost_result.md
@@ -3944,7 +3944,7 @@ git commit -m "bench(client-sdk): 客户端每帧推送的 CPU 与建连速率"
 dev 组里的 `hetudb-client` 是 uv workspace 成员，pip 不认 `[tool.uv.sources]`：`pip install --group dev` 之前不先从路径
 装上它，pip 就会去 PyPI 找同名的包。`run` 和 `api-docs-drift` 两个 job 都装 dev 组，两处都要改。
 
-- [ ] **Step 1: 改 `.github/workflows/ci.yml`**
+- [x] **Step 1: 改 `.github/workflows/ci.yml`**
 
 ```diff
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
@@ -3985,7 +3985,7 @@ index aecfe5df..d8abf54a 100644
          run: python scripts/gen_api_docs.py
 ```
 
-- [ ] **Step 2: 验证**
+- [x] **Step 2: 验证**
 
 Run: `uv run python -c "import yaml; d = yaml.safe_load(open('.github/workflows/ci.yml')); print([s['name'] for s in d['jobs']['run']['steps']])"`
 Expected: 列表里 `Run client SDK tests` 紧跟在 `Run tests and collect coverage` 之后
@@ -4001,7 +4001,7 @@ printf '[project]\nname = "x"\nversion = "0"\n\n[dependency-groups]\ndev = ["het
 /tmp/pipcheck/bin/pip install --no-index --group dev   # 只有一个 hetudb-client 的 dev 组
 ```
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git add .github/workflows/ci.yml
@@ -4021,7 +4021,7 @@ git commit -m "ci(client-sdk): 装 dev 组之前先装 ClientSDK/python，跑它
 - Create: `hetu/skills/hetu-python-client/SKILL.md`
 - Modify: `AGENTS.md`
 
-- [ ] **Step 1: `ClientSDK/python/README.md`**
+- [x] **Step 1: `ClientSDK/python/README.md`**
 
 ````markdown
 # hetudb-client
@@ -4091,7 +4091,7 @@ async with aiohttp.ClientSession(connector=connector) as http:
 `docs/zh/python-client.md`。
 ````
 
-- [ ] **Step 2: `ClientSDK/python/CLAUDE.md`**
+- [x] **Step 2: `ClientSDK/python/CLAUDE.md`**
 
 ````markdown
 # CLAUDE.md
@@ -4118,7 +4118,7 @@ uv run pytest tests/test_client_sdk_pipeline.py tests/test_client_sdk_ws.py  # �
 在 HeTu 根目录跑。根目录的 pytest 配置排除了 `ClientSDK`，单元测试要用 `-c` 指向本包的配置。
 ````
 
-- [ ] **Step 3: 文档页 `docs/zh/python-client.md` 与 `docs/en/python-client.md`**
+- [x] **Step 3: 文档页 `docs/zh/python-client.md` 与 `docs/en/python-client.md`**
 
 front matter（英文版的 title / description 用英文）：
 
@@ -4147,13 +4147,13 @@ next: advanced
 7. 压测钩子；
 8. 首期没有的：自动重连（会话层）、brotli / zstd 层。
 
-- [ ] **Step 4: `hetu/llms.txt` 的 `## Client SDK` 下，Unity 那一条之后加一条**
+- [x] **Step 4: `hetu/llms.txt` 的 `## Client SDK` 下，Unity 那一条之后加一条**
 
 ```markdown
 - [Python Client SDK](https://raw.githubusercontent.com/Heerozh/HeTu/main/docs/en/python-client.md): `hetudb-client`（`ClientSDK/python`，导入名 `hetu_client`）：asyncio + aiohttp，一个进程开多条连接，给压测机器人、工具脚本和测试用；`connect`、`call_system` / `call_system_await_push`、`watch_row` / `watch_range` / `watch_table`、关闭码与异常、`Observer` 压测钩子；共用 `ClientSession` 要 `TCPConnector(limit=0)`
 ```
 
-- [ ] **Step 5: skill `hetu/skills/hetu-python-client/SKILL.md`**
+- [x] **Step 5: skill `hetu/skills/hetu-python-client/SKILL.md`**
 
 格式同 `hetu/skills/hetu-csharp-client/SKILL.md`（英文）。frontmatter：
 
@@ -4174,7 +4174,7 @@ description: Use when writing a Python client for a HeTu (河图) server — loa
 
 `pyproject.toml` 的 package-data 已经含 `skills/*/*`，不用改。
 
-- [ ] **Step 6: `AGENTS.md`**
+- [x] **Step 6: `AGENTS.md`**
 
 - Data Flow 图第一行 `Client (Unity/JS/C#)` 改成 `Client (Unity/JS/C#/Python)`；
 - `## Module Map` 的表格之后加一段：
@@ -4191,7 +4191,7 @@ description: Use when writing a Python client for a HeTu (河图) server — loa
   Python（`ClientSDK/python`）两个客户端 SDK 同一个提交跟着改；`tests/test_client_sdk_*.py` 会当场红。
 ```
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add ClientSDK/python/README.md ClientSDK/python/CLAUDE.md docs/zh docs/en hetu/llms.txt hetu/skills/hetu-python-client AGENTS.md
@@ -4220,7 +4220,7 @@ git commit -m "docs(client-sdk): README、CLAUDE.md、中英文文档页、skill
 - 订阅改用 `watch_range`（`desc=False`、`force=True`，同原来的 `sub`），句柄不留，连接关了才退订。
 - 全部 Round 连接共用一个 `aiohttp.ClientSession(connector=TCPConnector(limit=0))`。
 
-- [ ] **Step 1: 开分支，看一眼工作区**
+- [x] **Step 1: 开分支，看一眼工作区**
 
 ```bash
 git switch -c feat/grindsim-hetu-client
@@ -4229,7 +4229,7 @@ git status --short
 
 `uv.lock` 要是本来就有没提交的改动，先弄清楚是什么；Step 6 提交时 `uv.lock` 里只能有这次的改动。
 
-- [ ] **Step 2: 依赖**
+- [x] **Step 2: 依赖**
 
 `tools/grindsim/pyproject.toml`：`dependencies` 加 `"hetudb-client",`（按字母序，放在 `"numpy>=2.5.5",` 之前）；
 `[tool.uv.sources]` 加一行（同仓库里 `hetudb` 的写法）：
@@ -4241,7 +4241,7 @@ hetudb-client = { path = "../../../HeTu/ClientSDK/python", editable = true }
 Run: `uv lock && uv sync`
 Expected: 装上 `hetudb-client`
 
-- [ ] **Step 3: `bots.py`**
+- [x] **Step 3: `bots.py`**
 
 ```diff
 --- a/tools/grindsim/src/grindsim/stack/bots.py
@@ -4506,7 +4506,7 @@ Expected: 装上 `hetudb-client`
      (cfg.work / f"ready.{cfg.index}").write_text(str(len(up)), "utf-8")
 ```
 
-- [ ] **Step 4: 检查**
+- [x] **Step 4: 检查**
 
 Run: `uv run ruff check tools/grindsim/src/grindsim/stack/bots.py && uv run ruff format tools/grindsim/src/grindsim/stack/bots.py`
 Expected: 无报错，文件不再被改。本仓库的规矩是改完跑 `uv run ruff check .` / `uv run ruff format .`，但仓库里原本就有
@@ -4519,7 +4519,7 @@ Expected: 只剩 `spectate()` 里原有的 2 条（`msgpack.packb` 的返回值�
 Run: `uv run pytest tools/grindsim/tests/test_grindsim_stack_bots.py -q`
 Expected: `1 passed`
 
-- [ ] **Step 5: 真实栈冒烟**（要 Docker，用 dev-classic 的世界：先 `uv run dev` 生成过）
+- [x] **Step 5: 真实栈冒烟**（要 Docker，用 dev-classic 的世界：先 `uv run dev` 生成过）
 
 ```bash
 uv run python -m grindsim.stack.run --work /tmp/stack-sdk --players 20 --seconds 90 --bot-procs 2 > /tmp/stack-sdk.log 2>&1
@@ -4530,7 +4530,7 @@ Expected（结尾打印的汇总 JSON）：`bots_up` = 20；`closed` 是 `{}`；
 （稳态从开打 45 秒后算起）；`order_errors` 没有新冒出来的种类。`push.frames_per_s_per_bot` 和换之前同参数跑的一轮
 （`git stash` 之后再跑一次）在同一个量级。输出写文件、别接管道（README：孤儿进程握着管道时 `timeout` 不管用）。
 
-- [ ] **Step 6: 提交（游戏仓库）**
+- [x] **Step 6: 提交（游戏仓库）**
 
 ```bash
 git add tools/grindsim/pyproject.toml tools/grindsim/src/grindsim/stack/bots.py uv.lock
@@ -4541,12 +4541,12 @@ git commit -m "refactor(grindsim): 真实栈机器人换成 HeTu 的 Python 客�
 
 ### Task 12: 全量验证与收尾
 
-- [ ] **Step 1: HeTu 全套**
+- [x] **Step 1: HeTu 全套**
 
 Run: `uv run pytest -n 8 tests/ && uv run pytest -c ClientSDK/python/pyproject.toml ClientSDK/python/tests`
 Expected: 全过。并行时订阅推送一类时序敏感的用例偶尔会抖（AGENTS.md），用 `--lf` 重跑确认
 
-- [ ] **Step 2: 本计划动过的文件过检查**
+- [x] **Step 2: 本计划动过的文件过检查**
 
 ```bash
 FILES="ClientSDK/python tests/test_client_sdk_pipeline.py tests/test_client_sdk_ws.py tests/fixtures/server_harness.py benchmark/client_sdk_app.py benchmark/client_sdk_cost.py benchmark/ya_hetu_rpc.py benchmark/connect_storm.py benchmark/sub_budget_ws.py benchmark/sub_scenarios_ws.py"
@@ -4555,9 +4555,9 @@ uv run ruff check $FILES && uv run ruff format --check $FILES && uv run basedpyr
 
 Expected: 无报错
 
-- [ ] **Step 3: spec 收尾**：状态行改成「已实现」，§15 验收标准逐条注明结果，benchmark 的实测数写进 §9.4
+- [x] **Step 3: spec 收尾**：状态行改成「已实现」，§15 验收标准逐条注明结果，benchmark 的实测数写进 §9.4
 
-- [ ] **Step 4: 在下面的「实施记录」里记下每个 Task 的提交号、偏离计划的地方，提交**
+- [x] **Step 4: 在下面的「实施记录」里记下每个 Task 的提交号、偏离计划的地方，提交**
 
 ```bash
 git add docs/superpowers
@@ -4575,12 +4575,13 @@ git commit -m "docs(client-sdk): spec 改为已实现，实施记录"
 | 3 | 282a4684 | 无 |
 | 4 | 8055fcb3 | 无 |
 | 5 | 9b3b3a84 | 无 |
-| 6 | 见 git log | 对照时查出 5 处和 C# 不一致，改了实现（下一节）；单元测试 50 → 108 条，端到端 8 → 9 条（× 2 个后端） |
-| 7 | 见 git log | 无。harness 那组 158 → 158 passed；冒烟四个都跑了：`sub_budget_ws`（subscribe_s 0.2、delivered_ps 140、lat_p50_ms 104.9）、`connect_storm`（20 条全连上、稳态 0 错误）、`sub_scenarios_ws` 的 item（含 rpcs）与 chat（0 错误、无缺行）、`ya_hetu_rpc` 的 hello_world 与 get_then_update。`connect_storm` 要 `--workers` ≥ 2（单 worker 时服务器不起子进程，脚本里找 worker 的断言不成立，原本如此）。计划外查到的手写握手见下节 |
-| 8 | 见 git log | 实测和原型几乎一样（每帧 33.2–42.8 µs、建连 857–1097 条/秒，row_ratio 都是 1.0）。和服务端每帧的开销（sub_scenarios_result.md：17–19 µs）一比，客户端收一帧大约贵一倍，spec §9.4 "压测时瓶颈在服务端"的说法不对，改正，结果文档的结论照实测写 |
-| 9 | 见 git log | 无。照 Step 2 用全新的 pip venv 走了一遍安装顺序（dev 组 `--no-index` 装得上），并在那个 venv 里跑 CI 的测试命令：108 passed |
-| 10 | 见 git log | README 多一条本地校验（Task 6 改的规则）；`hetu/skills/building-on-hetu/SKILL.md` 加了指向新 skill 和文档页的两处（计划没列，不加的话总索引里找不到 Python 客户端）；AGENTS.md 的数据流图第一行变长，下面几行整体右移 7 列保持对齐；Rule 末尾的新条目前加了"协议约束："引导句，免得落在 Redis 那组条目下面 |
-| 11 | 见 git log（HeTu 修复一个、游戏仓库两个） | 真实栈冒烟查出两处：① 游戏仓库 `stack/seed.py` 核对免战调 `LocalApp.call_system` 没加 `raw=True`，普通返回值被换成 `"ok"`，seed 一律报"在免战"，真实栈从 11-23 加核对起就跑不起来（单独提交）；② SDK 主动 `close()` 被报成 1006（aiohttp 先让卡着的 receive 返回、那时还没有 close 码），机器人的 `closed` 因此记了 1006。HeTu 修复单独提交（`_closing` 标记 + 假传输照 aiohttp 的顺序关闭 + 端到端用例），spec §6.4 写明 |
+| 6 | aff5f393 | 对照时查出 5 处和 C# 不一致，改了实现（下一节）；单元测试 50 → 108 条，端到端 8 → 9 条（× 2 个后端） |
+| 7 | f5d125af | 无。harness 那组 158 → 158 passed；冒烟四个都跑了：`sub_budget_ws`（subscribe_s 0.2、delivered_ps 140、lat_p50_ms 104.9）、`connect_storm`（20 条全连上、稳态 0 错误）、`sub_scenarios_ws` 的 item（含 rpcs）与 chat（0 错误、无缺行）、`ya_hetu_rpc` 的 hello_world 与 get_then_update。`connect_storm` 要 `--workers` ≥ 2（单 worker 时服务器不起子进程，脚本里找 worker 的断言不成立，原本如此）。计划外查到的手写握手见下节 |
+| 8 | 18cbe66f | 实测和原型几乎一样（每帧 33.2–42.8 µs、建连 857–1097 条/秒，row_ratio 都是 1.0）。和服务端每帧的开销（sub_scenarios_result.md：17–19 µs）一比，客户端收一帧大约贵一倍，spec §9.4 "压测时瓶颈在服务端"的说法不对，改正，结果文档的结论照实测写 |
+| 9 | 514b82f5 | 无。照 Step 2 用全新的 pip venv 走了一遍安装顺序（dev 组 `--no-index` 装得上），并在那个 venv 里跑 CI 的测试命令：108 passed |
+| 10 | 12b6f0c7 | README 多一条本地校验（Task 6 改的规则）；`hetu/skills/building-on-hetu/SKILL.md` 加了指向新 skill 和文档页的两处（计划没列，不加的话总索引里找不到 Python 客户端）；AGENTS.md 的数据流图第一行变长，下面几行整体右移 7 列保持对齐；Rule 末尾的新条目前加了"协议约束："引导句，免得落在 Redis 那组条目下面 |
+| 11 | 游戏仓库 b78b11b5（seed 修复）、33a27d28；HeTu 47f05d2c（SDK 修复） | 真实栈冒烟查出两处：① 游戏仓库 `stack/seed.py` 核对免战调 `LocalApp.call_system` 没加 `raw=True`，普通返回值被换成 `"ok"`，seed 一律报"在免战"，真实栈从 11-23 加核对起就跑不起来（单独提交）；② SDK 主动 `close()` 被报成 1006（aiohttp 先让卡着的 receive 返回、那时还没有 close 码），机器人的 `closed` 因此记了 1006。HeTu 修复单独提交（`_closing` 标记 + 假传输照 aiohttp 的顺序关闭 + 端到端用例），spec §6.4 写明 |
+| 12 | 本提交 | README、两个文档页、skill 里超过 88 列的例子改写了一遍：ruff 会格式化 markdown 里的 Python 代码块（计划的检查范围 `ClientSDK/python` 含 README），硬折出来的写法难看，改成本来就在 88 列以内的写法。HeTu 全套 4134 passed、6 skipped（`uv run pytest -n 8 tests/`，约 4 分钟）；客户端单元测试 108 passed；本计划动过的文件 ruff / basedpyright 无报错。spec 改为已实现，§15 逐条写了结果 |
 
 ### Task 7：计划外查到的手写握手（没改）
 

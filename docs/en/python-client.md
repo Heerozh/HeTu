@@ -41,10 +41,12 @@ import hetu_client
 
 
 async def main():
-    async with hetu_client.connect("ws://127.0.0.1:2466/hetu/server1", auth_key="secret") as c:
+    url = "ws://127.0.0.1:2466/hetu/server1"
+    async with hetu_client.connect(url, auth_key="secret") as c:
         await c.call_system("login", 7)
         items = await c.watch_range("Item", "owner", 7, 7, 50)
-        await c.call_system_await_push("pick_up", 42)  # the pushes this call caused have arrived
+        # when this returns, the pushes the call caused have arrived
+        await c.call_system_await_push("pick_up", 42)
         print(items.rows)
 
 
@@ -73,8 +75,8 @@ asyncio.run(main())
 ## Calling `Systems`
 
 ```python
-result = await c.call_system("buy", item_id)        # wait for the reply
-await c.call_system("move_to", x, z, timeout=5)     # wait at most 5 seconds
+result = await c.call_system("buy", item_id)  # wait for the reply
+await c.call_system("move_to", x, z, timeout=5)  # wait at most 5 seconds
 ```
 
 - **What you get back**: when the `System` returns `ResponseToClient(...)`, its content; anything else (including
@@ -138,7 +140,9 @@ All three take `timeout=` with the same meaning as for calls.
 items = await c.watch_range("Item", "owner", me, me, 100)
 items.on_insert(lambda sub, row_id, row: print("got", row["name"]))
 await c.call_system("craft", "sword")
-await items.wait_for(lambda rows: any(r["name"] == "sword" for r in rows.values()), timeout=10)
+await items.wait_for(
+    lambda rows: any(r["name"] == "sword" for r in rows.values()), timeout=10
+)
 ```
 
 **Query rules**

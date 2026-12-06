@@ -3,7 +3,7 @@
 - 日期：2026-12-06
 - 仓库：`HeTu`（分支 `dev`）
 - 首个使用方：`ssw_re_server` 的真实栈压测机器人（`tools/grindsim/src/grindsim/stack/bots.py` 的后继）
-- 状态：设计待评审（heeroz）
+- 状态：已实现（分支 `feat/python-client-sdk`，实施计划 `docs/superpowers/plans/2026-12-06-python-client-sdk.md`，实施记录在计划末尾；游戏仓库的 grindsim 在分支 `feat/grindsim-hetu-client`）
 
 ## 1. 背景
 
@@ -462,8 +462,10 @@ C# 连接层的用例逐条过一遍：适用的写成 Python 用例，不适用
 其中纯解码（解密 + 解压 + msgpack）每帧只有 1.3–3.3 µs，其余是 aiohttp 收帧、事件循环与合并。一个核按这个开销能收
 约 2.5 万帧/秒。服务端推一帧约 17–19 µs worker CPU（`benchmark/sub_scenarios_result.md` 的聊天场景），客户端收一帧
 大约贵一倍：推送密集的压测，机器人的核数要按服务端 worker 核数的两倍左右准备，不然先到头的是客户端。
-（初稿写的是"压测时瓶颈在服务端"，没和服务端每帧的开销比，Task 8 时改正。实施后的实测见
-`benchmark/client_sdk_cost_result.md`。）
+（初稿写的是"压测时瓶颈在服务端"，没和服务端每帧的开销比，Task 8 时改正。）
+
+实施后实测（同一台机器、同样绑核，`benchmark/client_sdk_cost_result.md`）：三档（100 条 / 50 次每秒、1000 条 / 100 次
+每秒、1000 条 / 400 次每秒）每帧 42.8 / 40.7 / 33.2 µs，建连 1097 / 857 / 875 条/秒，`row_ratio` 都是 1.0，和原型一致。
 
 ## 10. 换掉现有的手写客户端
 
@@ -471,6 +473,13 @@ C# 连接层的用例逐条过一遍：适用的写成 Python 用例，不适用
 - 游戏仓库（另提交）：`grindsim/stack/bots.py` 的 `Conn` 换成 `hetu_client`。推送的帧数、字节和非正常断开改由
   `observer` 数；RPC 延迟仍在机器人里围着调用计时（rej 算拿到回复，超时、断开不计），和原来一样，之前几轮压测的读数
   能直接比。共用的 `ClientSession` 用 `TCPConnector(limit=0)`。
+- 实测（Task 11，20 人、90 s，同参数和换之前各跑一轮）：稳态 `fleet_order` 延迟（p50 4.35 / 之前 4.43 ms）、推送
+  （0.206 / 0.213 帧/秒/人）、观战流量、`order_errors` 的种类都一致；**登录延迟变高**（p50 35 / 之前 17.7 ms，每个机器人
+  进程同时登录 8 个），原因没查，登录的读数不能和之前直接比。冒烟顺带查出两处：SDK 主动 `close()` 被报成 1006（已修，
+  见 §6.4），seed 核对免战没加 `raw=True`、真实栈跑不起来（游戏仓库另修）。
+- 计划外查到的手写握手（没改）：`tests/test_supervisor.py`、`tests/test_server_signals.py`、
+  `tests/test_discovery_registry.py` 里只有 jsonb 层的握手，测服务端生命周期、要看裸的断开码，留作后续；
+  `benchmark/ya_hetu_pubsub.py` 不握手、早就连不上现在的服务器。
 
 ## 11. 文档
 
@@ -515,6 +524,8 @@ await session.connect()  # 返回时 Ready
 
 ## 14. 待定项（附推荐）
 
+2026-12-06 用户同意下面三条推荐，照推荐实现。
+
 1. 发行包名 / 导入名：推荐 `hetudb-client` / `hetu_client`。`hetu` 是服务端的常规包，不能拆给两个发行包做命名
    空间包。
 2. Python 版本下限：推荐同 HeTu 的 3.14。以后要给别的环境用再放宽（要加 CI 矩阵）。
@@ -524,8 +535,19 @@ await session.connect()  # 返回时 Ready
 
 1. `pip install -e ClientSDK/python` 只装 aiohttp、msgspec、cryptography；`import hetu_client` 之后
    `sys.modules` 里没有 `hetu`。
+   **结果：通过。** 全新 pip venv 里装上只多了这三个包和它们自己的依赖；客户端的 `tests/test_pipeline.py` 在子进程里
+   核对 `hetu`、`numpy` 都不在 `sys.modules`。
 2. 默认三层和服务端互通，有 auth_key、没有 auth_key 两种握手都过交叉测试。
+   **结果：通过。** `tests/test_client_sdk_pipeline.py` 三种 auth_key 组合握手、两个方向各 200 帧；端到端
+   `test_auth_key_handshake` 连真服务器。
 3. `tests/test_client_sdk_*.py` 在 sqlite 和 redis 后端都过，`ClientSDK/python/tests` 全过，CI 两处都跑。
+   **结果：通过。** 交叉 9 条、端到端 10 条 × Redis / SQLite；客户端单元测试 108 passed；HeTu 全套 4134 passed、6 skipped（`uv run pytest -n 8 tests/`，约 4 分钟）。CI 的 `run`
+   job 跑客户端单元测试，`run` 与 `api-docs-drift` 两处都先装 `ClientSDK/python`（在全新 pip venv 里照 CI 的顺序验过）。
 4. 一个进程 1000 条连接同时登录、订阅，跑得通；benchmark 记下每帧 CPU 和建连速率，收到的行一行不少。
+   **结果：通过。** `benchmark/client_sdk_cost.py` 1000 条连接两档，`row_ratio` 都是 1.0（数见 §9.4）。
 5. 6 处手写客户端换完：HeTu 的 5 处在同一个 PR 里，grindsim 在游戏仓库另提交。
+   **结果：通过。** HeTu 的 harness 与 4 个 benchmark 在 f5d125af，grindsim 在游戏仓库 33a27d28（分支
+   `feat/grindsim-hetu-client`），真实栈冒烟过（§10）。另外查到 3 个测试里的 jsonb 握手没在盘点里，没改（§10）。
 6. 线格式没变，两个 C# SDK 不受影响。
+   **结果：通过。** 相对 dev 的分叉点，`hetu/` 只改了 `llms.txt` 和两个 skill，`ClientSDK/unity`、`ClientSDK/csharp`
+   没有改动。

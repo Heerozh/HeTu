@@ -37,10 +37,12 @@ import hetu_client
 
 
 async def main():
-    async with hetu_client.connect("ws://127.0.0.1:2466/hetu/server1", auth_key="secret") as c:
+    url = "ws://127.0.0.1:2466/hetu/server1"
+    async with hetu_client.connect(url, auth_key="secret") as c:
         await c.call_system("login", 7)
         items = await c.watch_range("Item", "owner", 7, 7, 50)
-        await c.call_system_await_push("pick_up", 42)  # 返回时，这次调用引起的推送已经到了
+        # 返回时，这次调用引起的推送已经到了
+        await c.call_system_await_push("pick_up", 42)
         print(items.rows)
 
 
@@ -65,8 +67,8 @@ asyncio.run(main())
 ## 调用 `Systems`
 
 ```python
-result = await c.call_system("buy", item_id)        # 等回复
-await c.call_system("move_to", x, z, timeout=5)     # 最多等 5 秒
+result = await c.call_system("buy", item_id)  # 等回复
+await c.call_system("move_to", x, z, timeout=5)  # 最多等 5 秒
 ```
 
 - **回复的内容**：`System` 返回 `ResponseToClient(...)` 时，拿到它包着的内容；返回别的（包括 `None`）时拿到 `"ok"`。
@@ -120,7 +122,9 @@ print(gold.data["value"])  # 已经是买完之后的值
 items = await c.watch_range("Item", "owner", me, me, 100)
 items.on_insert(lambda sub, row_id, row: print("got", row["name"]))
 await c.call_system("craft", "sword")
-await items.wait_for(lambda rows: any(r["name"] == "sword" for r in rows.values()), timeout=10)
+await items.wait_for(
+    lambda rows: any(r["name"] == "sword" for r in rows.values()), timeout=10
+)
 ```
 
 **查询的规则**

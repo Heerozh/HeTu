@@ -24,10 +24,12 @@ import hetu_client
 
 
 async def main():
-    async with hetu_client.connect("ws://127.0.0.1:2466/hetu/server1", auth_key="secret") as c:
+    url = "ws://127.0.0.1:2466/hetu/server1"
+    async with hetu_client.connect(url, auth_key="secret") as c:
         await c.call_system("login", 7)
         rows = await c.watch_range("Item", "owner", 7, 7, 50)
-        await c.call_system_await_push("pick_up", 42)  # 返回时，这次调用引起的推送已经到了
+        # 返回时，这次调用引起的推送已经到了
+        await c.call_system_await_push("pick_up", 42)
         print(rows.rows)
 
 

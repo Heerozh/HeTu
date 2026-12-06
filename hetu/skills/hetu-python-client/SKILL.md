@@ -19,7 +19,8 @@ or the docs page `docs/en/python-client.md`.
 ```python
 import hetu_client
 
-async with hetu_client.connect("ws://127.0.0.1:2466/hetu/server1", auth_key="secret") as c:
+url = "ws://127.0.0.1:2466/hetu/server1"
+async with hetu_client.connect(url, auth_key="secret") as c:
     me = await c.call_system("login", 7)
 ```
 
@@ -35,7 +36,8 @@ async with hetu_client.connect("ws://127.0.0.1:2466/hetu/server1", auth_key="sec
 
 ```python
 result = await c.call_system("buy", item_id, timeout=5)
-await c.call_system_await_push("buy", item_id)   # returns after the pushes it caused were merged
+# returns after the pushes the call caused were merged into the local data
+await c.call_system_await_push("buy", item_id)
 ```
 
 - Result is the `ResponseToClient(...)` content, otherwise `"ok"`.
@@ -48,11 +50,13 @@ await c.call_system_await_push("buy", item_id)   # returns after the pushes it c
 ## Subscriptions
 
 ```python
-row = await c.watch_row("Gold", "owner", me)                 # RowSubscription | None
-items = await c.watch_range("Item", "owner", me, me, 100)    # IndexSubscription (force=True keeps it if empty)
-items.on_insert(lambda sub, row_id, r: ...)                  # also on_update(sub, row_id, r), on_delete(sub, row_id)
+row = await c.watch_row("Gold", "owner", me)  # RowSubscription | None
+# IndexSubscription; force=True (the default) keeps it even while empty
+items = await c.watch_range("Item", "owner", me, me, 100)
+# also on_update(sub, row_id, r) and on_delete(sub, row_id)
+items.on_insert(lambda sub, row_id, r: ...)
 await items.wait_for(lambda rows: len(rows) >= 3, timeout=10)
-items.dispose()                                              # or `with items:`
+items.dispose()  # or `with items:`
 ```
 
 - Local data: `RowSubscription.data` (dict, `None` once deleted), `.row_id`; `IndexSubscription.rows`
@@ -79,6 +83,8 @@ on those. 1001 (server draining), 1006 (network loss) and 1011 (server error) ca
 ```python
 class Stats(hetu_client.Observer):
     def on_replied(self, kind, target, outcome, seconds, nbytes): ...
+
+
 c = await hetu_client.connect(url, observer=Stats())
 ```
 
