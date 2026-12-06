@@ -294,6 +294,9 @@ await client.wait_closed()  # 等到断开，返回 close 码
   - 文本帧（只有 `motd` 会有）→ 忽略。
 - 发送：编码、登记等待者、写 socket 三步在一把 `asyncio.Lock` 里做。加密的 nonce 和 zlib 的流都在编码时前进，
   帧必须按编码的顺序上线路；等待者必须在写 socket 之前登记，回复才不会比登记先到。
+  写失败（连接在断）时调用方直接拿到 `ConnectionClosed`；登记的位置照旧留着、由读循环收尾，它的 future 撤掉，
+  收尾时就不会往没人等的 future 里塞异常（asyncio 会报 "Future exception was never retrieved"，PR #257 的 CI
+  日志里出现过）。
 - aiohttp 的 `ws_connect` 参数：
   - `compress=0`：不协商 permessage-deflate，同桌面客户端（HeTu 自己已经压缩过）；
   - `max_msg_size=0`：不限，整表订阅可能很大；

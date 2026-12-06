@@ -1,6 +1,7 @@
 """调用：回复按顺序对应、rej / err、等推送的调用、超时不撤位置、断开收尾。"""
 
 import asyncio
+import gc
 
 import hetu_client
 import pytest
@@ -127,6 +128,29 @@ async def test_calls_after_close_raise_connection_closed():
     with pytest.raises(ConnectionClosed) as e:
         await client.call_system("x")
     assert e.value.kicked and e.value.terminal
+
+
+async def test_send_failure_leaves_no_unretrieved_exception():
+    """
+    写 socket 失败（连接在断，读循环还没察觉）：调用方直接拿到 ConnectionClosed。它在回复队列里的位置照旧
+    留着，读循环收尾时不能再往那个没人等的 future 里塞异常，不然 asyncio 报 "Future exception was never
+    retrieved"（PR #257 的 CI 日志里出现过）
+    """
+    reported: list[str] = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _loop, ctx: reported.append(ctx["message"])
+    )
+    client, t = make_client()
+    t.close_code = 1006  # 写不出去，读循环还没收到断开
+    with pytest.raises(ConnectionClosed):
+        await client.call_system("a")
+    with pytest.raises(ConnectionClosed):
+        await client.call_system_await_push("b")
+    t.server_close(1006)
+    assert await client.wait_closed() == 1006
+    await settle()
+    gc.collect()
+    assert reported == []
 
 
 async def test_text_frames_are_ignored():

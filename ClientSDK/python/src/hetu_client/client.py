@@ -224,9 +224,11 @@ class HeTuClient:
     ):
         """
         等推送的调用（rpcs）：返回时，这次调用引起的、本连接订阅的推送都已经合并进本地数据。断开时已收到
-        回复的按成功返回（提交确定发生了）。
+        回复的按成功返回（提交确定发生了）。和订阅本身一样是尽力而为：服务端负载过高时，推送仍可能晚于它返回。
 
         Like call_system, but returns only after the pushes the call caused arrived.
+        Best effort, like subscriptions: under heavy server load a push can still arrive
+        after it returns.
         """
         self._sync_seq = 1 if self._sync_seq >= SYNC_ID_MAX else self._sync_seq + 1
         call = _PushCall(self._sync_seq, system, self._loop.create_future())
@@ -361,7 +363,15 @@ class HeTuClient:
             if push is not None:
                 push.sent_at = waiter.sent_at
                 self._push_calls[push.sync_id] = push
-            await self._send_frame(frame, kind, target)
+            try:
+                await self._send_frame(frame, kind, target)
+            except ConnectionClosed:
+                # 写不出去：调用方直接拿到这个异常，不会再等。位置照旧留着由读循环收尾，future 撤掉，
+                # 收尾时就不会往没人等的 future 里塞异常（asyncio 会报 never retrieved）
+                waiter.future.cancel()
+                if push is not None:
+                    push.future.cancel()
+                raise
         return waiter
 
     async def _send_frame(self, frame: bytes, kind: str, target: str) -> None:
