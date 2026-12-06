@@ -28,10 +28,9 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 import aiohttp
-from nacl.public import PrivateKey
+from hetu_client import ClientPipeline, default_layers
 from websockets.exceptions import ConnectionClosedOK
 
-from hetu.server import pipeline
 from hetu.server.adapters import aiohttp_app
 from hetu.server.config import listen_backlog
 
@@ -97,36 +96,17 @@ class _ClientSession:
         do_send = ws.send
         do_recv = ws.recv
 
-        client_pipe = pipeline.MessagePipeline()
-        client_pipe.add_layer(pipeline.JSONBinaryLayer())
-        client_pipe.add_layer(pipeline.ZlibLayer())
-        crypto_layer = pipeline.CryptoLayer()
-        client_pipe.add_layer(crypto_layer)
-        pipe_ctx = None
-        logger.debug(f"客户端pipe {id(crypto_layer)}")
-
-        async def do_handshake():
-            nonlocal pipe_ctx
-            # 生成密钥对
-            private_key = PrivateKey.generate()
-            public_key = private_key.public_key
-            handshake_msg = [b""] * client_pipe.num_handshake_layers
-            handshake_msg[-1] = public_key.encode()
-            # 握手
-            await do_send(client_pipe.encode(None, handshake_msg))
-            data = cast(bytes, await do_recv())
-            message = client_pipe.decode(None, data)
-            assert type(message) is list
-            ctx, _msg = client_pipe.handshake(message)
-            ctx[-1] = crypto_layer.client_handshake(private_key.encode(), message[-1])
-            pipe_ctx = ctx
+        # 客户端一侧用 Python 客户端 SDK 的层（ClientSDK/python）：和服务端的层是两份实现，顺带对跑。
+        # 不带 auth_key，发未签名的旧格式 hello，同原来
+        client_pipe = ClientPipeline(default_layers())
+        logger.debug(f"客户端pipe {id(client_pipe)}")
 
         async def send(data, *, fragment_size=None):
             logger.debug(
-                f"[{id(crypto_layer)}] > Sent: {data} [{len(repr(data))} bytes]"
+                f"[{id(client_pipe)}] > Sent: {data} [{len(repr(data))} bytes]"
             )
             result.client_sent.append(data)
-            encoded = client_pipe.encode(pipe_ctx, data)
+            encoded = client_pipe.encode(data)
             if fragment_size is None:
                 await do_send(encoded)
             else:
@@ -140,10 +120,9 @@ class _ClientSession:
 
         async def recv():
             data = cast(bytes, await do_recv())
-            message = client_pipe.decode(pipe_ctx, data)
+            message = client_pipe.decode(data)
             logger.debug(
-                f"[{id(crypto_layer)}] < Received: {message} "
-                f"[{len(repr(message))} bytes]"
+                f"[{id(client_pipe)}] < Received: {message} [{len(repr(message))} bytes]"
             )
             result.client_received.append(message)
             return message
@@ -151,7 +130,8 @@ class _ClientSession:
         def clear_recv():
             result.client_received.clear()
 
-        await do_handshake()
+        await do_send(client_pipe.hello())
+        client_pipe.handshake(cast(bytes, await do_recv()))
 
         ws.send = send
         ws.recv = recv

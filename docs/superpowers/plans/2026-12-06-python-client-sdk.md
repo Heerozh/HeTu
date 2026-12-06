@@ -4576,6 +4576,15 @@ git commit -m "docs(client-sdk): spec 改为已实现，实施记录"
 | 4 | 8055fcb3 | 无 |
 | 5 | 9b3b3a84 | 无 |
 | 6 | 见 git log | 对照时查出 5 处和 C# 不一致，改了实现（下一节）；单元测试 50 → 108 条，端到端 8 → 9 条（× 2 个后端） |
+| 7 | 见 git log | 无。harness 那组 158 → 158 passed；冒烟四个都跑了：`sub_budget_ws`（subscribe_s 0.2、delivered_ps 140、lat_p50_ms 104.9）、`connect_storm`（20 条全连上、稳态 0 错误）、`sub_scenarios_ws` 的 item（含 rpcs）与 chat（0 错误、无缺行）、`ya_hetu_rpc` 的 hello_world 与 get_then_update。`connect_storm` 要 `--workers` ≥ 2（单 worker 时服务器不起子进程，脚本里找 worker 的断言不成立，原本如此）。计划外查到的手写握手见下节 |
+
+### Task 7：计划外查到的手写握手（没改）
+
+- `tests/test_supervisor.py` 的 `_call`、`tests/test_server_signals.py` 的 `_login`、`tests/test_discovery_registry.py` 的
+  `connect_and_handshake`：借服务端的 `MessagePipeline` + `JSONBinaryLayer` 做只有 jsonb 层的握手。它们测的是服务端
+  的生命周期（supervisor、关服信号、服务发现），要拿裸的 ws 看断开码。计划的盘点漏了；换成 hetu_client 要连带改调用
+  处的收发和断开码断言（共 9 处调用），留作后续。
+- `benchmark/ya_hetu_pubsub.py`：不握手，发的还是旧的 `query` 订阅，早就连不上现在的服务器，和这次无关。
 
 ### Task 6：对照 C# 改的行为
 

@@ -292,6 +292,7 @@ source = { virtual = "benchmark" }
 dependencies = [
     { name = "aiohttp" },
     { name = "hetudb" },
+    { name = "hetudb-client" },
     { name = "socketify" },
     { name = "websockets" },
     { name = "ya" },
@@ -301,6 +302,7 @@ dependencies = [
 requires-dist = [
     { name = "aiohttp" },
     { name = "hetudb", editable = "." },
+    { name = "hetudb-client", editable = "ClientSDK/python" },
     { name = "socketify" },
     { name = "websockets" },
     { name = "ya", git = "https://github.com/Heerozh/ya.git" },
