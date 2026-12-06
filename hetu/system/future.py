@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..common.stats import STATS
 from ..data import BaseComponent, Permission, define_component, property_field
 from ..data.backend import RaceCondition, RowFormat
 from ..endpoint.definer import ENDPOINT_NAME_MAX_LEN
@@ -411,6 +412,7 @@ async def pop_upcoming_call(tbl: Table) -> np.record | None:
         if not candidates:
             return None
         call = None
+        due = 0.0
         try:
             async with tbl.session() as session:
                 repo = session.using(comp_cls)
@@ -420,6 +422,8 @@ async def pop_upcoming_call(tbl: Table) -> np.record | None:
                 # 它，拦不住读回之前就被取走的，那样两个 worker 会各执行一遍
                 if call is None or call.scheduled > now:
                     continue
+                # 到期的时刻：下面就地顺延成租约之前记下，周期统计算它晚了多久
+                due = float(call.scheduled)
                 if call.timeout == 0:
                     repo.delete(call.id)
                 else:
@@ -447,6 +451,7 @@ async def pop_upcoming_call(tbl: Table) -> np.record | None:
                     )
                 )
             raise
+        STATS.future_late(str(call.system), now - due)
         return call
     return None
 
@@ -583,6 +588,22 @@ async def run_due_calls(tables: list[Table], callers: dict[str, SystemCaller]) -
     return 0.0 if executed else max(0.0, wake - time.time())
 
 
+def all_future_call_tables(runtime) -> list[Table]:
+    """runtime 各实例的未来调用表：主表与各副本表（没有 System 用到的不建表，跳过）"""
+    tables: list[Table] = []
+    for tbl_mgr in runtime.table_managers.values():
+        main_table = tbl_mgr.get_table(FutureCalls)
+        if main_table is not None:  # 可能主组件没人使用
+            tables.append(main_table)
+        duplicates = FutureCalls.get_duplicates(tbl_mgr.namespace).values()
+        tables += [
+            tbl_mgr.get_table(comp)
+            for comp in duplicates
+            if tbl_mgr.get_table(comp) is not None
+        ]
+    return tables
+
+
 async def future_call_task(runtime):
     """
     未来调用的后台task，每个Worker开始监听后会开一个（`WorkerRuntime.start_background`），执行
@@ -626,17 +647,7 @@ async def future_call_task(runtime):
     }
 
     # 获取所有未来调用组件
-    future_call_tables: list[Table] = []
-    for tbl_mgr in runtime.table_managers.values():
-        main_table = tbl_mgr.get_table(FutureCalls)
-        if main_table is not None:  # 可能主组件没人使用
-            future_call_tables.append(main_table)
-        duplicates = FutureCalls.get_duplicates(tbl_mgr.namespace).values()
-        future_call_tables += [
-            tbl_mgr.get_table(comp)
-            for comp in duplicates
-            if tbl_mgr.get_table(comp) is not None
-        ]
+    future_call_tables = all_future_call_tables(runtime)
 
     # 定期清理过期的 call lock，各 worker 错开时间
     next_clean = time.monotonic() + random.uniform(0, CALL_LOCK_CLEAN_INTERVAL)

@@ -17,6 +17,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from ..common.stats import STATS
 from ..data.sub import SubscriptionBroker
 from ..endpoint import connection
 from ..endpoint.executor import EndpointExecutor
@@ -524,13 +525,17 @@ async def send_loop(
             synced = broker.take_synced_()
             if updates or synced:
                 for sub_id, data in updates.items():
-                    await conn.send(pack(["updt", sub_id, data]))
+                    frame = pack(["updt", sub_id, data])
+                    STATS.pushed(len(frame))
+                    await conn.send(frame)
                     if flooded():
                         return
                 # sync 不计入发送频率上限：它和客户端的 rpcs 请求一一对应，客户端那一侧已经限过频。
                 # 计入的话一次 rpcs 要发 rsp + sync 两帧，按默认配置（两边上限相同）服务端先超限
                 for sync_id in synced:
-                    await conn.send(pack(["sync", sync_id]))
+                    frame = pack(["sync", sync_id])
+                    STATS.replied(len(frame))
+                    await conn.send(frame)
                 continue
         if push_queue.empty():
             # 空闲等着：这期间交来的推送不算卡住，hub 会塞 PUSH_UPDATES 叫醒这里
@@ -566,7 +571,9 @@ async def send_loop(
                 return
             finally:
                 broker.idle_(False)
-        await conn.send(pack(reply))
+        frame = pack(reply)
+        STATS.replied(len(frame))
+        await conn.send(frame)
         if flooded():
             return
 
@@ -584,9 +591,13 @@ async def _send_pending_pushes(
     updates = broker.take_updates_()
     synced = broker.take_synced_()
     for sub_id, data in updates.items():
-        await conn.send(pack(["updt", sub_id, data]))
+        frame = pack(["updt", sub_id, data])
+        STATS.pushed(len(frame))
+        await conn.send(frame)
     for sync_id in synced:
-        await conn.send(pack(["sync", sync_id]))
+        frame = pack(["sync", sync_id])
+        STATS.replied(len(frame))
+        await conn.send(frame)
 
 
 async def _cleanup_connection(

@@ -122,6 +122,36 @@ async def test_pool_timeout_when_full(mod_auto_backend):
 
 
 @use_standalone_redis_only
+async def test_pool_waits_counted_in_stats(mod_auto_backend):
+    """周期统计：池满排队记一次（拿到连接或超时），超时另计；没排队的不记"""
+    from hetu.common.stats import STATS
+
+    backend: Backend = mod_auto_backend()
+    pool, r = _make_pool(backend, max_connections=1, timeout=0.2)
+    try:
+        STATS.drain()
+        held = await pool.get_connection()
+        assert STATS.pool[0] == 0
+        with pytest.raises(RedisConnectionError, match="No connection available"):
+            await pool.get_connection()
+        assert STATS.pool[0] == 1 and STATS.pool[3] == 1
+
+        async def release_soon():
+            await asyncio.sleep(0.05)
+            await pool.release(held)
+
+        task = asyncio.create_task(release_soon())
+        conn = await pool.get_connection()
+        await task
+        waits, seconds, longest, timeouts = STATS.pool
+        assert (waits, timeouts) == (2, 1)
+        assert longest >= 0.2 and seconds >= 0.2 + 0.04
+        await pool.release(conn)
+    finally:
+        await r.aclose()
+
+
+@use_standalone_redis_only
 async def test_pool_waiters_fifo(mod_auto_backend):
     """排队者按先来后到拿到连接"""
     backend: Backend = mod_auto_backend()

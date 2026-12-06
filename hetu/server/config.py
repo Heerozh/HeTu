@@ -55,6 +55,9 @@ DEFAULTS: dict[str, Any] = {
     # docs/superpowers/specs/2026-11-29-flood-limits-design.md §4）
     "SHORT_CONNECTION_LIMITS_BY_IP": [[30, 600]],
     "SHORT_CONNECTION_SECONDS": 60,
+    # 周期统计：每个 worker 每隔这么多秒在 logger HeTu.stats 打一行运行统计，0 为不打（设计稿
+    # docs/superpowers/specs/2026-12-06-periodic-stats-design.md）
+    "STATS_INTERVAL": 0,
 }
 
 
@@ -107,6 +110,28 @@ def short_connection_seconds(config: Mapping[str, Any]) -> float:
     ):
         raise ValueError(
             _("SHORT_CONNECTION_SECONDS 必须是正数（秒），现在是 {value!r}").format(
+                value=value
+            )
+        )
+    return value
+
+
+def stats_interval(config: Mapping[str, Any]) -> float:
+    """
+    配置里的周期统计间隔 `STATS_INTERVAL`（秒，0 为关），不是非负数时抛 ValueError。
+
+    The periodic stats interval (`STATS_INTERVAL`, seconds, 0 = off) from the config;
+    raises ValueError unless it is a non-negative number.
+    """
+    value = config.get("STATS_INTERVAL", DEFAULTS["STATS_INTERVAL"])
+    # bool 是 int 的子类，`true` 不能当成 1
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value < math.inf
+    ):
+        raise ValueError(
+            _("STATS_INTERVAL 必须是非负数（秒，0 为关），现在是 {value!r}").format(
                 value=value
             )
         )

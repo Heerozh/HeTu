@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import numpy as np
 
+from hetu.common.stats import STATS
 from hetu.data.backend import BackendClient, MQClient, RowFormat
 from hetu.data.backend.base import (
     group_query_key_,
@@ -874,6 +875,11 @@ class SubscriptionHub:
         """本订阅器的 MQClient（测试、压测看队列用）"""
         return self._mq
 
+    def stats_(self) -> tuple[int, int]:
+        """(订阅对象数, 各订阅成员数之和)：共享的订阅算一个对象，周期统计用"""
+        subs = self._by_token.values()
+        return len(subs), sum(len(sub.members) for sub in subs)
+
     @property
     def autostart(self) -> bool:
         """是否有后台处理循环；False 为手动模式，由门面的 get_updates 驱动"""
@@ -1497,10 +1503,12 @@ class SubscriptionHub:
         一样（设计稿 2026-10-10 §4.2）
         """
         fences: list[int] = []
+        started = 0.0
         try:
             work = self._repair(self._collect(batch, fences))
             if not work:
                 return
+            started = time.perf_counter()
             self._ticks += 1
             # 在本 tick 的任何读之前记下
             tick = self._staging = _Tick(self._ticks, self._effective_seq)
@@ -1522,6 +1530,8 @@ class SubscriptionHub:
                     self._staging = None
                     self._deliver(tick)
         finally:
+            if started:
+                STATS.hub_tick(time.perf_counter() - started)
             for fid in fences:
                 self._fire_fence(fid)
 

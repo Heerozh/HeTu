@@ -1142,6 +1142,36 @@ async def test_send_loop_drained_flushes_pushes_then_goes_away(monkeypatch):
     assert counted == [1]
 
 
+async def test_send_loop_counts_frames_in_stats(monkeypatch):
+    """周期统计：updt 推送与其余帧（回复、sync）分开数帧数和编码之后的字节数"""
+    import json
+
+    from hetu.common.stats import STATS
+    from hetu.server.receiver import PUSH_DRAINED
+    from hetu.server.websocket import PushQueue, send_loop
+
+    monkeypatch.setattr(websocket_server, "PUSH_MAX_HOLD", 60)
+    ws = _FakeSendWs()
+    outbox = _FakeOutbox({"sub_1": {"1": {"v": 1}}}, synced=[7])
+    queue = PushQueue(8)
+    queue.put_nowait(["rsp", "ok"])
+    queue.put_nowait(PUSH_DRAINED)
+    STATS.drain()
+    await asyncio.wait_for(
+        send_loop(
+            cast(Any, ws),
+            cast(Any, outbox),
+            queue,
+            pack=lambda reply: json.dumps(reply).encode(),
+            flooded=lambda: False,
+        ),
+        2,
+    )
+    rsp, updt, sync = ws.frames
+    assert STATS.push == [1, len(updt)]
+    assert STATS.reply == [2, len(rsp) + len(sync)]
+
+
 async def test_send_loop_drained_takes_pushes_and_syncs_together():
     """
     关服排空时待发区和 sync 在同一个同步段里取：发推送的时候 hub 又交来一个 tick（新的推送和它后面的

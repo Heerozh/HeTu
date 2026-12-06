@@ -425,3 +425,29 @@ async def test_retry_budget(mod_test_app, tbl_mgr, new_ctx, monkeypatch):
         await caller.call_(system, retry_budget=60)
     assert len(attempts) == 2
     assert not isinstance(exc_info.value, RetryBudgetExceeded)
+
+
+async def test_stats_count_system_calls(
+    mod_test_app, tbl_mgr, executor: EndpointExecutor, new_ctx
+):
+    """周期统计按一次调用记（冲突重试算在同一次里），冲突数与失败分开数"""
+    import asyncio
+
+    from hetu.common.stats import STATS
+    from hetu.system.caller import SystemCaller
+
+    direct_caller = SystemCaller("pytest", tbl_mgr, new_ctx())
+    STATS.drain()
+    await asyncio.gather(
+        executor.execute("race_upsert", 0.4), direct_caller.call("race_upsert", 0.1)
+    )
+    calls, seconds, longest, races, fails = STATS.sys["race_upsert"]
+    assert (calls, races, fails) == (2, 1, 0)
+    assert longest >= 0.4 and seconds >= longest + 0.1
+
+    ok, _ = await executor.execute("login", 1235)
+    assert ok
+    ok, _ = await executor.execute("crashing_system")
+    assert not ok
+    assert STATS.sys["crashing_system"][0] == 1
+    assert STATS.sys["crashing_system"][4] == 1

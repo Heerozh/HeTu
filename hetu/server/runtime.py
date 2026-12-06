@@ -42,7 +42,8 @@ from ..system import lock as system_lock
 from ..system.future import future_call_task
 from . import pipeline
 from .admission import AnonymousConnectionLimiter, ShortConnectionLimiter
-from .config import rate_limits
+from .config import rate_limits, stats_interval
+from .stats import stats_task
 
 logger = logging.getLogger("HeTu.root")
 
@@ -333,6 +334,8 @@ class WorkerRuntime:
         # hetu start 的启动路径也一样），不会开了服之后每条连接都抛异常。连接照旧每次从配置里读一份新的列表
         rate_limits(config, "CLIENT_SEND_LIMITS")
         rate_limits(config, "SERVER_SEND_LIMITS")
+        # 周期统计的间隔同上，开服之前校验
+        self.stats_interval = stats_interval(config)
         # 进程该以什么码退出：单进程模式丢租约时由适配层置为 LEASE_LOST_EXIT_CODE
         self.exit_code = 0
         # 节点发现（DISCOVERY 打开时）：广播地址 (ip, 端口)、本 worker 在注册表里的登记、已经注销过了
@@ -542,8 +545,15 @@ class WorkerRuntime:
         return unique
 
     def start_background(self) -> None:
-        """开始监听之后调用：开始执行到期的未来调用（FutureCalls），由 stop() 在释放租约之前停掉"""
+        """
+        开始监听之后调用：开始执行到期的未来调用（FutureCalls）；配了 STATS_INTERVAL 的再起周期统计。
+        都由 stop() 在释放租约之前停掉
+        """
         self.background.spawn(future_call_task(self), name="hetu:future_calls")
+        if self.stats_interval > 0:
+            self.background.spawn(
+                stats_task(self, self.stats_interval), name="hetu:stats"
+            )
 
     def start_registration(self) -> None:
         """

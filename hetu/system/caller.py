@@ -12,6 +12,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from ..common.slowlog import SlowLog
+from ..common.stats import STATS
 from ..data.backend import InconsistentRangeRead, RaceCondition
 from ..i18n import _
 from .definer import SystemClusters, SystemDefine
@@ -113,6 +114,31 @@ class SystemCaller:
         给了retry_budget（秒）时，从开始调用算起超过这么久后再冲突，Raise RetryBudgetExceeded，
         不等到重试次数用完。调用方不能一直等着重试时用，比如串行执行的未来调用循环
         """
+        # 周期统计按一次调用记（重试算在里面），见 hetu.common.stats
+        start = time.perf_counter()
+        failed = True
+        try:
+            rtn = await self._call_attempts(
+                sys, *args, uuid=uuid, retry_budget=retry_budget
+            )
+            failed = False
+            return rtn
+        finally:
+            STATS.system(
+                sys.func.__name__,
+                time.perf_counter() - start,
+                self.context.race_count,
+                failed,
+            )
+
+    async def _call_attempts(
+        self,
+        sys: SystemDefine,
+        *args,
+        uuid: str = "",
+        retry_budget: float | None = None,
+    ) -> Any:
+        """call_ 的本体：开事务执行，冲突就重试"""
         # 开始调用
         sys_name = sys.func.__name__
         # logger.debug(f"🔜 [📞System] 调用System: {sys_name}")

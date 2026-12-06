@@ -8,6 +8,7 @@
 """
 
 import asyncio
+import time
 from collections import deque
 from typing import Any
 
@@ -15,6 +16,8 @@ from redis.asyncio.connection import AbstractConnection, ConnectionPool
 from redis.credentials import StreamingCredentialProvider
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import MaxConnectionsError
+
+from ....common.stats import STATS
 
 
 class HeTuConnectionPool(ConnectionPool):
@@ -81,7 +84,9 @@ class HeTuConnectionPool(ConnectionPool):
         """取一条已连接的连接；池满时排队，超时抛 ConnectionError"""
         connection = await self._try_get_connection()
         if connection is None:
+            started = time.perf_counter()
             connection = await self._wait_for_connection()
+            STATS.pool_wait(time.perf_counter() - started)
         return connection
 
     async def _try_get_connection(self) -> AbstractConnection | None:
@@ -126,6 +131,7 @@ class HeTuConnectionPool(ConnectionPool):
                     # 已被叫醒却没来得及用（被取消或恰好超时）：名额让给下一个
                     self._wake_next()
                 if isinstance(e, TimeoutError):
+                    STATS.pool_wait(float(self.timeout or 0), timeout=True)
                     raise RedisConnectionError("No connection available.") from e
                 raise
             connection = await self._try_get_connection()
