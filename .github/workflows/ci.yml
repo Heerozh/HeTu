@@ -28,8 +28,12 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.14"
+      # dev 组里的 hetudb-client 是 uv workspace 成员，pip 不认 uv 的 sources：先从路径装上，
+      # 下一步装 dev 组时它已满足，pip 就不会去 PyPI 找同名的包
       - name: Install dependencies
-        run: pip install -e .
+        run: |
+          pip install -e .
+          pip install -e ClientSDK/python
       - name: Install pytest
         run: pip install --group dev
       - name: Run tests and collect coverage
@@ -39,6 +43,9 @@ jobs:
           echo "PYTHONPATH=$PYTHONPATH"
           mkdir -p ./logs
           pytest -n 4 --cov-config=.coveragerc --cov=hetu tests/ ${{ env.CODECOV_ATS_TESTS }}
+      # Python 客户端 SDK 自己的单元测试：用它自己的 pytest 配置（根配置的 norecursedirs 排除了 ClientSDK）
+      - name: Run client SDK tests
+        run: pytest -c ClientSDK/python/pyproject.toml ClientSDK/python/tests
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
         with:
@@ -64,6 +71,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -e .
+          pip install -e ClientSDK/python
           pip install --group dev
       - name: Regenerate API docs
         run: python scripts/gen_api_docs.py
