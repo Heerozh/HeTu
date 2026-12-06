@@ -1229,7 +1229,7 @@ Three things to know:
 
 ## Operational visibility: replay and slow logs
 
-HeTu exposes two specialized loggers that are easy to overlook:
+HeTu exposes three specialized loggers that are easy to overlook:
 
 - **`HeTu.replay`** — every connection event (handshake, RPC call,
   illegal request, websocket close) is emitted on this logger at `INFO`
@@ -1244,6 +1244,25 @@ HeTu exposes two specialized loggers that are easy to overlook:
   of the slowest / most-contended `Systems` for the worker. Each worker
   picks a random 60–600s suppression interval to avoid every replica
   printing the same warning at once.
+- **`HeTu.stats` periodic stats** — when `STATS_INTERVAL` (seconds,
+  default 0 = off) is above 0, every worker logs one line of
+  `📊 [Stats] ` + compact JSON at that interval. Window values are the
+  increase since the previous line: `cpu` (CPU seconds used by the
+  process), `lag` (event-loop lag `[mean, max]` in ms), `hub`
+  (subscription ticks and their wall-clock seconds), `push` / `reply`
+  (`[frames, bytes]` of pushes / all other frames sent, bytes after
+  compression and encryption), `pool` (Redis pool waits
+  `[count, seconds, max seconds, timeouts]`), `sys` (per `System`
+  `[calls, seconds, max seconds, races, failures]`, counting client
+  calls, nested calls and future calls; retries belong to the same call)
+  and `future` (future calls popped by this worker
+  `[count, lateness sum, max lateness]`, lateness = pop time − due time).
+  Snapshot values: `t` (epoch seconds of the line), `conn` (connections), `subs` (`[subscription objects,
+  members]`, a shared subscription is one object) and `due` (future calls
+  overdue by more than 1 second and not yet taken; every worker reads the
+  same tables, so take the max when aggregating). Feed it to a log
+  platform to chart each worker, or parse it during load tests; configure
+  the `HeTu.stats` logger to change its level or send it to its own file.
 
 Both are configured in the `LOGGING:` section of `config.yml` (standard
 `dictConfig`). You'll see them mentioned by handler name in

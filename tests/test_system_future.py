@@ -1422,3 +1422,38 @@ async def test_timeout_zero_call_stops_at_system_retry(
     assert len(races) == 3
     assert [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert await _synced_future_row(fc_tbl, call.id) is None
+
+
+async def test_pop_upcoming_call_records_lateness(test_app, tbl_mgr, new_ctx):
+    """周期统计：取出时记晚了多久（取出前的 scheduled，不是顺延成租约之后的）"""
+    from hetu.common.stats import STATS
+    from hetu.system.future import FutureCalls, pop_upcoming_call
+
+    fc_tbl = tbl_mgr.get_table(FutureCalls.duplicate("pytest", "copy1"))
+    await _insert_due_calls(fc_tbl, new_ctx(), 1, ago=5.0)
+    STATS.drain()
+    call = await pop_upcoming_call(fc_tbl)
+    assert call is not None
+    count, late_sum, late_max = STATS.future["add_rls_comp_value"]
+    assert count == 1
+    assert 5.0 <= late_max < 10.0 and late_sum == late_max
+
+
+async def test_pop_upcoming_call_lost_race_not_recorded(test_app, tbl_mgr, new_ctx):
+    """被别的 worker 抢先取走（提交冲突）的不算这个 worker 取出的"""
+    from unittest.mock import patch
+
+    from hetu.common.stats import STATS
+    from hetu.data.backend.base import RaceCondition
+    from hetu.system.future import FutureCalls, pop_upcoming_call
+
+    fc_tbl = tbl_mgr.get_table(FutureCalls.duplicate("pytest", "copy1"))
+    await _insert_due_calls(fc_tbl, new_ctx(), 1)
+
+    async def always_race(_idmap):
+        raise RaceCondition("RACE: 每次都被别的 worker 抢先")
+
+    STATS.drain()
+    with patch.object(fc_tbl.backend.master, "commit", new=always_race):
+        assert await pop_upcoming_call(fc_tbl) is None
+    assert STATS.future == {}
