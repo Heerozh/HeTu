@@ -303,6 +303,9 @@ await client.wait_closed()  # 等到断开，返回 close 码
   - 已收到 `rsp` 的等推送调用按成功完成，回复队列里其余的等待者抛 `ConnectionClosed`；
   - 丢掉挂起的退订，句柄标 `closed`；
   - 调 `observer.on_closed`。
+- 主动 `close()` 一开始就记下"在关"：之后的断开一律按 1000 算，新的调用、订阅抛 `ConnectionClosed(1000)`，退订不再发。
+  aiohttp 在别的任务卡在 `receive()` 时 close，先让那次 `receive()` 返回，这时还没握完关闭、没有 close 码；照
+  transport 的 close 码收尾会把主动关闭报成 1006（Task 11 的真实栈冒烟查出来的）。
 - 升级被 HTTP 拒（aiohttp 的 `WSServerHandshakeError`）时，转成 `ConnectRefused(status, retry_after)`。
 
 ### 6.5 异常

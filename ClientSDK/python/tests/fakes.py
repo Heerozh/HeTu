@@ -24,7 +24,7 @@ class FakeTransport:
 
     # Transport 协议
     async def send(self, data: bytes) -> None:
-        if self.close_code is not None:
+        if self.close_code is not None or self.closed_by_client is not None:
             raise ConnectionResetError("closed")
         self.sent.append(data)
         self.sent_event.set()
@@ -33,10 +33,13 @@ class FakeTransport:
         return await self._incoming.get()
 
     async def close(self, code: int = 1000) -> None:
-        if self.close_code is None:
-            self.close_code = code
+        # 同 aiohttp：读循环卡在 receive() 时，close 先让那次 receive 返回（这时还没有 close 码），
+        # 对端回了 close 帧才有 close 码
+        if self.close_code is None and self.closed_by_client is None:
             self.closed_by_client = code
             self._incoming.put_nowait(None)
+            await asyncio.sleep(0)
+            self.close_code = code
 
     # 测试扮演服务端
     def push(self, message: list) -> None:

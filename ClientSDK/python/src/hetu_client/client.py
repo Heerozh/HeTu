@@ -157,6 +157,8 @@ class HeTuClient:
         self._reader: asyncio.Task | None = None
         self.close_code: int | None = None
         self.close_reason = ""
+        # 主动 close 了：之后的断开都按正常关闭（1000）算，新的请求不再发
+        self._closing = False
         self.frames_sent = 0
         self.bytes_sent = 0
         self.frames_received = 0
@@ -190,6 +192,7 @@ class HeTuClient:
 
     async def close(self) -> None:
         """主动关闭（1000），等读循环收尾。可以重复调用。Close and wait for teardown."""
+        self._closing = True
         try:
             await self._transport.close(CloseCode.NORMAL)
         except Exception:  # 关闭时 socket 已坏，收尾照样做
@@ -342,8 +345,10 @@ class HeTuClient:
         顺序上线路；登记在写之前，回复才不会比登记先到。编码失败直接抛，不占位置
         """
         async with self._send_lock:
-            if self.closed:
-                raise ConnectionClosed(self.close_code, self.close_reason)
+            if self.closed or self._closing:
+                raise ConnectionClosed(
+                    self.close_code or CloseCode.NORMAL, self.close_reason
+                )
             frame = self._pipe.encode(message)
             waiter = _Waiter(
                 kind, target, self._loop.create_future(), sub=sub, push=push
@@ -364,9 +369,7 @@ class HeTuClient:
             await self._transport.send(frame)
         except Exception as e:
             # 写不出去只能是连接在断：队列里的等待者由读循环收尾
-            raise ConnectionClosed(
-                self._transport.close_code or CloseCode.ABNORMAL, str(e)
-            ) from e
+            raise ConnectionClosed(self._lost_code(), str(e)) from e
         self.frames_sent += 1
         self.bytes_sent += len(frame)
         self._notify("on_sent", kind, target, len(frame))
@@ -374,7 +377,7 @@ class HeTuClient:
     async def _send_unsubs(self, table: SubscriptionTable) -> None:
         """订阅表叫的：在发送锁里取走该发的退订再发（有 sub 在途时取不到）"""
         async with self._send_lock:
-            if self.closed:
+            if self.closed or self._closing:
                 return
             for sub_id, component in table.take_unsubs():
                 frame = self._pipe.encode(["unsub", sub_id])
@@ -412,8 +415,8 @@ class HeTuClient:
             logger.exception("[hetu_client] 读循环出错，断开：%s", reason)
         finally:
             if code is None:
-                code = self._transport.close_code or CloseCode.ABNORMAL
-                reason = self._transport.close_reason
+                code = self._lost_code()
+                reason = "" if self._closing else self._transport.close_reason
             self._finish(code, reason)
             # 服务端断开的也关一下：释放自己建的 ClientSession。已经关了的什么也不做
             try:
@@ -519,6 +522,15 @@ class HeTuClient:
             fut.set_exception(exc)
         else:
             fut.set_result(result)
+
+    def _lost_code(self) -> int:
+        """
+        连接断了用哪个 close 码。主动 close 的算正常关闭：aiohttp 在读循环卡在 receive() 时 close，先让那次
+        receive 返回，这时还没握完关闭、没有 close 码，照 transport 的会报成 1006
+        """
+        if self._closing:
+            return CloseCode.NORMAL
+        return self._transport.close_code or CloseCode.ABNORMAL
 
     def _finish(self, code: int, reason: str) -> None:
         """连接断了（只做一次）：收尾所有等待者、订阅"""

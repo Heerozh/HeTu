@@ -4580,6 +4580,7 @@ git commit -m "docs(client-sdk): spec 改为已实现，实施记录"
 | 8 | 见 git log | 实测和原型几乎一样（每帧 33.2–42.8 µs、建连 857–1097 条/秒，row_ratio 都是 1.0）。和服务端每帧的开销（sub_scenarios_result.md：17–19 µs）一比，客户端收一帧大约贵一倍，spec §9.4 "压测时瓶颈在服务端"的说法不对，改正，结果文档的结论照实测写 |
 | 9 | 见 git log | 无。照 Step 2 用全新的 pip venv 走了一遍安装顺序（dev 组 `--no-index` 装得上），并在那个 venv 里跑 CI 的测试命令：108 passed |
 | 10 | 见 git log | README 多一条本地校验（Task 6 改的规则）；`hetu/skills/building-on-hetu/SKILL.md` 加了指向新 skill 和文档页的两处（计划没列，不加的话总索引里找不到 Python 客户端）；AGENTS.md 的数据流图第一行变长，下面几行整体右移 7 列保持对齐；Rule 末尾的新条目前加了"协议约束："引导句，免得落在 Redis 那组条目下面 |
+| 11 | 见 git log（HeTu 修复一个、游戏仓库两个） | 真实栈冒烟查出两处：① 游戏仓库 `stack/seed.py` 核对免战调 `LocalApp.call_system` 没加 `raw=True`，普通返回值被换成 `"ok"`，seed 一律报"在免战"，真实栈从 11-23 加核对起就跑不起来（单独提交）；② SDK 主动 `close()` 被报成 1006（aiohttp 先让卡着的 receive 返回、那时还没有 close 码），机器人的 `closed` 因此记了 1006。HeTu 修复单独提交（`_closing` 标记 + 假传输照 aiohttp 的顺序关闭 + 端到端用例），spec §6.4 写明 |
 
 ### Task 7：计划外查到的手写握手（没改）
 

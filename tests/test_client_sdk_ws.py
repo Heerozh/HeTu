@@ -318,3 +318,27 @@ def test_await_push_events_fire_before_return(make_server):
             assert f"delete {rid}" in seen
 
     make_server().client(PATH, routine)
+
+
+@pytest.mark.timeout(60)
+def test_client_close_is_a_normal_close(make_server):
+    """
+    主动 close 报 1000。aiohttp 在别的任务卡在 receive() 时 close，先让那次 receive 返回 CLOSING，这时还没有
+    close 码：读循环据此收尾的话，主动关闭会被报成 1006
+    """
+
+    async def routine(url: str) -> None:
+        codes: list[int] = []
+
+        class Hook(hetu_client.Observer):
+            def on_closed(self, code: int) -> None:
+                codes.append(code)
+
+        c = await hetu_client.connect(url, observer=Hook())
+        await c.call_system("login", 301)
+        await asyncio.sleep(0.05)  # 读循环卡在 receive() 里
+        await c.close()
+        assert c.close_code == 1000 and await c.wait_closed() == 1000
+        assert codes == [1000]
+
+    make_server().client(PATH, routine)
