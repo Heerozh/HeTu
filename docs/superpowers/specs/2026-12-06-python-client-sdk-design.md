@@ -18,14 +18,16 @@ HeTu 现有两个客户端：Unity 包（`ClientSDK/unity/cn.hetudb.clientsdk`�
   连接一个泵线程。
 - **HeTu 自己的 benchmark 和测试。**
 
-现在这些地方各自手写了一份客户端，共 7 处：
+现在这些地方各自手写了一份客户端，共 6 处：
 
 | 位置 | 用途 | 加密层的 hello |
 |---|---|---|
 | `benchmark/ya_hetu_rpc.py`、`connect_storm.py`、`sub_budget_ws.py`、`sub_scenarios_ws.py` | 服务端压测 | 未签名的旧格式 |
 | `tests/fixtures/server_harness.py` | 测试 harness 的客户端连接 | 未签名的旧格式（pynacl 生成密钥） |
-| `tests/test_pipeline.py` | 管线层测试 | 两种都有 |
 | `ssw_re_server/tools/grindsim/src/grindsim/stack/bots.py` | 真实栈压测机器人 | H2A1 签名 |
+
+`tests/test_pipeline.py` 也自己拼了签名版 hello、调了 `CryptoLayer.client_handshake()`，但它测的是服务端的层本身
+（对照 pynacl 和 RFC 7748 的已知向量），不是客户端，不在要换的范围里。
 
 共同的问题：
 
@@ -46,7 +48,7 @@ HeTu 现有两个客户端：Unity 包（`ClientSDK/unity/cn.hetudb.clientsdk`�
 3. 一个进程开多条连接，没有单例。压测机器人一个进程几百条。
 4. 给压测用的观察钩子：每次发送、回复（耗时、结果）、推送、断开各回调一次。
 5. HeTu 的测试套件用真服务器跑它的交叉测试和集成测试：服务端改了协议而客户端没跟上，CI 当场红。
-6. 换掉上面 7 处手写客户端。
+6. 换掉上面 6 处手写客户端。
 
 ## 3. 非目标（首期不做）
 
@@ -105,6 +107,7 @@ HeTu 现有两个客户端：Unity 包（`ClientSDK/unity/cn.hetudb.clientsdk`�
   匹配的行，之后盯这一行。
 - `sync_id` 的范围是 0..2^31−1，每连接递增，服务端只校验类型和范围，原样带回。
 - 行是 dict：字段名 → 值，含 `id`，不含隐藏字段和 `_version`。
+- `rsp` 的 payload 是 System / Endpoint 返回的 `ResponseToClient` 的内容；返回别的（包括普通值）一律回 `"ok"`。
 - 另有 `["motd"]`，服务端回一个不过管线的文本帧，SDK 不用。
 
 ### 4.3 断开
@@ -188,7 +191,10 @@ client = await hetu_client.connect(
     auth_key="pytest",     # 服务端 crypto 层配了 auth_key 时必填；不给就发未签名的旧格式
     layers=None,           # 缺省 default_layers(auth_key)；给了就用它，auth_key 不再起作用
     observer=None,         # 压测钩子，§6.6
-    session=None,          # 共用的 aiohttp.ClientSession；不给就自己建一个，close 时关掉
+    session=None,          # 共用的 aiohttp.ClientSession；不给就自己建一个，close 时关掉。共用的要用
+                           # TCPConnector(limit=0)：aiohttp 缺省每个 session 最多 100 条连接，WebSocket 也占
+                           # 名额，满了之后新连接一直等到 connect_timeout（2026-12-06 在 aiohttp 3.14.5 上实测）
+    headers=None,          # 升级请求的额外 HTTP 头（经网关时、测试里装成别的 IP 时用）
     connect_timeout=30.0,  # TCP + 升级 + 握手回复
     name=None,             # 日志里区分连接
 )
@@ -269,7 +275,7 @@ await client.wait_closed()  # 等到断开，返回 close 码
   "舰队到了"用。
 - 断开后句柄留着最后的数据，`closed` 为真，不再更新（首期不恢复）。
 
-**本地校验**（不合法时抛 `ValueError`、不发出去，免得服务端以 4002 断开）
+**本地校验**（类型不对抛 `TypeError`、值不对抛 `ValueError`，都不发出去，免得服务端以 4002 断开）
 
 - `limit` 是 ≥ 1 的 int（bool 不算）。上限是服务端的 `MAX_RANGE_LIMIT`，客户端不知道，留给服务端判。
 - `group` 的键是 str，值是 int、bool、整数值的 float、str、bytes（同 C# 的 `CopyGroup`）。拷一份再用，调用方
@@ -307,7 +313,13 @@ HeTuError
 └── SubscribeFailed       服务端 DEBUG 下的 ["sub", "fail", ...]
 ```
 
-超时用内置的 `TimeoutError`。`CloseCode` 常量和 `is_terminal(code)` 同 C# 的 `HeTuCloseCode`。
+超时用内置的 `TimeoutError`。`connect` 在共用的 session 上超时、而这个 session 有连接数上限时，`TimeoutError` 的
+消息里点明这个上限和 `TCPConnector(limit=0)` 的改法：名额满了时 `ws_connect` 只是干等，超时本身看不出原因。
+
+TCP 连不上、DNS 解析失败等网络错误原样抛 aiohttp 的异常（`aiohttp.ClientConnectorError` 等，都是 `OSError` 的
+子类），不另包一层。第二期的会话层按 `OSError` 判断可以重试。
+
+`CloseCode` 常量和 `is_terminal(code)` 同 C# 的 `HeTuCloseCode`。
 
 ### 6.6 观察钩子
 
@@ -383,6 +395,9 @@ ClientSDK/python/
 - 推送合并与事件；回调抛异常不影响别的句柄；`wait_for`。
 - `limit`、`group` 的本地校验。
 - 参数编码失败不占回复队列的位置。
+- `connect` 本身：对端是本地的 aiohttp 服务器（只做 WebSocket 升级，不是 HeTu）。HTTP 429 带 `Retry-After` →
+  `ConnectRefused`；握手中途被 4002 断开 → `HandshakeError(close_code=4002)`；不回 hello → `TimeoutError`；
+  共用 session 名额满了 → 消息里带 `limit=0` 的 `TimeoutError`。
 
 ### 9.2 交叉测试与集成测试（HeTu `tests/test_client_sdk_*.py`）
 
@@ -392,17 +407,17 @@ ClientSDK/python/
 - **端到端**（`ServerHarness` + `tests/app.py`；后端照现有 ws 测试的做法选，sqlite 不用 Docker）：
   - 连接、登录（`login`）、调用；`rej`（限频的 `rate_limited_add`、守卫的 `guarded_add`）；DEBUG 下的 `err`；
     release 下 System 抛异常断开 1011、调不存在的 System 断开 4002。
-  - 等推送的调用：返回时推送已经合并进本地数据；用 monkeypatch 让服务端先发 `sync` 再发 `rsp`（routine 和
-    服务器在同一个事件循环里）。
+  - 等推送的调用：返回时推送已经合并进本地数据。`sync` 先于 `rsp` 的次序端到端很难稳定地造出来，由客户端单元
+    测试覆盖。
   - 三种订阅的初始数据与推送（增、改、删、移出范围）；`force` 为假的空范围返回 None；没声明 `table_sub` 的整表
     订阅返回 None。
   - 同一账号在第二条连接上顶号登录，第一条收到 `ConnectionClosed(4001)`。
   - 探活契约：发 `["sub", "Connection", "get", "id", 0]` 回 `["sub", None, None]`，连接不断。第二期会话层的
     `check_alive` 要靠它；`tests/test_sdk_probe_contract.py` 已经从服务端一侧钉着。
-  - 同一个事件循环里 50 条连接并发登录、订阅。
+  - 同一个事件循环、一个共用的 session（`limit=0`）里 120 条连接并发登录、订阅：超过 aiohttp 缺省的 100 条名额。
   - 匿名连接数到上限时抛 `ConnectRefused(429)`。
-- 原有用例的客户端一侧换成 `hetu_client` 的管线：`server_harness.py`、`test_pipeline.py`。harness 仍然收发解码
-  后的原始消息，协议层面的测试不受影响。
+- `server_harness.py` 的客户端一侧换成 `hetu_client` 的管线。harness 仍然收发解码后的原始消息，协议层面的测试
+  不受影响。`test_pipeline.py` 测的是服务端的层本身，不动。
 
 为了测服务端的拒绝路径，客户端留一个 `send_raw(message, *, expect_reply)`：绕过本地校验，只给测试和排查用。
 
@@ -414,32 +429,44 @@ C# 连接层的用例逐条过一遍：适用的写成 Python 用例，不适用
 |---|---|---|
 | `SubscriptionHandleTest.cs` | 25 | 全部 |
 | `CallSystemAwaitPushTest.cs`、headless 的 `CallSystemAwaitPushTests.cs` | 15 + 15 | 全部 |
-| `CallRejectTest.cs` | 4 | 全部 |
+| `CallRejectTest.cs`、headless 的 `CallRejectTests.cs` | 4 + 4 | 全部 |
+| headless 的 `HeadlessHeTuClientTests.cs` | 12 | 不涉及泵线程 / 调用方线程的部分（连接、关闭码、编码失败、本地校验、分组拷贝） |
+| headless 的 `AwaitPushIntegrationTests.cs` | 6 | 对真服务器：返回之前推送已到（私有 / 共享、行 / 区间、进出区间），对应端到端用例 |
 | `CompositeIndexGroupTest.cs` | 26 | 分组值的校验与拷贝；客户端查询键只要求单射，格式不必和 C# 一样 |
 | `ConnectionSemanticsTest.cs`、`SubscriptionTest.cs` | 2、15 | 不涉及恢复的部分（恢复属于会话层） |
 | `ProbeTest.cs` | 7 | 首期只验服务端契约，探活本身在第二期 |
-| `SessionClientBaseTest*.cs` | 约 150 | 第二期 |
+| `SessionClientBaseTest*.cs` | 153 | 第二期 |
+| `FrameTimerQueueTest`、`FutureTest`、`LoggerTest`、headless 的 `SerialExecutorTests`、`WebSocketTransportTests` | 9、22、10、2、3 | 不适用：C# 自己的基础设施 |
 
 ### 9.4 Benchmark
 
 `benchmark/client_sdk_cost.py`：一个进程开 N 条连接，量两样：
 
-1. 客户端每收一帧推送花多少 CPU（解密、解压、解码、合并）；
-2. 连接 + 握手 + 登录每秒能做多少条。
+1. 客户端每收一帧推送花多少 CPU（aiohttp 收帧、解密、解压、解码、合并进订阅、事件循环，全算上）；
+2. 连接 + 握手 + 登录 + 订阅每秒能建多少条。
 
-结果写进 `benchmark/` 下的 result 文件，同其他 benchmark。首轮实测之后再定指标。
+服务端由脚本用 `hetu start` 起一个 worker（SQLite，库建在临时目录），应用 `benchmark/client_sdk_app.py`：每条连接
+订一个 zone，写入方按速率改一个 zone 的全部行。收到的行数要等于"改了的行数 × 订阅者数"，不等说明有丢失，数据作废。
+结果写进 `benchmark/client_sdk_cost_result.md`，同其他 benchmark。
+
+原型实测（2026-12-06，16 线程笔记本，客户端、服务端各绑一个 P 核，Python 3.14.10、aiohttp 3.14.5）：1000 条连接
+建连约 860 条/秒（同时在建 50 条）；推送 1000 帧/秒时客户端每帧约 40 µs CPU，3850 帧/秒时约 34 µs（0.13 核）。
+其中纯解码（解密 + 解压 + msgpack）每帧只有 1.3–3.3 µs，其余是 aiohttp 收帧、事件循环与合并。一个核按这个开销能收
+约 2.5 万帧/秒，压测时瓶颈在服务端。
 
 ## 10. 换掉现有的手写客户端
 
-- HeTu（和 SDK 同一个 PR）：4 个 benchmark、`server_harness.py`、`test_pipeline.py`。
-- 游戏仓库（另提交）：`grindsim/stack/bots.py` 的 `Conn` 换成 `hetu_client`。它现在只数帧和字节，换过来之后用
-  `observer` 和计数器。
+- HeTu（和 SDK 同一个 PR）：4 个 benchmark、`server_harness.py`。
+- 游戏仓库（另提交）：`grindsim/stack/bots.py` 的 `Conn` 换成 `hetu_client`。推送的帧数、字节和非正常断开改由
+  `observer` 数；RPC 延迟仍在机器人里围着调用计时（rej 算拿到回复，超时、断开不计），和原来一样，之前几轮压测的读数
+  能直接比。共用的 `ClientSession` 用 `TCPConnector(limit=0)`。
 
 ## 11. 文档
 
 - `ClientSDK/python/README.md`：安装、最小例子、怎么和服务端的 `PACKET_LAYERS` 对上。
 - `ClientSDK/python/CLAUDE.md`：参照 Unity 包的那份，写明改协议时服务端和两个 SDK 同一个提交改、测试怎么跑。
-- `docs/zh/python-client.md`、`docs/en/python-client.md`，`_index.md` 加链接；`hetu/llms.txt` 加一条。
+- `docs/zh/python-client.md`、`docs/en/python-client.md`：文档页按 front matter 的 `weight` 和 `prev` / `next` 串起来
+  （weight 36，放在 Unity 客户端之后），`_index.md` 不用改；`hetu/llms.txt` 加一条。
 - skill：`hetu/skills/hetu-python-client/`，同 `hetu-csharp-client`。
 - `AGENTS.md`：数据流图的客户端列表加上 Python；Rule 里写明"改 `pipeline/` 或 `receiver.py` 的消息约定时，
   C# 和 Python 两个 SDK 同一个提交跟着改"。
@@ -488,6 +515,6 @@ await session.connect()  # 返回时 Ready
    `sys.modules` 里没有 `hetu`。
 2. 默认三层和服务端互通，有 auth_key、没有 auth_key 两种握手都过交叉测试。
 3. `tests/test_client_sdk_*.py` 在 sqlite 和 redis 后端都过，`ClientSDK/python/tests` 全过，CI 两处都跑。
-4. 一个进程 1000 条连接同时登录、订阅，跑得通；benchmark 记下每帧 CPU 和握手登录速率。
-5. 7 处手写客户端换完：HeTu 的 6 处在同一个 PR 里，grindsim 在游戏仓库另提交。
+4. 一个进程 1000 条连接同时登录、订阅，跑得通；benchmark 记下每帧 CPU 和建连速率，收到的行一行不少。
+5. 6 处手写客户端换完：HeTu 的 5 处在同一个 PR 里，grindsim 在游戏仓库另提交。
 6. 线格式没变，两个 C# SDK 不受影响。
