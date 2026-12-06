@@ -4,7 +4,7 @@ description: "Connecting Unity to a HeTu server: `System` RPC, row subscriptions
 type: docs
 weight: 35
 prev: concepts
-next: advanced
+next: python-client
 ---
 
 The Unity SDK (`cn.hetudb.clientsdk`) is how a Unity game talks to a HeTu

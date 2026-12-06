@@ -4,7 +4,7 @@ description: "将 Unity 连接到 HeTu 服务器：`System` RPC、行订阅以�
 type: docs
 weight: 35
 prev: concepts
-next: advanced
+next: python-client
 ---
 
 Unity SDK (`cn.hetudb.clientsdk`) 是 Unity 游戏与 HeTu 服务器通信的方式。它封装了

@@ -35,9 +35,7 @@ from typing import Any
 import psutil
 import sub_budget as base
 import websockets.asyncio.client
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-
-from hetu.server import pipeline
+from hetu_client import ClientPipeline, default_layers
 
 # ---------------------------------------------------------------------------
 # 客户端进程
@@ -76,34 +74,24 @@ async def _client_main(url, zones, limit, ready, stop, window, result_q):
         ws = await websockets.asyncio.client.connect(
             url, max_size=None, open_timeout=60
         )
-        pipe = pipeline.MessagePipeline()
-        pipe.add_layer(pipeline.JSONBinaryLayer())
-        pipe.add_layer(pipeline.ZlibLayer())
-        crypto = pipeline.CryptoLayer()
-        pipe.add_layer(crypto)
-        # 握手（与 tests/test_websocket.py 一致）
-        pvt = X25519PrivateKey.generate()
-        hs = [b""] * pipe.num_handshake_layers
-        hs[-1] = pvt.public_key().public_bytes_raw()
-        await ws.send(pipe.encode(None, hs))
-        reply = pipe.decode(None, _bytes(await ws.recv()))
-        assert isinstance(reply, list)
-        ctx, _ = pipe.handshake(reply)
-        ctx[-1] = crypto.client_handshake(pvt.private_bytes_raw(), reply[-1])
+        # 握手：jsonb + zlib + crypto，用 Python 客户端 SDK 的层（hetu_client 的层带连接状态，一条连接一份）
+        pipe = ClientPipeline(default_layers())
+        await ws.send(pipe.hello())
+        pipe.handshake(_bytes(await ws.recv()))
         # 订阅本 zone 的全部 S 行
         await ws.send(
             pipe.encode(
-                ctx, ["sub", "Actor", "range", "zone", zone, None, limit, False, True]
+                ["sub", "Actor", "range", "zone", zone, None, limit, False, True]
             )
         )
-        msg = pipe.decode(ctx, _bytes(await ws.recv()))
+        msg = pipe.decode(_bytes(await ws.recv()))
         assert isinstance(msg, list) and msg[0] == "sub", msg
         assert len(msg[2]) == limit, msg[:2]
         with ready.get_lock():
             ready.value += 1
         try:
             async for raw in ws:
-                msg = pipe.decode(ctx, _bytes(raw))
+                msg = pipe.decode(_bytes(raw))
                 if not isinstance(msg, list) or msg[0] != "updt":
                     continue
                 now = time.time()

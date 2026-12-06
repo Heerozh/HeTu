@@ -62,6 +62,8 @@ dev = [
     "dnspython>=2.9.2",
     "docker>=7.1.0",
     "griffe>=1.0",
+    # Python 客户端 SDK（ClientSDK/python）：交叉测试、端到端测试与 benchmark 用，hetudb 本身不依赖它
+    "hetudb-client",
     "ipykernel>=7.1.0",
     "jinja2>=3.1",
     "matplotlib>=3.10.7",
@@ -125,10 +127,11 @@ line-length = 88
 ignore = ["PYI041", "TRY401"]
 
 [tool.uv.workspace]
-members = ["benchmark"]
+members = ["benchmark", "ClientSDK/python"]
 
 [tool.uv.sources]
 autolang = { git = "https://github.com/Heerozh/autolang.git" }
+hetudb-client = { workspace = true }
 
 [tool.pyright]
 typeCheckingMode = "standard"

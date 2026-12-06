@@ -9,8 +9,10 @@ dependencies = [
     "socketify",
     "ya",
     "hetudb",
+    "hetudb-client",
 ]
 
 [tool.uv.sources]
 ya = { git = "https://github.com/Heerozh/ya.git" }
 hetudb = { workspace = true }
+hetudb-client = { workspace = true }
