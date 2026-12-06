@@ -4600,6 +4600,21 @@ import 更轻，两个进程几乎同时起跑，16 个登录一起到，旧版�
 之后，加事件循环卡顿监视）、运行时用 `ss -tnp` 采样每条连接属于哪个 worker、按 `perf_counter`（全系统的
 CLOCK_MONOTONIC）把两个进程的时刻对齐；都没进仓库。
 
+### 收尾后：PR #257 的 CI
+
+- 第一次 CI（`pytest -n 4 --cov=hetu tests/`）挂了 `test_many_connections_in_one_loop[sqlite]`：第 1004 号连接的
+  `call_system_await_push` 返回时，它的区间订阅还是空的；Redis 那一遍和本机都过。本机绑一个核、同核再放占满 CPU
+  的进程、开覆盖率都没复现出来（120 条连接 0.75–1.2 秒跑完）。等推送是尽力而为：设计稿
+  `2026-10-10-rpcs-sync` §6 写明通知晚于栅栏才进队列时 sync 可能先于推送。这个用例让服务端和 120 个客户端挤在
+  一个事件循环里，`RLSComp.owner` 没声明 `point_sub`，每次写入叫醒全部 120 个订阅重读；SQLite 的通知靠轮询，
+  栅栏只等固定的 g，按 §6 推断是轮询晚于栅栏（没直接验证）。用例测的是连接数，改成限时等推送到达；返回时已经
+  合并的保证由 `test_await_push_events_fire_before_return` 测。`call_system_await_push` 的 docstring 和 skill
+  补上"尽力而为"（中英文档页本来就有）。
+- 同一份 CI 日志里还有一条 `Future exception was never retrieved: ConnectionClosed(1006)`（用例失败后拆连接时）：
+  写 socket 失败时调用方直接拿到异常，登记的等待者留在回复队列里，读循环收尾时往它的 future 塞了异常、没人取。
+  改成写失败时撤掉这个 future（位置照旧留着），单元测试 `test_send_failure_leaves_no_unretrieved_exception`
+  守着（改之前红）。
+
 ### Task 6：对照 C# 改的行为
 
 1. 分组值的键不能是空串、不能含 `=`（不可能是列名）；数要放得进 64 位整数（−2^63 ≤ x < 2^64）。之前照样发出去，

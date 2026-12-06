@@ -45,7 +45,8 @@ await c.call_system_await_push("buy", item_id)
   `CallFailed` (err frame, DEBUG servers only — release servers disconnect) · `ConnectionClosed` (`.code`).
 - `timeout` only stops waiting: the request was sent and still runs; its late reply keeps its FIFO slot and is dropped.
 - `call_system_await_push`: read watched rows right after it returns (e.g. "is the balance updated?"). About one push
-  interval (~100 ms) slower than `call_system`. A drop after the reply still returns success.
+  interval (~100 ms) slower than `call_system`. A drop after the reply still returns success. Best effort, like
+  subscriptions: under heavy server load a push can still land after it returns, so don't build correctness on it.
 
 ## Subscriptions
 

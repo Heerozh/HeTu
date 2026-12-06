@@ -229,7 +229,14 @@ def test_many_connections_in_one_loop(make_server):
                 sub = await c.watch_range("RLSComp", "owner", uid, uid, 1)
                 assert sub is not None
                 await c.call_system_await_push("add_rls_comp_value", 1)
-                assert _values(sub) == [101]
+                # 等推送的调用是尽力而为。这里服务端和 120 个客户端挤在一个事件循环里，每次写入还叫醒全部
+                # 120 个退化成区间的订阅重读，CI 上会落进设计稿 2026-10-10-rpcs-sync §6 的退化场景
+                # （SQLite 的通知晚于栅栏才进队列），sync 先于推送（PR #257 的 CI 挂过一次）。本用例测的是
+                # 连接数，推送限时等到就行；返回时已经合并的保证由 test_await_push_events_fire_before_return 测
+                await sub.wait_for(
+                    lambda rows: [r["value"] for r in rows.values()] == [101],
+                    timeout=10,
+                )
                 await c.close()
 
             await asyncio.gather(*(one(uid) for uid in range(1000, 1120)))
