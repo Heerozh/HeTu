@@ -17,6 +17,7 @@ resolution-markers = [
 members = [
     "benchmark",
     "hetudb",
+    "hetudb-client",
 ]
 
 [[package]]
@@ -934,6 +935,7 @@ dev = [
     { name = "dnspython" },
     { name = "docker" },
     { name = "griffe" },
+    { name = "hetudb-client" },
     { name = "ipykernel" },
     { name = "jinja2" },
     { name = "matplotlib" },
@@ -976,6 +978,7 @@ dev = [
     { name = "dnspython", specifier = ">=2.9.2" },
     { name = "docker", specifier = ">=7.1.0" },
     { name = "griffe", specifier = ">=1.0" },
+    { name = "hetudb-client", editable = "ClientSDK/python" },
     { name = "ipykernel", specifier = ">=7.1.0" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "matplotlib", specifier = ">=3.10.7" },
@@ -991,6 +994,23 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = ">=0.14.6" },
     { name = "websockets", specifier = ">=15.0.1" },
+]
+
+[[package]]
+name = "hetudb-client"
+version = "0.1.0"
+source = { editable = "ClientSDK/python" }
+dependencies = [
+    { name = "aiohttp" },
+    { name = "cryptography" },
+    { name = "msgspec" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiohttp", specifier = "~=3.14" },
+    { name = "cryptography", specifier = ">=45.0.1" },
+    { name = "msgspec", specifier = ">=0.20.0" },
 ]
 
 [[package]]
