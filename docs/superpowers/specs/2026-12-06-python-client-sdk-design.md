@@ -306,6 +306,11 @@ await client.wait_closed()  # 等到断开，返回 close 码
 - 主动 `close()` 一开始就记下"在关"：之后的断开一律按 1000 算，新的调用、订阅抛 `ConnectionClosed(1000)`，退订不再发。
   aiohttp 在别的任务卡在 `receive()` 时 close，先让那次 `receive()` 返回，这时还没握完关闭、没有 close 码；照
   transport 的 close 码收尾会把主动关闭报成 1006（Task 11 的真实栈冒烟查出来的）。
+- 服务器没发 close 帧就断了（进程被 SIGKILL，内核替它收尾）报 1006。这依赖 aiohttp 的实现细节：读到 EOF 时
+  `client_ws.py` 先记 1000（`WSCloseCode.OK`），随后回 close 帧写不进已关的传输，才改成 1006。收尾后实测过：真起
+  单 worker 的服务器，websockets、裸 aiohttp、SDK 同时连着，asyncio 与 uvloop 各 3 轮，SIGKILL 时 `wait_closed()`
+  和在途的调用都是 1006（websockets 看到的是没有 close 帧），SIGINT 时三种客户端都是 1001。SDK 测试里没有真 socket
+  的用例守着这一点，升级 aiohttp、改走 wss / 代理时要复查。
 - 升级被 HTTP 拒（aiohttp 的 `WSServerHandshakeError`）时，转成 `ConnectRefused(status, retry_after)`。
 
 ### 6.5 异常
@@ -490,9 +495,15 @@ C# 连接层的用例逐条过一遍：适用的写成 Python 用例，不适用
     却不降（约 35 ms）：瓶颈在 worker 共用的资源上（推测是单线程的 Redis，没单独验）。aiohttp 迁移 spec §12.4 测的
     6000 条风暴分得匀，小突发分不匀是另一回事。
   - 所以 20 人这种小场里，登录读数主要量突发的形态，同一份代码每轮均值能差一倍，不宜拿来比较客户端或版本。
-- 计划外查到的手写握手（没改）：`tests/test_supervisor.py`、`tests/test_server_signals.py`、
-  `tests/test_discovery_registry.py` 里只有 jsonb 层的握手，测服务端生命周期、要看裸的断开码，留作后续；
-  `benchmark/ya_hetu_pubsub.py` 不握手、早就连不上现在的服务器。
+- 计划外查到的手写握手，收尾时定为不迁：`tests/test_supervisor.py`、`tests/test_server_signals.py`、
+  `tests/test_discovery_registry.py` 借服务端的 `MessagePipeline` + `JSONBinaryLayer` 做只有 jsonb 层的握手，测的是
+  服务端的生命周期（supervisor、关服信号、服务发现）。理由：
+  - 断言的是线上原样的东西：断开码，以及"恰好一条回复、没有别的、然后 1001"。经过 SDK，不认识的消息记日志丢掉，
+    多出来的回复会让 SDK 自己以 1006 断开，断言变松；挂了还要先分清是服务端还是 SDK 的问题（§6.4 主动关闭被报成
+    1006，就出在 SDK 换算断开码那段）。harness 只换了编解码、留着 websockets 传输，也是因为要收发原始帧。
+  - 没有复制协议逻辑：编解码、握手调的都是服务端自己的类，手写的只有空 hello，握手格式改了会在握手处当场挂。
+  - 去不掉 websockets：另有 6 个测试、benchmark 文件在用。
+- `benchmark/ya_hetu_pubsub.py` 不握手、早就连不上现在的服务器，和这次无关。
 
 ## 11. 文档
 
@@ -560,7 +571,7 @@ await session.connect()  # 返回时 Ready
    **结果：通过。** `benchmark/client_sdk_cost.py` 1000 条连接两档，`row_ratio` 都是 1.0（数见 §9.4）。
 5. 6 处手写客户端换完：HeTu 的 5 处在同一个 PR 里，grindsim 在游戏仓库另提交。
    **结果：通过。** HeTu 的 harness 与 4 个 benchmark 在 f5d125af，grindsim 在游戏仓库 33a27d28（分支
-   `feat/grindsim-hetu-client`），真实栈冒烟过（§10）。另外查到 3 个测试里的 jsonb 握手没在盘点里，没改（§10）。
+   `feat/grindsim-hetu-client`），真实栈冒烟过（§10）。另外查到 3 个测试里的 jsonb 握手没在盘点里，收尾时定为不迁（§10）。
 6. 线格式没变，两个 C# SDK 不受影响。
    **结果：通过。** 相对 dev 的分叉点，`hetu/` 只改了 `llms.txt` 和两个 skill，`ClientSDK/unity`、`ClientSDK/csharp`
    没有改动。

@@ -4583,12 +4583,13 @@ git commit -m "docs(client-sdk): spec 改为已实现，实施记录"
 | 11 | 游戏仓库 b78b11b5（seed 修复）、33a27d28；HeTu 47f05d2c（SDK 修复） | 真实栈冒烟查出两处：① 游戏仓库 `stack/seed.py` 核对免战调 `LocalApp.call_system` 没加 `raw=True`，普通返回值被换成 `"ok"`，seed 一律报"在免战"，真实栈从 11-23 加核对起就跑不起来（单独提交）；② SDK 主动 `close()` 被报成 1006（aiohttp 先让卡着的 receive 返回、那时还没有 close 码），机器人的 `closed` 因此记了 1006。HeTu 修复单独提交（`_closing` 标记 + 假传输照 aiohttp 的顺序关闭 + 端到端用例），spec §6.4 写明 |
 | 12 | 本提交 | README、两个文档页、skill 里超过 88 列的例子改写了一遍：ruff 会格式化 markdown 里的 Python 代码块（计划的检查范围 `ClientSDK/python` 含 README），硬折出来的写法难看，改成本来就在 88 列以内的写法。HeTu 全套 4134 passed、6 skipped（`uv run pytest -n 8 tests/`，约 4 分钟）；客户端单元测试 108 passed；本计划动过的文件 ruff / basedpyright 无报错。spec 改为已实现，§15 逐条写了结果 |
 
-### Task 7：计划外查到的手写握手（没改）
+### Task 7：计划外查到的手写握手（收尾时定为不迁）
 
 - `tests/test_supervisor.py` 的 `_call`、`tests/test_server_signals.py` 的 `_login`、`tests/test_discovery_registry.py` 的
   `connect_and_handshake`：借服务端的 `MessagePipeline` + `JSONBinaryLayer` 做只有 jsonb 层的握手。它们测的是服务端
   的生命周期（supervisor、关服信号、服务发现），要拿裸的 ws 看断开码。计划的盘点漏了；换成 hetu_client 要连带改调用
-  处的收发和断开码断言（共 9 处调用），留作后续。
+  处的收发和断开码断言（共 9 处调用）。收尾时评估后定为不迁，理由见 spec §10；评估时顺带实测了服务器被 SIGKILL /
+  SIGINT 时 SDK 报的断开码（spec §6.4）。
 - `benchmark/ya_hetu_pubsub.py`：不握手，发的还是旧的 `query` 订阅，早就连不上现在的服务器，和这次无关。
 
 ### 收尾后：登录延迟变高的排查
