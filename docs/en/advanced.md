@@ -3,7 +3,7 @@ title: "Advanced"
 description: "`System` copies for vertical sharding, scheduled FutureCalls, lifecycle hooks, raw `Endpoints`, custom pipeline layers, NumPy patterns for range queries, and other engine internals you'll reach for once a project gets real."
 type: docs
 weight: 38
-prev: unity-client
+prev: python-client
 next: operations
 ---
 

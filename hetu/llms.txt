@@ -34,6 +34,7 @@ row-level security. Authoritative source: https://github.com/Heerozh/HeTu
 ## Client SDK
 
 - [Unity Client SDK](https://raw.githubusercontent.com/Heerozh/HeTu/main/docs/en/unity-client.md): UPM 安装（`cn.hetudb.clientsdk`）、`HeTuClient.Instance`、`CallSystem` RPC（`CallSystemAwaitPush` 等调用引起的订阅推送到了才返回）、`Get` / `Range` 订阅、两种数据更新模式（事件回调与 R3 Reactive）、生命周期绑定、WebGL 支持
+- [Python Client SDK](https://raw.githubusercontent.com/Heerozh/HeTu/main/docs/en/python-client.md): `hetudb-client`（`ClientSDK/python`，导入名 `hetu_client`）：asyncio + aiohttp，一个进程开多条连接，给压测机器人、工具脚本和测试用；`connect`、`call_system` / `call_system_await_push`、`watch_row` / `watch_range` / `watch_table`、关闭码与异常、`Observer` 压测钩子；共用 `ClientSession` 要 `TCPConnector(limit=0)`
 
 ## Advanced
 

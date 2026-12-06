@@ -293,6 +293,10 @@ default; outside that the server closes the connection). Subscriptions hold a se
 they're server-only. A GM tool that needs one can still subscribe **untyped**
 via the `DictComponent` overload and casting yourself; no generated type required.
 
+Load-test bots, tool scripts and tests in Python use `hetu_client` instead
+(`ClientSDK/python`, docs `python-client.md`, skill [[hetu-python-client]]): same
+protocol and call / watch semantics, many connections per process, no auto-reconnect.
+
 ## CLI
 
 `hetu init` (scaffold) · `hetu start --config=config.yml` (run) · `hetu upgrade`
@@ -304,7 +308,7 @@ via the `DictComponent` overload and casting yourself; no generated type require
 
 - **Docs**: https://github.com/Heerozh/HeTu/tree/main/docs/en —
   `getting-started.md`, `tutorial/chat-room.md`, `concepts.md`,
-  `unity-client.md`, `advanced.md`, `operations.md` (or the site
+  `unity-client.md`, `python-client.md`, `advanced.md`, `operations.md` (or the site
   https://hetudb.vercel.app/).
 - **`hetu/llms.txt`** — a link index shipped inside the installed package.
 - **Engine source** — open it to read an API instead of guessing. Locate with

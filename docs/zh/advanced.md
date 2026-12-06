@@ -3,7 +3,7 @@ title: "高级功能"
 description: "用于垂直分片的`System`副本、定时FutureCall、生命周期钩子、原始`Endpoints`、自定义管道层、范围查询的NumPy模式，以及项目进入实战阶段后你会用到的其他引擎内部机制。"
 type: docs
 weight: 38
-prev: unity-client
+prev: python-client
 next: operations
 ---
 
