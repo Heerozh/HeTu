@@ -4,6 +4,7 @@
 HeTu Python client (asyncio + aiohttp). See README.md.
 """
 
+from .client import AiohttpTransport, HeTuClient, Transport, connect
 from .errors import (
     CallFailed,
     CallRejected,
@@ -15,6 +16,7 @@ from .errors import (
     SubscribeFailed,
     is_terminal,
 )
+from .observer import Observer
 from .pipeline import (
     ClientLayer,
     ClientPipeline,
@@ -24,8 +26,10 @@ from .pipeline import (
     default_layers,
     layers_from_config,
 )
+from .subscription import IndexSubscription, RowSubscription
 
 __all__ = [
+    "AiohttpTransport",
     "CallFailed",
     "CallRejected",
     "ClientLayer",
@@ -35,10 +39,16 @@ __all__ = [
     "ConnectionClosed",
     "CryptoLayer",
     "HandshakeError",
+    "HeTuClient",
     "HeTuError",
+    "IndexSubscription",
     "JsonbLayer",
+    "Observer",
+    "RowSubscription",
     "SubscribeFailed",
+    "Transport",
     "ZlibLayer",
+    "connect",
     "default_layers",
     "is_terminal",
     "layers_from_config",
