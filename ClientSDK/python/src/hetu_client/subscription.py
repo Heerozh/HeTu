@@ -37,29 +37,68 @@ def check_limit(limit: Any) -> int:
     return limit
 
 
+# 分组值里的数要放得进 64 位整数（int64、uint64 都收，同 C#）：下限含、上限不含
+_INT_MIN = -(2**63)
+_INT_END = 2**64
+
+
 def copy_group(group: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """
-    复合索引的分组值：键是 str，值是 int / bool / 整数值的 float / str / bytes（同 C# 的 CopyGroup）。
-    None 和空字典都返回 None；返回按键排好的拷贝，调用方事后改字典不影响已经发出去的订阅。
+    复合索引的分组值，规则同 C# 的 CopyGroup：
+
+    - 键是 str，不能是空串、不能含 ``=``（不可能是列名）；
+    - 值是 int / bool、整数值的 float（都要放得进 64 位整数）、str、bytes（bytearray / memoryview 拷成 bytes）。
+
+    类型不对抛 TypeError、值不对抛 ValueError：分组值不合法服务端以 4002 断开。None 和空字典都返回 None；返回
+    按键排好的拷贝，调用方事后改字典不影响已经发出去的订阅。值原样发，不换类型。
     """
     if not group:
         return None
+    for key in group:
+        if not isinstance(key, str):
+            raise TypeError(f"group 的键必须是 str：{key!r}")
+        if not key or "=" in key:
+            raise ValueError(f"group 的键不能是空串、不能含 =：{key!r}")
     out: dict[str, Any] = {}
     for key in sorted(group):
         value = group[key]
-        if not isinstance(key, str):
-            raise TypeError(f"group 的键必须是 str：{key!r}")
         if isinstance(value, float):
             if not (math.isfinite(value) and value.is_integer()):
                 raise ValueError(f"group 的浮点值必须是整数值：{key}={value!r}")
-        elif not isinstance(value, (int, str, bytes)):
+            _check_int_range(key, value)
+        elif isinstance(value, int):  # 含 bool
+            _check_int_range(key, value)
+        elif isinstance(value, (bytes, bytearray, memoryview)):
+            value = bytes(value)
+        elif not isinstance(value, str):
             raise TypeError(f"group 的值类型不支持：{key}={value!r}")
-        out[key] = bytes(value) if isinstance(value, bytes) else value
+        out[key] = value
     return out
 
 
+def _check_int_range(key: str, value: float) -> None:
+    if not _INT_MIN <= value < _INT_END:
+        raise ValueError(f"group 的值放不进 64 位整数：{key}={value!r}")
+
+
+def query_group(index: str, group: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """
+    订阅的分组值：``copy_group`` 之外再查一条，``id`` 不是复合索引，带分组值的按 id 订阅服务端以 4002 断开（同
+    C#）。空分组就是没有分组
+    """
+    copied = copy_group(group)
+    if copied and index == "id":
+        raise ValueError("按 id 订阅不能给分组值：id 不是复合索引")
+    return copied
+
+
 def _tag(value: Any) -> tuple[str, Any]:
-    """查询键里的一个值：带上类型，保证不同类型的值不会撞成同一个键（只要求单射）"""
+    """
+    查询键里的一个值：带上类型，不同类型的值不会撞成同一个键（只要求单射）。数不分类型：True 与 1、3 与 3.0、
+    -0.0 与 0 是同一个键，服务端把它们当成同一个值（同 C#），只是少发一次订阅
+    """
+    if isinstance(value, int) or (isinstance(value, float) and value.is_integer()):
+        return "num", int(value)
     return type(value).__name__, value
 
 

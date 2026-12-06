@@ -33,7 +33,7 @@ from .subscription import (
     RowSubscription,
     SubscriptionTable,
     check_limit,
-    copy_group,
+    query_group,
     range_key,
     row_key,
     table_key,
@@ -263,7 +263,7 @@ class HeTuClient:
 
         Watch the first row matching ``index == value``; None if there is none.
         """
-        group = copy_group(group)
+        group = query_group(index, group)
         key = row_key(component, index, value, group)
         message = ["sub", component, "get", index, value]
         if group:
@@ -289,7 +289,7 @@ class HeTuClient:
         Watch an index range; None if empty and ``force`` is false.
         """
         check_limit(limit)
-        group = copy_group(group)
+        group = query_group(index, group)
         key = range_key(component, index, left, right, limit, desc, group)
         message = ["sub", component, "range", index, left, right, limit, desc, force]
         if group:
@@ -618,7 +618,8 @@ def connect(
                 pipe = ClientPipeline(
                     layers if layers is not None else default_layers(auth_key)
                 )
-                await transport.send(pipe.hello())
+                hello = pipe.hello()
+                await transport.send(hello)
                 reply = await transport.receive()
                 if not isinstance(reply, bytes):
                     raise HandshakeError(
@@ -639,7 +640,13 @@ def connect(
                     "aiohttp.TCPConnector(limit=0) for many connections"
                 ) from e
             raise
-        return HeTuClient.from_transport(transport, pipe, observer=observer, name=name)
+        client = HeTuClient.from_transport(
+            transport, pipe, observer=observer, name=name
+        )
+        # 握手的两帧也算进总量（同 C#：第二期的探活按收到的帧数判断，握手回复也算一帧）。读任务还没跑起来
+        client.frames_sent, client.bytes_sent = 1, len(hello)
+        client.frames_received, client.bytes_received = 1, len(reply)
+        return client
 
     return _Connecting(open_)
 

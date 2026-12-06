@@ -251,9 +251,11 @@ await client.wait_closed()  # 等到断开，返回 close 码
 
 - 每次 watch 返回一个新句柄。同一连接上的同一个订阅只有一个核心，核心持有服务端订阅和本地数据；第二次 watch
   同一个订阅不再发 `sub`，直接挂到已有的核心上。
-- 怎么判"同一个"：发 `sub` 之前按客户端自己拼的查询键查。同为 Python，单列查询的键能拼得和服务端的 sub_id
-  一样；拼不准的情况（比如按非 id 索引的 `watch_row` 落到同一行）在回复到达后按服务端的 sub_id 归并，客户端
-  的键记成它的别名（同 C#）。
+- 怎么判"同一个"：发 `sub` 之前按客户端自己的查询键查。键由查询的各项拼成元组，值带上类型：str、bytes、数
+  各不相同；数不分 int / float / bool，`True` 与 `1`、`3` 与 `3.0`、`-0.0` 与 `0` 是同一个键（服务端把它们当成
+  同一个值，同 C#）。只要求不同的查询不撞键，不必和服务端的 sub_id 一样。认不出的同一订阅（按非 id 索引的
+  `watch_row` 落到同一行、两次都还在途）在回复到达后按服务端的 sub_id 归并，客户端的键记成它的别名（同 C#）；
+  退订时别名一起删掉。
 - 句柄 `dispose()` 只放掉自己。核心的最后一个句柄放掉、而且这个 sub_id 登记的还是这个核心时，才退订。服务端
   对同一连接上的重复订阅不计数，一次 `unsub` 就撤掉，所以计数只能在客户端做。客户端合并之后，服务端也不会
   再打"数据重复订阅"的警告。
@@ -278,8 +280,10 @@ await client.wait_closed()  # 等到断开，返回 close 码
 **本地校验**（类型不对抛 `TypeError`、值不对抛 `ValueError`，都不发出去，免得服务端以 4002 断开）
 
 - `limit` 是 ≥ 1 的 int（bool 不算）。上限是服务端的 `MAX_RANGE_LIMIT`，客户端不知道，留给服务端判。
-- `group` 的键是 str，值是 int、bool、整数值的 float、str、bytes（同 C# 的 `CopyGroup`）。拷一份再用，调用方
-  事后改字典不影响已经发出去的订阅。
+- `group`（同 C# 的 `CopyGroup`）：键是 str，不能是空串、不能含 `=`；值是 int、bool、整数值的 float（都要放得
+  进 64 位整数：−2^63 ≤ x < 2^64）、str、bytes（bytearray / memoryview 拷成 bytes），原样发出、不换类型。拷一份
+  再用，调用方事后改字典不影响已经发出去的订阅。空字典等于没给。
+- 按 `id` 订阅不能带分组值：`id` 不是复合索引，服务端以 4002 断开（同 C#）。
 
 ### 6.4 读循环、发送与断开
 
@@ -339,7 +343,8 @@ class Observer:
 - `kind`：`rpc` / `rpcs` / `sub` / `unsub` / `raw`；`target`：System 名或组件名。
 - `outcome`：`ok` / `rejected` / `failed` / `null`（订阅回了 None）/ `late`（等的一方已经超时或取消）。
 - `seconds` 从写 socket 之前量到回复解码完；`on_synced` 量到 `sync` 到达。`nbytes` 是线上的字节数。
-- 另有 `client.frames_sent / bytes_sent / frames_received / bytes_received` 四个计数，不挂钩子也能看总量。
+- 另有 `client.frames_sent / bytes_sent / frames_received / bytes_received` 四个计数，不挂钩子也能看总量。握手的
+  两帧（hello 与回复）也算在内（同 C#：第二期的探活按收到的帧数判断）。
 - 聚合（直方图、分位数）留给压测工具，SDK 不做。
 
 ## 7. 并发与正确性要点

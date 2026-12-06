@@ -235,3 +235,86 @@ def test_many_connections_in_one_loop(make_server):
             await asyncio.gather(*(one(uid) for uid in range(1000, 1120)))
 
     make_server().client(PATH, routine)
+
+
+def _value(sub: hetu_client.RowSubscription) -> Any:
+    assert sub.data is not None
+    return sub.data["value"]
+
+
+@pytest.mark.timeout(60)
+def test_await_push_events_fire_before_return(make_server):
+    """
+    等推送的调用返回时，这次调用改到的本连接订阅已经发过事件（对照 C# headless 的 AwaitPushIntegrationTests）：
+    行改值、行进出区间；私有订阅（RLSComp 按 owner 做 RLS）与共享订阅（IndexComp1 不做 RLS，同一查询在 worker
+    内共用一个订阅对象），以及别的连接先订着同一查询。IndexComp1 的各个区间互不重叠
+    """
+
+    async def routine(url: str) -> None:
+        events: list[str] = []
+
+        async def seen_on_return(c: hetu_client.HeTuClient, system: str, *args: Any):
+            """调用返回那一刻已经发生的订阅事件"""
+            events.clear()
+            await c.call_system_await_push(system, *args, timeout=10)
+            return list(events)
+
+        async with hetu_client.connect(url) as c, hetu_client.connect(url) as other:
+            await c.call_system("login", 201)
+            await other.call_system("login", 202)
+
+            # 行订阅、私有：改值
+            await c.call_system_await_push("add_rls_comp_value", 1)  # 建行
+            mine = await c.watch_row("RLSComp", "owner", 201)
+            assert mine is not None
+            want = _value(mine) + 5
+            mine.on_update(lambda h: events.append(f"update {_value(h)}"))
+            assert f"update {want}" in await seen_on_return(c, "add_rls_comp_value", 5)
+
+            # 行订阅、共享：改值
+            await c.call_system_await_push("client_index_upsert_test", 201, 201.0)
+            shared = await c.watch_row("IndexComp1", "owner", 201)
+            assert shared is not None
+            shared.on_update(lambda h: events.append(f"update {_value(h)}"))
+            seen = await seen_on_return(c, "client_index_upsert_test", 201, 201.5)
+            assert "update 201.5" in seen
+
+            # 区间订阅、私有：还没有行，第一次写入建行即进区间
+            band = await other.watch_range("RLSComp", "owner", 202, 202, 10)
+            assert band is not None and band.rows == {}
+            band.on_insert(lambda h, rid, r: events.append(f"insert {r['owner']}"))
+            assert "insert 202" in await seen_on_return(other, "add_rls_comp_value", 1)
+
+            # 区间订阅、共享：行进区间
+            entering = await c.watch_range("IndexComp1", "value", 210.0, 211.0, 10)
+            assert entering is not None and entering.rows == {}
+            entering.on_insert(lambda h, rid, r: events.append(f"insert {r['owner']}"))
+            seen = await seen_on_return(c, "client_index_upsert_test", 210, 210.0)
+            assert "insert 210" in seen
+
+            # 区间订阅、共享：改出区间、再改回来
+            await c.call_system_await_push("client_index_upsert_test", 220, 220.0)
+            moving = await c.watch_range("IndexComp1", "value", 220.0, 221.0, 10)
+            assert moving is not None
+            (rid,) = moving.rows
+            moving.on_delete(lambda h, i: events.append(f"delete {i}"))
+            moving.on_insert(lambda h, i, r: events.append(f"insert {i}"))
+            seen = await seen_on_return(c, "client_index_upsert_test", 220, 230.0)
+            assert f"delete {rid}" in seen
+            seen = await seen_on_return(c, "client_index_upsert_test", 220, 220.5)
+            assert f"insert {rid}" in seen
+
+            # 别的连接先订、本连接后订同一查询：本连接加入它的共享订阅
+            await c.call_system_await_push("client_index_upsert_test", 240, 240.0)
+            assert await other.watch_range("IndexComp1", "value", 240.0, 241.0, 10)
+            joined = await c.watch_range("IndexComp1", "value", 240.0, 241.0, 10)
+            assert joined is not None
+            (rid,) = joined.rows
+            joined.on_update(lambda h, i, r: events.append(f"update {r['value']}"))
+            joined.on_delete(lambda h, i: events.append(f"delete {i}"))
+            seen = await seen_on_return(c, "client_index_upsert_test", 240, 240.5)
+            assert "update 240.5" in seen
+            seen = await seen_on_return(c, "client_index_upsert_test", 240, 250.0)
+            assert f"delete {rid}" in seen
+
+    make_server().client(PATH, routine)

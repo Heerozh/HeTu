@@ -4566,4 +4566,183 @@ git commit -m "docs(client-sdk): spec 改为已实现，实施记录"
 
 ## 实施记录
 
-（执行时填写：每个 Task 的提交号、偏离计划的地方、Task 6 的对照表。）
+### 提交
+
+| Task | 提交 | 偏离计划 |
+|---|---|---|
+| 1 | ccb0cbd8 | 无。`uv sync` 顺带把本地 venv 里落后于锁文件的 ruff、tornado 对齐到锁定的版本（锁文件只多了 hetudb-client） |
+| 2 | f78c8778 | 无 |
+| 3 | 282a4684 | 无 |
+| 4 | 8055fcb3 | 无 |
+| 5 | 9b3b3a84 | 无 |
+| 6 | 见 git log | 对照时查出 5 处和 C# 不一致，改了实现（下一节）；单元测试 50 → 108 条，端到端 8 → 9 条（× 2 个后端） |
+
+### Task 6：对照 C# 改的行为
+
+1. 分组值的键不能是空串、不能含 `=`（不可能是列名）；数要放得进 64 位整数（−2^63 ≤ x < 2^64）。之前照样发出去，
+   服务端按分组值不合法以 4002 断开。
+2. 按 `id` 订阅带分组值，本地就抛 ValueError。之前发出去，服务端以 4002 断开（`按 id 订阅不能给分组值`）。
+3. 查询键里的数不分类型：`True` 与 `1`、`3` 与 `3.0`、`-0.0` 与 `0` 是同一个键。之前按类型名区分，数据没错（回复按
+   sub_id 归并），只是多发一次订阅。
+4. 分组值收 bytearray / memoryview（拷成 bytes），同 C# 收 `byte[]`。
+5. 握手的两帧算进 `frames_* / bytes_*`：C# 的 `ReceivedFrames` 也算握手回复，第二期的探活靠它。
+
+另外 spec §6.3 改正了"单列查询的键能拼得和服务端 sub_id 一样"的旧说法（实现用的是自己的元组键），§6.6 写明计数
+含握手的两帧。
+
+### Task 6：C# 用例对照表
+
+Unity 的在 `ClientSDK/unity/cn.hetudb.clientsdk/Tests/Editor/`，headless 的在 `ClientSDK/csharp/HeTu.Client.Tests/`。
+Python 一列里 `calls::` / `subs::` / `connect::` 指 `ClientSDK/python/tests/` 下的 `test_calls.py` /
+`test_subscriptions.py` / `test_connect.py`，`ws::` 指 `tests/test_client_sdk_ws.py`。
+
+共 112 条（Unity 与 headless 同名的两份算一条）：76 条有对应的 Python 用例，24 条属第二期（会话层的重连、恢复、
+Rebind、探活），12 条不适用。
+
+**SubscriptionHandleTest.cs**（25）
+
+| C# 用例 | Python 用例 | 说明 |
+|---|---|---|
+| WatchRow_SameRowTwice_EachCallerGetsOwnHandle | subs::test_same_query_shares_one_core_and_unsubscribes_with_the_last_handle | |
+| WatchRow_DisposeOneHandle_OtherKeepsUpdating | 同上 | |
+| WatchRow_DisposeLastHandle_SendsSingleUnsub | 同上；subs::test_disposed_handle_stops_only_its_own_events | 重复 dispose 也只发一次 |
+| WatchRow_DisposedHandle_CompletesOnlyItsOwnSubject | subs::test_disposed_handle_stops_only_its_own_events | Subject 完成对应句柄 `closed`、不再回调 |
+| WatchRow_ByOtherIndex_ResolvingToWatchedRow_GetsOwnHandle | subs::test_watch_by_other_index_merges_into_the_existing_core_by_reply_sub_id | |
+| WatchRow_HandlerThrows_OtherHandleStillNotified | subs::test_callback_errors_do_not_affect_other_handles | |
+| WatchRange_DisposeOneHandle_OtherKeepsReceivingRowChanges | subs::test_one_index_handle_disposed_the_other_keeps_updating[range] | |
+| WatchRange_LaterHandle_SeesCurrentRowsAndCanObserveThem | subs::test_later_range_handle_sees_the_current_rows | C# 的 ObserveAdd 订阅时重放已有的行；Python 读 `rows`，事件只报之后的变化 |
+| WatchRange_TwoInFlight_ShareOneRemote | subs::test_identical_watches_in_flight_share_one_core | |
+| WatchRange_ServerSubIdFormattedDifferently_SecondWatchNotSent | subs::test_one_index_handle_disposed_the_other_keeps_updating | 第二次不发 sub；Python 不预测服务端的 sub_id，不受格式影响 |
+| WatchRange_UnsubscribeDropsKeyMapping | subs::test_unsubscribe_drops_the_key_mapping | |
+| WatchTable_DisposeOneHandle_OtherKeepsUpdating | subs::test_one_index_handle_disposed_the_other_keeps_updating[table] | |
+| HandleFromPreviousConnection_DisposeKeepsNewSubscription | — | 第二期（重连）。首期一个 HeTuClient 就是一条连接；断开后放掉句柄什么也不发见 subs::test_close_drops_parked_unsubs_and_keeps_data |
+| Dispose_UserDisposableThrows_StillReleasesHandle | — | 不适用：句柄不挂调用方的 IDisposable（注册回调返回取消函数） |
+| RowRestore_LastHandleDisposedInFlight_DropsAndUnsubscribes | — | 第二期（恢复订阅） |
+| RangeRestore_LastHandleDisposedInFlight_DropsAndUnsubscribes | — | 第二期 |
+| RowRestore_SameSubIdAlreadyWatchedByRawClient_HandlesKeepUpdating | — | 第二期 |
+| RangeRestore_ReplyFindsCoreFromEarlierRawWatch_HandlesKeepUpdating | — | 第二期 |
+| UnsubWhileSubInFlight_ReplyLandsOnSameSubscription_KeepsIt | subs::test_parked_unsub_is_dropped_when_the_sub_id_is_registered_again | |
+| UnsubWhileSubInFlight_ReplyLandsElsewhere_SendsUnsubAfterReply | subs::test_unsub_waits_while_a_sub_is_in_flight | |
+| UnsubWhileSubInFlight_NullReply_SendsUnsubAfterReply | subs::test_unsub_waits_for_a_null_reply_too | |
+| TwoRangesInFlight_FirstDisposedOnArrival_SecondStillSubscribed | subs::test_first_of_two_in_flight_disposed_on_arrival_keeps_the_second | |
+| PendingUnsub_ReplyLandsThenDisposedInCallback_SendsOnce | subs::test_parked_unsub_and_a_dispose_on_arrival_send_one_unsub | "回调里 Dispose"对应等到回复的任务马上 dispose |
+| PendingUnsub_DroppedWhenConnectionCloses | subs::test_close_drops_parked_unsubs_and_keeps_data | |
+| CallInFlight_DoesNotDelayUnsub | subs::test_call_in_flight_does_not_delay_unsub | |
+
+**CallSystemAwaitPushTest.cs 与 headless 的 CallSystemAwaitPushTests.cs**（15 + 15，同名）
+
+| C# 用例 | Python 用例 | 说明 |
+|---|---|---|
+| AwaitPush_SendsRpcsWithIncrementingIds | calls::test_await_push_ids_count_up_per_connection_and_wrap | 还验了到 2^31−1 之后回到 1 |
+| AwaitPush_CompletesOnlyAfterSync | calls::test_await_push_waits_for_both_rsp_and_sync_in_any_order | |
+| AwaitPush_SyncBeforeRsp_CompletesWhenRspArrives | 同上 | |
+| AwaitPush_PlainCallsStayFifoAligned | calls::test_plain_calls_complete_while_a_push_call_waits_for_sync | |
+| AwaitPush_Rejected_CompletesImmediately_LaterSyncIgnored | calls::test_await_push_rej_or_err_fails_at_once[rej] | |
+| AwaitPush_Failed_CompletesImmediately | calls::test_await_push_rej_or_err_fails_at_once[err] | |
+| AwaitPush_UnknownSyncIsIgnored | calls::test_await_push_rej_or_err_fails_at_once | 推一个没人等的 sync 99 |
+| AwaitPush_ClosedAfterRsp_CompletesAfterOnClosed | calls::test_answered_push_call_completes_after_on_closed | asyncio 把续体排在收尾之后，天然成立 |
+| AwaitPush_ReentrantCloseInCompletion_CompletesEachOnce | calls::test_close_inside_a_completed_push_call_completes_each_once | |
+| AwaitPush_EncodeFailure_LeavesNothingPending | calls::test_await_push_encode_failure_leaves_nothing_pending | |
+| AwaitPush_ReportsAnsweredWhenRspArrives | calls::test_await_push_is_reported_answered_on_rsp_before_sync | C# 的 onAnswered 给会话层用（第二期）；首期对应 rsp 到时的 `on_replied` |
+| AwaitPush_ClosedBeforeRsp_IsNotSuccess | calls::test_close_completes_answered_push_calls_and_fails_the_rest | |
+| AwaitPush_CloseAfterRsp_Completes | 同上 | |
+| AwaitPush_IdsRestartAfterReconnect | calls::test_await_push_ids_count_up_per_connection_and_wrap | 新连接从 1 数起 |
+| SyncFrame_IsDecodedAsStandardMessage | calls::test_await_push_waits_for_both_rsp_and_sync_in_any_order | sync 帧和别的消息走同一条解码 |
+
+**CallRejectTest.cs 与 headless 的 CallRejectTests.cs**（4 + 4，同名）
+
+| C# 用例 | Python 用例 | 说明 |
+|---|---|---|
+| RejFrame_FiresOnCallRejected_AndRejectedOutcome | calls::test_replies_match_requests_in_order | |
+| NormalRsp_AfterReject_StaysFifoAligned | 同上 | |
+| ErrFrame_FiresFailedOutcome_WithReason_AndNullResponse | 同上 | |
+| NormalRsp_AfterErr_StaysFifoAligned | 同上 | |
+
+**CompositeIndexGroupTest.cs**（26）
+
+| C# 用例 | Python 用例 | 说明 |
+|---|---|---|
+| MakeSubId_NoGroup_KeepsSingleColumnFormat | — | 不适用：C# 预测服务端 sub_id 的格式；Python 的查询键只要求不撞 |
+| MakeSubId_WithGroup_StartsWithMarkerThenSingleColumnFormat | — | 同上 |
+| MakeSubId_WithGroup_FormatIsPinned | — | 同上 |
+| MakeSubId_StringVsBytes_Differ | subs::test_group_key_tells_types_apart | |
+| MakeSubId_SeparatorsInsideStringValues_Differ | subs::test_group_key_tells_key_sets_and_pairings_apart | |
+| MakeSubId_ValuesOfDifferentTypes_NeverCollide | subs::test_group_key_tells_types_apart | 同一组值 |
+| MakeSubId_DifferentKeySetsOrPairings_NeverCollide | subs::test_group_key_tells_key_sets_and_pairings_apart | |
+| MakeSubId_SameValueInDifferentNumericTypes_SameKey | subs::test_group_key_ignores_numeric_type_and_order | **改了实现** |
+| MakeSubId_InsertionOrder_DoesNotMatter | 同上 | |
+| MakeSubId_GroupNumbers_UseInvariantCulture | — | 不适用：Python 不按区域设置格式化数 |
+| WatchRange_InvalidGroup_ThrowsWithoutSending | subs::test_bad_group_raises_before_sending[*-range] | **改了实现**；C# 的 char、枚举没有对应（IntEnum / StrEnum 就是 int / str） |
+| WatchRow_InvalidGroup_ThrowsWithoutSending | subs::test_bad_group_raises_before_sending[*-row] | 同上 |
+| WatchRange_NonPositiveLimit_ThrowsWithoutSending | subs::test_bad_limit_raises_before_sending | |
+| IdIndexWithGroup_Throws | subs::test_id_index_with_a_group_raises_and_an_empty_group_is_plain | **改了实现** |
+| IdIndexWithEmptyGroup_IsAPlainIdWatch | 同上 | |
+| WatchRange_WhitelistedValueTypes_AreSentAsGiven | subs::test_whitelisted_group_values_are_sent_as_given | **改了实现**（bytearray） |
+| WatchRange_Payload_AppendsGroupOnlyWhenGiven | subs::test_group_is_copied_and_sent_last、test_range_subscription_rows_and_events | 没给时报文末尾不带 |
+| WatchRow_Payload_AppendsGroupOnlyWhenGiven | subs::test_row_group_is_sent_last_only_when_given | |
+| DictOverloads_ForwardGroup | — | 不适用：Python 只有一套 API（行就是 dict） |
+| WatchRange_SameGroup_SharesCoreThroughAlias | subs::test_same_group_shares_the_core_and_a_plain_query_does_not | |
+| WatchRange_GroupAndSingleColumnQueries_DoNotShare | 同上 | |
+| WatchRange_CallerMutatesGroupAfterCall_SubscriptionKeepsOriginal | subs::test_group_is_copied_and_sent_last | |
+| Session_GroupRange_SharesThroughAliasAndRestoresWithGroup | — | 第二期 |
+| Session_GroupWatchBeforeReady_SendsGroupAsOfTheCall | — | 第二期 |
+| Session_GroupRow_RestoresByIdWithoutGroup | — | 第二期 |
+| Session_InvalidGroup_ThrowsWithoutQueueing | — | 第二期 |
+
+**ConnectionSemanticsTest.cs**（2）
+
+| C# 用例 | Python 用例 | 说明 |
+|---|---|---|
+| CallSystem_DuringHandshake_FailsInsteadOfQueueing | — | 不适用：`connect` 握完手才返回 HeTuClient，握手中拿不到连接对象 |
+| ServerCloseCode_IsExposedToOnClosed | calls::test_counters_and_close_hook、test_answered_push_call_completes_after_on_closed | |
+
+**SubscriptionTest.cs**（15）
+
+| C# 用例 | Python 用例 | 说明 |
+|---|---|---|
+| RowSubscription_Rebind_FiresOnUpdateWithNewData | — | 第二期（重连后 Rebind），下同 |
+| RowSubscription_Rebind_PushesNewValueToSubject | — | 第二期 |
+| RowSubscription_Rebind_FiresOnUpdateBeforeOnResynced | — | 第二期 |
+| IndexSubscription_Rebind_NotifiesRemovedRows | — | 第二期 |
+| IndexSubscription_Rebind_NotifiesAddedRows | — | 第二期 |
+| IndexSubscription_Rebind_NotifiesPersistingRows | — | 第二期 |
+| IndexSubscription_Rebind_FiresOnResyncedAfterDiff | — | 第二期 |
+| IndexSubscription_RowChurn_DoesNotGrowDisposeBag | subs::test_range_subscription_rows_and_events | 没有逐行 Subject；删掉的行直接从 `rows` 移除 |
+| IndexSubscription_RowDelete_DisposesPerRowSubject | — | 不适用：没有逐行 Subject |
+| UpdateFanOut_DoesNotAllocate | — | 不适用：C# 的分配测试 |
+| IndexSubscription_PerRowSubjects_CreatedOnlyWhenObserved | — | 不适用：没有逐行 Subject |
+| IndexSubscription_OnDelete_CanStillObserveRow | subs::test_range_subscription_rows_and_events | 删除回调里还读得到这一行 |
+| IndexSubscription_Dispose_DisposesAllRemainingPerRowSubjects | — | 不适用：没有逐行 Subject |
+| RowSubscription_Rebind_AfterDispose_IsNoop | — | 第二期 |
+| IndexSubscription_Rebind_AfterDispose_IsNoop | — | 第二期 |
+
+**headless 的 HeadlessHeTuClientTests.cs**（12，其中一条两个参数）
+
+| C# 用例 | Python 用例 | 说明 |
+|---|---|---|
+| MultipleInstances_NoSingleton_ConstructAndDispose | ws::test_many_connections_in_one_loop | 没有单例 |
+| Connect_ToRefusedPort_TaskFaults | connect::test_refused_port_raises_os_error | |
+| WaitClosedAsync_WhenNotConnected_CompletesImmediately | calls::test_after_close_calls_and_watches_raise_and_close_again_is_fine | 没有"没连上"的客户端对象，对应断开之后 `wait_closed` 立刻返回 |
+| Close_OnFreshClient_DoesNotThrow | 同上 | 重复 `close` |
+| CallSystem_EncodeFailure_FaultsTask | calls::test_unencodable_args_raise_without_taking_a_slot | |
+| CallSystemAwaitPush_WhenNotConnected_IsCanceled | calls::test_after_close_calls_and_watches_raise_and_close_again_is_fine | 断开后抛 `ConnectionClosed`，不是取消 |
+| SubscriptionDispose_FromCallerThread_RunsOnPump | — | 不适用：没有泵线程 |
+| WatchWithInvalidGroup_ThrowsOnCallerThread | subs::test_bad_group_raises_before_sending | |
+| WatchRangeWithNonPositiveLimit_ThrowsOnCallerThread（2） | subs::test_bad_limit_raises_before_sending | |
+| WatchRange_WithGroup_CopiedBeforePostingToPump | subs::test_group_is_copied_and_sent_last | |
+| WatchRow_WithGroup_CopiedBeforePostingToPump | subs::test_group_is_copied_and_sent_last、test_row_group_is_sent_last_only_when_given | 行和区间共用 `copy_group` |
+
+**headless 的 AwaitPushIntegrationTests.cs**（6，对真服务器）：全部对应 ws::test_await_push_events_fire_before_return 的 6 段
+（私有行改值、共享行改值、私有区间进行、共享区间进行、共享区间出去再回来、别的连接先订着同一查询）。
+
+**ProbeTest.cs**（7）
+
+| C# 用例 | Python 用例 | 说明 |
+|---|---|---|
+| TrySendProbe_SubscribesConnectionIdZero_CompletesOnNullReply | — | 第二期；服务端契约见 ws::test_table_subscription_and_probe |
+| TrySendProbe_UnexpectedSubscription_IsUnsubscribed | — | 第二期 |
+| TrySendProbe_NotConnected_ReturnsFalseWithoutCallback | — | 第二期 |
+| TrySendProbe_CanceledWhenClosed | — | 第二期 |
+| ReceivedFrames_CountsEveryFrameIncludingHandshake | connect::test_handshake_frames_count_toward_the_totals | **改了实现** |
+| TrySendCallSystem_NotConnected_ReturnsFalseWithoutCallback | — | 第二期（会话层不抛异常的发送） |
+| TrySendCallSystem_LocalCallbackThrows_StillReportsSent | — | 第二期 |

@@ -5,7 +5,7 @@ import asyncio
 import hetu_client
 import pytest
 from fakes import RecordingObserver, make_client, settle
-from hetu_client import CallFailed, CallRejected, ConnectionClosed
+from hetu_client import CallFailed, CallRejected, ConnectionClosed, Observer
 
 
 async def test_replies_match_requests_in_order():
@@ -14,10 +14,14 @@ async def test_replies_match_requests_in_order():
     a = asyncio.create_task(client.call_system("a", 1))
     b = asyncio.create_task(client.call_system("b", 2))
     c = asyncio.create_task(client.call_system("c", 3))
-    assert await t.wait_sent(3) == [["rpc", "a", 1], ["rpc", "b", 2], ["rpc", "c", 3]]
+    d = asyncio.create_task(client.call_system("d", 4))
+    assert await t.wait_sent(4) == [
+        ["rpc", "a", 1], ["rpc", "b", 2], ["rpc", "c", 3], ["rpc", "d", 4]
+    ]  # fmt: skip
     t.push(["rsp", {"v": "A"}])
     t.push(["rej", "b", "RATE_LIMITED"])
     t.push(["err", "c", "boom"])
+    t.push(["rsp", "D"])  # rej / err 之后照样按顺序对应
     assert await a == {"v": "A"}
     with pytest.raises(CallRejected) as rej:
         await b
@@ -25,6 +29,7 @@ async def test_replies_match_requests_in_order():
     with pytest.raises(CallFailed) as err:
         await c
     assert err.value.reason == "boom"
+    assert await d == "D"
     assert ("replied", "rpc", "b", "rejected") in obs.events
     assert ("replied", "rpc", "c", "failed") in obs.events
 
@@ -76,13 +81,24 @@ async def test_await_push_waits_for_both_rsp_and_sync_in_any_order():
     assert ("synced", "build") in obs.events
 
 
-async def test_await_push_rejected_fails_at_once():
+@pytest.mark.parametrize(
+    ("frame", "error"),
+    [(["rej", "buy", "NEGATIVE"], CallRejected), (["err", "buy", "boom"], CallFailed)],
+)
+async def test_await_push_rej_or_err_fails_at_once(frame, error):
     client, t = make_client()
-    task = asyncio.create_task(client.call_system_await_push("guarded", -1))
+    task = asyncio.create_task(client.call_system_await_push("buy", -1))
     await t.wait_sent(1)
-    t.push(["rej", "guarded", "NEGATIVE"])
-    with pytest.raises(CallRejected):
+    t.push(frame)
+    with pytest.raises(error):
         await task
+    # 之后再来的 sync、不认识的 sync 都丢掉，连接照常
+    t.push(["sync", 1])
+    t.push(["sync", 99])
+    after = asyncio.create_task(client.call_system("move"))
+    await t.wait_sent(2)
+    t.push(["rsp", "ok"])
+    assert await after == "ok" and not client.closed
 
 
 async def test_close_completes_answered_push_calls_and_fails_the_rest():
@@ -151,3 +167,126 @@ async def test_counters_and_close_hook():
     assert client.bytes_sent > 0 and client.bytes_received > 0
     assert obs.events[-1] == ("closed", 1000)
     assert t.closed_by_client == 1000
+
+
+# ---- 对照 C# CallSystemAwaitPushTest / HeadlessHeTuClientTests 补的 ----
+
+
+async def test_await_push_ids_count_up_per_connection_and_wrap():
+    client, t = make_client()
+
+    async def push_call(sent: int, sync_id: int) -> None:
+        task = asyncio.create_task(client.call_system_await_push("s"))
+        assert (await t.wait_sent(sent))[-1][1] == sync_id
+        t.push(["rsp", "ok"])
+        t.push(["sync", sync_id])
+        assert await task == "ok"
+
+    await push_call(1, 1)
+    await push_call(2, 2)
+    client._sync_seq = 2**31 - 1  # 到上限之后回到 1
+    await push_call(3, 1)
+    other, t2 = make_client()  # 新连接从 1 数起
+    task = asyncio.create_task(other.call_system_await_push("s"))
+    assert (await t2.wait_sent(1))[0][1] == 1
+    t2.push(["rsp", "ok"])
+    t2.push(["sync", 1])
+    await task
+
+
+async def test_plain_calls_complete_while_a_push_call_waits_for_sync():
+    client, t = make_client()
+    order = []
+
+    async def call(coro, name):
+        await coro
+        order.append(name)
+
+    buy = asyncio.create_task(call(client.call_system_await_push("buy"), "buy"))
+    move = asyncio.create_task(call(client.call_system("move"), "move"))
+    await t.wait_sent(2)
+    t.push(["rsp", "ok"])
+    t.push(["rsp", "ok"])
+    await move
+    assert order == ["move"]
+    t.push(["sync", 1])
+    await buy
+    assert order == ["move", "buy"]
+
+
+async def test_await_push_is_reported_answered_on_rsp_before_sync():
+    # rsp 一到就报一次回复（第二期的会话层据此在断线时把它当成功），完成要等 sync
+    obs = RecordingObserver()
+    client, t = make_client(obs)
+    task = asyncio.create_task(client.call_system_await_push("buy"))
+    await t.wait_sent(1)
+    t.push(["rsp", "ok"])
+    await settle()
+    assert ("replied", "rpcs", "buy", "ok") in obs.events and not task.done()
+    t.push(["sync", 1])
+    assert await task == "ok"
+
+
+async def test_answered_push_call_completes_after_on_closed():
+    # 断开时已收到 rsp 的按成功完成，续体跑在 on_closed 之后：连接拆完了才轮到调用方的代码
+    order = []
+
+    class ClosedHook(Observer):
+        def on_closed(self, code):
+            order.append(("closed", code))
+
+    client, t = make_client(ClosedHook())
+
+    async def buy():
+        result = await client.call_system_await_push("buy")
+        order.append(("done", result, client.closed))
+
+    task = asyncio.create_task(buy())
+    await t.wait_sent(1)
+    t.push(["rsp", "r"])
+    await settle()
+    t.server_close(1006, "network lost")
+    await task
+    assert order == [("closed", 1006), ("done", "r", True)]
+
+
+async def test_close_inside_a_completed_push_call_completes_each_once():
+    client, t = make_client()
+    done = []
+
+    async def buy():
+        done.append(await client.call_system_await_push("buy"))
+        await client.close()  # 续体里再关一次
+
+    async def sell():
+        done.append(await client.call_system_await_push("sell"))
+
+    tasks = [asyncio.create_task(buy()), asyncio.create_task(sell())]
+    await t.wait_sent(2)
+    t.push(["rsp", "b"])
+    t.push(["rsp", "s"])
+    await settle()
+    t.server_close(1006)
+    await asyncio.gather(*tasks)
+    assert done == ["b", "s"]
+
+
+async def test_await_push_encode_failure_leaves_nothing_pending():
+    client, t = make_client()
+    with pytest.raises(TypeError):
+        await client.call_system_await_push("buy", object())
+    assert client._push_calls == {} and not client._replies and t.sent == []
+
+
+async def test_after_close_calls_and_watches_raise_and_close_again_is_fine():
+    client, t = make_client()
+    await client.close()
+    await client.close()  # 再关一次不出错
+    assert await asyncio.wait_for(client.wait_closed(), 1) == 1000
+    with pytest.raises(ConnectionClosed):
+        await client.call_system_await_push("buy")
+    with pytest.raises(ConnectionClosed):
+        await client.watch_row("Item", "id", 1)
+    with pytest.raises(ConnectionClosed):
+        await client.watch_range("Item", "owner", 1, 1, 10)
+    assert t.sent == []

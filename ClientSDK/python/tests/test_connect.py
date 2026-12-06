@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 import aiohttp
 import hetu_client
+import msgspec
 import pytest
 from aiohttp import web
 
@@ -83,3 +84,32 @@ async def test_timeout_on_a_full_shared_session_names_the_pool_limit(serve):
         with pytest.raises(TimeoutError, match=r"limit=0"):
             await hetu_client.connect(url, session=http, connect_timeout=0.3)
         await first.close()
+
+
+async def test_refused_port_raises_os_error():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))  # 只绑不监听：关掉之后这个端口上没人
+        port = sock.getsockname()[1]
+    with pytest.raises(OSError):  # aiohttp 的 ClientConnectorError，原样抛出
+        await hetu_client.connect(f"ws://127.0.0.1:{port}/hetu/test", connect_timeout=5)
+
+
+async def test_handshake_frames_count_toward_the_totals(serve):
+    # 握手的两帧也算进总量（同 C#：第二期的探活按收到的帧数判断，握手回复也算一帧）
+    reply = msgspec.msgpack.encode([])  # 只有 jsonb 一层：没有要握手的层
+
+    async def handshake(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.receive()
+        await ws.send_bytes(reply)
+        async for _ in ws:
+            pass
+        return ws
+
+    url = await serve(handshake)
+    client = await hetu_client.connect(url, layers=[hetu_client.JsonbLayer()])
+    hello = msgspec.msgpack.encode([])
+    assert (client.frames_sent, client.bytes_sent) == (1, len(hello))
+    assert (client.frames_received, client.bytes_received) == (1, len(reply))
+    await client.close()
