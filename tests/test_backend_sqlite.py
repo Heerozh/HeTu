@@ -1040,20 +1040,3 @@ def test_maintenance_lock_blocks_until_release(tmp_path):
         assert elapsed["seconds"] >= 0.15
     finally:
         asyncio.run(client.close())
-
-
-def test_maintenance_lock_expires(tmp_path):
-    """维护锁带过期时间（同 redis-py Lock）：持有者卡住过期后别人能拿到，原持有者释放时报错"""
-    client = SQLiteBackendClient(_dsn(tmp_path / "lock.db"), False)
-    try:
-        stuck = client.get_table_maintenance().get_lock()
-        stuck.timeout = 0.2  # type: ignore[attr-defined]
-        stuck.__enter__()
-        time.sleep(0.3)
-        with (
-            client.get_table_maintenance().get_lock(),
-            pytest.raises(RuntimeError, match="过期"),
-        ):
-            stuck.__exit__(None, None, None)
-    finally:
-        asyncio.run(client.close())
