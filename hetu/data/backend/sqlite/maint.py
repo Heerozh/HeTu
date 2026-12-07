@@ -6,10 +6,7 @@
 """
 
 import logging
-import time
-import uuid
 from collections.abc import Mapping
-from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any, cast, final, override
 
 import numpy as np
@@ -17,6 +14,7 @@ import numpy as np
 from ....i18n import _
 from ...component import BaseComponent
 from ..base import (
+    MaintenanceLock,
     RowFormat,
     TableMaintenance,
     member_row_id_,
@@ -33,35 +31,28 @@ if TYPE_CHECKING:
 logger = logging.getLogger("HeTu.root")
 
 
-class _MaintenanceLock(AbstractContextManager):
+@final
+class _MaintenanceLock(MaintenanceLock):
     """
-    锁整个库的维护锁，语义同 redis-py 的 `Lock`（Redis 后端用的那把）：带过期时间，获取时阻塞轮询，
-    只释放自己拿到的；过期后被别人拿走了，释放时报错。
+    SQLite 后端的维护锁，存在 KV 表里（带过期时间），语义同 Redis 后端（见 `MaintenanceLock`）。
+    续期和数据读写排在同一个专用线程里：单个读写跑得比过期时间还久时，续期要等它做完
     """
 
     def __init__(self, client: SQLiteBackendClient, key: str, timeout: float):
+        super().__init__(key, timeout)
         self.client = client
-        self.key = key
-        self.timeout = timeout
-        self.sleep = 0.1
-        self.token: bytes | None = None
 
-    def __enter__(self):
-        token = uuid.uuid4().hex.encode()
-        while not self.client.run_sync_(
-            SQLiteStore.kv_set_nx, self.key, token, self.timeout
-        ):
-            time.sleep(self.sleep)
-        self.token = token
-        return self
+    @override
+    def try_acquire_(self, token: bytes, timeout: float) -> bool:
+        return self.client.run_sync_(SQLiteStore.kv_set_nx, self.key, token, timeout)
 
-    def __exit__(self, *exc_info) -> None:
-        token, self.token = self.token, None
-        assert token is not None
-        if not self.client.run_sync_(SQLiteStore.kv_delete_if, self.key, token):
-            raise RuntimeError(
-                _("维护锁已经过期并被别人拿走，无法释放：{key}").format(key=self.key)
-            )
+    @override
+    def renew_(self, token: bytes, timeout: float) -> bool:
+        return self.client.run_sync_(SQLiteStore.kv_expire_if, self.key, token, timeout)
+
+    @override
+    def release_(self, token: bytes) -> bool:
+        return self.client.run_sync_(SQLiteStore.kv_delete_if, self.key, token)
 
 
 @final
@@ -150,7 +141,7 @@ class SQLiteTableMaintenance(TableMaintenance):
         )
 
     @override
-    def get_lock(self) -> AbstractContextManager:
+    def get_lock(self) -> MaintenanceLock:
         """获得一个可以锁整个数据库的with锁"""
         return self.lock
 
