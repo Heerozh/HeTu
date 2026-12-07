@@ -60,8 +60,9 @@ async def poke(ctx: Context, *user_ids: int) -> None
 - 应用没定义 `on_poke`（`SystemCaller.call_check` 找不到）时什么都不做，直接返回：不写库。
 - 用户 id 转 `int`、去重，0（未登录）跳过；全被跳过时不写库。负数照常（用户 id 由应用定，引擎不限制正负）。
 - 写入：在 `UserPoke` 表上开一个小事务，每个用户 `upsert(id=uid)` 把计数加一，几个用户同一次提交。冲突按 `Session.retry` 重试；
-  **重试用尽、或者循环体里冒出 `RaceCondition`，一律转成 `RuntimeError` 抛出**：`poke` 是在 System 里提交之后调用的，`RaceCondition`
-  漏到 `SystemCaller` 会被当成这个 System 的提交冲突，把已经提交了的 System 整个重跑一遍。
+  **一直冲突（重试用尽、或者循环体里冒出 `RaceCondition`）时放弃这次戳、记一条警告，不往外抛**：调用方的数据已经提交，不能因此
+  让它失败；更不能漏出 `RaceCondition`，`SystemCaller` 会把它当成这个 System 的提交冲突，把已经提交了的 System 整个重跑一遍。
+  （审查后改：原来是转成 `RuntimeError` 抛出，见 §10）
 - 用户不在线时照样写这一行，只是没人订：无事发生（不先查在不在线：多一次读，还和登录有竞态）。
 - 服务器之外跑 System 的进程（`hetu call` / `hetu shell` / `LocalApp`）也能戳：只要有 `ctx.systems`（`tbl_mgr`）。它们自己没有
   连接，不会被戳。
@@ -114,7 +115,7 @@ class UserPoke(BaseComponent):
   不加锁，`on_poke` 跑得慢也不卡客户端的调用。
 - RLS 判定读的是连接 ctx 的 `user_data`：`on_poke` 就地改这个 dict（`ctx.user_data["legion_id"] = x`）立即生效。跑完如果它把
   `ctx.user_data` 整个换掉了、或者改了 `ctx.group`（RLS 也可能按 Context 的属性判），就写回连接的 ctx（只在 `on_poke` 改了的时候
-  写，不动它没碰的）。
+  写，不动它没碰的）。文档要求 `user_data` 一律就地改：`on_poke` 和 RPC 谁整个换掉它，另一边对旧 dict 的修改都会丢（§10）。
 - 返回值丢弃，不发任何帧。抛出的 `Exception` 只记日志（同 `on_disconnect` 的格式），连接不断。
 - 同一连接的 `on_poke` 只由这一个任务串行地跑，相当于每条连接一个迷你的未来调用循环。
 
@@ -159,7 +160,8 @@ class UserPoke(BaseComponent):
 - `poke` 写行：两个用户各加一；重复的 id 只算一次；0 跳过；全跳过时不写。
 - 在事务里调用抛 `RuntimeError`、不写；`session_commit` 之后调用正常写；Endpoint 里调完 System 再戳不误判。
 - 应用没定义 `on_poke` 时不写。
-- 冲突重试用尽时抛 `RuntimeError`（不是 `RaceCondition`）。
+- 写信号行一直冲突时不抛、记警告、不写（审查后改，原来断言抛 `RuntimeError`）。
+- 未来调用里戳（§10 第 1 条）。
 - 执行器：一串戳合并成一次、在最后一次之后一个预算才跑；跑的期间来的戳再跑一次；关掉之后不再起任务；`on_poke` 抛错不影响下一次。
 
 端到端（`tests/test_poke_ws.py` + 专用的 `tests/app_poke.py`，起服 harness，redis 与 sqlite 各一遍；独立实例名，不和别的模块撞簇）：
@@ -202,4 +204,20 @@ class UserPoke(BaseComponent):
 - 反向验证：去掉 `websocket.py` 的接线，端到端 5 条失败（戳不在线用户、断开时取消两条本来就不依赖接线）；`call_poke_system`
   改成拿连接自己的 ctx 跑，"on_poke 在事务里等着时 RPC 照常执行"和"以连接的身份跑"两条失败，报 `KeyError`：RPC 把 on_poke
   的 `ctx.repo` 换掉了。
+
+## 10. 审查（2026-12-08，PR #260，一路独立审查）
+
+用户定的处理原则：保持低复杂度；戳是一致性要求不高的小功能，副本没在预算内同步到之类导致这次戳没生效可以接受，文档写明
+"尽力而为、有小概率丢失"。
+
+| # | 发现 | 处理 |
+|---|---|---|
+| 1 | 高：未来调用的 ctx 一直是 `systems=None`（别处建 ctx 都补上了，on_start 也按实例设了，只有未来调用漏了），未来调用里 `hetu.poke` 一定抛 `AttributeError`，数据已提交、戳却丢了 | 修：`exec_future_call` 每次执行前按实例设 `ctx.systems`（`9dde7e7f`）；顺带让未来调用里能用 `ctx.systems.call`，文档写明嵌套的调用不受未来调用约 2 秒的重试预算限制 |
+| 2 | 中：`on_poke` 把 `user_data` 整个换掉后写回，覆盖这期间 RPC 对旧 dict 别的键的修改 | 只改文档：`user_data` 一律就地改 |
+| 3 | 低：反过来，RPC 整个换掉 `user_data` 时 `on_poke` 就地改的内容丢失 | 同上 |
+| 4 | 低：System 里嵌套 `ctx.systems.call` 之后（它会换掉外层的 `ctx.repo`），"是否在事务里"判错，外层还没提交就戳了 | 不改：嵌套调用换掉外层 repo 是既有问题，那样的写法本来就用不了外层的 repo；后果最多是早戳一次，`on_poke` 是幂等刷新 |
+| 5 | 低：写信号行冲突重试用尽（约 1.5 秒）时抛错，调用方数据已提交却被 1011 断开 | 改成放弃、记警告，算"小概率丢失"的一种（`8a6eae7f`） |
+| 6 | 测试：两条用例靠 `sleep(0.4)` 假定 on_poke 已在事务里等着，机器慢时会空过；没有未来调用里戳的用例 | on_poke 在 user_data 里打标记，测试等到标记再继续（`7398446f`，去掉接线时这两条失败而不是空过）；未来调用的用例随第 1 条补上。valkey / redis_cluster 的端到端（审查时手动跑过通过）、同一用户两条连接、已顶号不跑：不加 |
+
+文档另外写明戳是尽力而为、有小概率丢失：副本落后超过预算时 `on_poke` 读到旧值；提交之后、戳之前进程崩溃；写信号行一直冲突。
 

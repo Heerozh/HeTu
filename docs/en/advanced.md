@@ -193,6 +193,10 @@ Things to know about the API:
 - **The execution `ctx` has no user identity.** The scheduler runs as
   internal traffic — `ctx.caller` is `0`, `ctx.address` is `localhost`. If
   the work needs a user id, pass it explicitly in `args`.
+- **The target `System` can use `ctx.systems`**: `ctx.systems.call(...)` to
+  call another `System`, `hetu.poke` to poke users. A nested call is not
+  bound by the 2-second limit above: it retries up to its own `retry=`
+  limit, so heavy conflicts there hold this `worker`'s loop longer.
 - **Permission warnings.** If the target `System` has `permission=USER` (or
   any non-`ADMIN`/`None` value), `create_future_call` will warn you, since
   the same `System` could now also be invoked directly by clients. Best
@@ -389,9 +393,8 @@ Notes:
 
 - **Call `hetu.poke` outside the transaction**: `await ctx.session_commit()`
   first; inside a transaction it raises `RuntimeError`, so a rolled back or
-  retried `System` never pokes. The poke is a separate small write after the
-  commit: if the worker process dies in between, that poke is lost. You can
-  also poke from an `Endpoint`, a future call or `hetu call`.
+  retried `System` never pokes. You can also poke from an `Endpoint`, a
+  future call or `hetu call`.
 - **`on_poke` takes no arguments**: refresh from the current state of the
   database. Without an `on_poke` `System`, `hetu.poke` does nothing; offline
   users are ignored, and so is `0`.
@@ -399,8 +402,14 @@ Notes:
   same order as subscription pushes): `on_poke` reads replicas, which must
   catch up with what was committed before the poke. Several pokes in a row
   may be merged into one run, but it always runs at least once after the
-  last poke. With replica lag above the budget it can still read old values;
-  the next poke corrects them.
+  last poke.
+- **Pokes are best effort and may be lost now and then**: with replica lag
+  above the budget, `on_poke` may read old values and the poke has no
+  effect; if the worker process dies between the commit and the poke, or
+  the signal write keeps conflicting (replicas far behind; it gives up after
+  about 1.5 s of retries and only logs a warning), the poke is lost. The
+  next poke, or the user logging in again, corrects it. Make decisions that
+  must be strict by reading the database in a `System`.
 - **It also runs once after login** (after `elevate`, about one budget
   later): pokes that arrive before the connection's subscription takes
   effect are not notified, and this run covers them. Write `on_poke` as an
@@ -415,8 +424,11 @@ Notes:
   `ctx.connection_id` are copied from the connection, and `ctx.user_data` is
   the connection's very `dict`. Changing it in place
   (`ctx.user_data["legion"] = ...`) takes effect immediately, so later pushes
-  are judged by the new value; replacing the whole dict or changing
-  `ctx.group` is copied back to the connection when `on_poke` finishes.
+  are judged by the new value; a change to `ctx.group` is copied back to the
+  connection when `on_poke` finishes. **Always change `user_data` in place,
+  never replace the whole dict**, neither in `on_poke` nor in the
+  connection's other calls: both run at the same time, and replacing it
+  loses whatever the other side changed in the old `dict`.
 - **Poke the affected user wherever their membership changes, including in
   their own call** (poke yourself after joining a guild): `on_poke` may
   interleave with the connection's own calls on `user_data`, and it runs at
