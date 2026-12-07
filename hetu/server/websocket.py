@@ -21,12 +21,14 @@ from ..common.stats import STATS
 from ..data.sub import SubscriptionBroker
 from ..endpoint import connection
 from ..endpoint.executor import EndpointExecutor
+from ..endpoint.poke import UserPoke
 from ..i18n import _
 from ..system.caller import SystemCaller
 from ..system.context import SystemContext
 from .config import max_range_limit, rate_limits
 from .conn import ConnectionClosed, Draining
 from .pipeline import ServerMessagePipeline
+from .poke import PokeRunner, call_poke_system, on_poke_defined
 from .receiver import PUSH_CLOSE, PUSH_DRAINED, client_handler, close_connection
 
 if TYPE_CHECKING:
@@ -232,6 +234,8 @@ async def _serve_connection(
     closing = False  # 已进入拆连接流程：之后收到的"被顶号"核查结果不作数
     # 后台的顶号核查（登录后、收到顶号通知后起的），同一时刻只留一个，拆连接时取消
     recheck_task: asyncio.Task | None = None
+    # 戳（hetu.poke）的执行器：应用定义了 on_poke 时才有，拆连接时关掉、等它跑完再跑断线 System
+    poke_runner: PokeRunner | None = None
     # 关服时要等本连接拆完再关后端，见 WorkerRuntime.wait_connections_closed
     runtime.live_connections.add(current_task)
     current_task.add_done_callback(runtime.live_connections.discard)
@@ -330,12 +334,46 @@ async def _serve_connection(
 
             watch_owner = watch_owner_
 
+        # 戳（hetu.poke）：应用定义了 on_poke 时，登录后订本用户那一行 UserPoke 的行频道（行 key 的 keyspace 通知，
+        # 只有 poke 写它，心跳碰不到），收到就交给执行器按复制延迟预算排着跑 on_poke（设计稿
+        # docs/superpowers/specs/2026-12-08-connection-poke-design.md §3.3）。频道名与 hub 必须是同一个后端
+        poke_tbl = tbl_mgr.get_table(UserPoke)
+        watch_poke: Callable[[int], Awaitable[None]] | None = None
+        if (
+            poke_tbl is not None
+            and poke_tbl.backend is runtime.default_backend
+            and on_poke_defined()
+        ):
+
+            async def run_on_poke() -> None:
+                # 拆连接已经开始、已确认被顶号的不跑：连接已经不代表这个用户。被顶号但还没发现的照跑，同它这期间的 RPC
+                checker = endpoint_executor.alive_checker
+                if closing or not context.caller or checker.kicked_seen:
+                    return
+                await call_poke_system(system_caller.namespace, tbl_mgr, context)
+
+            runner = poke_runner = PokeRunner(run_on_poke, runtime.tasks.spawn)
+
+            async def watch_poke_(user_id: int) -> None:
+                assert broker is not None and poke_tbl is not None
+                await broker.watch_channel(
+                    poke_tbl.backend.servant.row_channel(poke_tbl, user_id),
+                    runner.poked,
+                )
+                # 订阅生效之前（login System 读完数据到订上之间）来的戳收不到通知：订上之后当作收到一次，补跑
+                runner.poked()
+
+            watch_poke = watch_poke_
+
         async def on_elevated(user_id: int) -> None:
-            # 登录钩子总是挂上：登录了就不再算匿名连接，先还名额（订通知失败也还掉），通知模式下再订顶号通知
+            # 登录钩子总是挂上：登录了就不再算匿名连接，先还名额（订通知失败也还掉），通知模式下再订顶号通知，应用
+            # 定义了 on_poke 再订戳的通知
             if anonymous_slot is not None:
                 anonymous_slot.release()
             if watch_owner is not None:
                 await watch_owner(user_id)
+            if watch_poke is not None:
+                await watch_poke(user_id)
 
         endpoint_executor.on_elevated = on_elevated
 
@@ -430,10 +468,13 @@ async def _serve_connection(
         # 还在等的后台顶号核查不用再跑了：断线 System 之前会再核一次
         if recheck_task is not None:
             recheck_task.cancel()
+        # 戳的执行器：之后的通知不再起任务；还在跑的 on_poke 和收发协程一起取消、等它结束，再跑断线 System，
+        # 免得 on_poke 在断线 System 之后又以用户身份写库
+        poke_task = poke_runner.close() if poke_runner is not None else None
         cleanup_task = asyncio.create_task(
             _cleanup_connection(
                 conn_id,
-                (recv_task, send_task),
+                (recv_task, send_task, poke_task),
                 system_caller,
                 context,
                 endpoint_executor,
@@ -608,13 +649,15 @@ async def _cleanup_connection(
     endpoint_executor: EndpointExecutor,
     broker: SubscriptionBroker | None,
 ) -> None:
-    """拆连接：停收发协程、调断线 System、删 Connection 行、退订。任何一步失败都不能跳过后面的"""
+    """
+    拆连接：停收发协程（和还在跑的 on_poke）、调断线 System、删 Connection 行、退订。任何一步失败都不能跳过后面的
+    """
     close_msg = _("⛓️ [📡WSConnect] 连接断开：{conn_id}").format(conn_id=conn_id)
     replay.info(close_msg)
     logger.info(close_msg)
     # 收发两个协程都停下来之后才退订、删行：接收协程可能正在处理消息（调 System、订阅），发送
-    # 循环可能正卡在 send 上。两个一起取消、一起等，不让发送循环多跑一阵。用 wait 不用 await task，
-    # 理由同 TaskRegistry.cancel
+    # 循环可能正卡在 send 上。两个一起取消、一起等，不让发送循环多跑一阵；还在跑的 on_poke 也一起。
+    # 用 wait 不用 await task，理由同 TaskRegistry.cancel
     tasks = [task for task in io_tasks if task is not None and not task.done()]
     for task in tasks:
         task.cancel()

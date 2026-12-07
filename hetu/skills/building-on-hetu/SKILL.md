@@ -29,6 +29,7 @@ Everything an app touches is exported at the top level:
 | `SystemContext` / `EndpointContext`                                                  | The `ctx` passed into your function                      |
 | `Permission`                                                                         | `EVERYBODY` / `USER` / `OWNER` / `RLS` / `GM` / `ADMIN`  |
 | `elevate(ctx, user_id, ...)`                                                         | Promote a connection to authenticated                    |
+| `poke(ctx, *user_ids)`                                                               | Make those users' live connections run your `on_poke`    |
 | `ResponseToClient(data)`                                                             | Wrap a return value to send back to the client           |
 
 ## Minimal shape
@@ -134,6 +135,10 @@ working examples — read them first.
   and `ResponseToClient` data is not filtered, so check the caller yourself
   (e.g. channel membership before returning chat history).
   `elevate(ctx, user_id)` is how a login System authenticates a connection.
+  `ctx.user_data` (which `RLS` reads on every push) only changes in that
+  connection's own calls: when someone else changes a user's membership, commit,
+  then `await hetu.poke(ctx, user_id)` so each of their connections runs your
+  `on_poke` System (as itself) to refresh it.
   `GM` (System/Endpoint-only) lets logged-in connections whose `ctx.group`
   starts with `"gm"` (and admins) call it; GMs otherwise read data like players.
   `ADMIN` is root-level for back-office tools only: never put a game-client
@@ -320,5 +325,5 @@ protocol and call / watch semantics, many connections per process, no auto-recon
   in-process runtime behind `hetu call` / `shell` and `Sandbox`), `headless.py`
   (table client for non-server processes), `CONFIG_TEMPLATE.yml` (every config key).
 - **Advanced** (`advanced.md`): scheduled `FutureCalls`, `call_lock` idempotency,
-  the `on_disconnect` hook, per-connection limits, NumPy patterns over `range()`
-  results, custom pipeline layers.
+  the `on_disconnect` / `on_poke` hooks (`hetu.poke`), per-connection limits, NumPy
+  patterns over `range()` results, custom pipeline layers.
