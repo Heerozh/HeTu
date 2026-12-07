@@ -115,6 +115,15 @@ class Session(AbstractAsyncContextManager):
         assert self._entered, "Session must be used in `async with` block"
         return self._idmap
 
+    @property
+    def active(self) -> bool:
+        """
+        事务开着：已经进入（`async with` / `__aenter__`），还没提交或放弃。
+
+        Whether the transaction is open: entered and not yet committed or discarded.
+        """
+        return self._entered
+
     async def commit(self) -> dict[type[BaseComponent], dict[int, int]]:
         """
         向数据库提交Session中的所有数据修改
