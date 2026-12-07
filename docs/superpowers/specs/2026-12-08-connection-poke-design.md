@@ -1,7 +1,7 @@
 # 服务器戳用户的连接（`hetu.poke` / `on_poke`）— 设计稿
 
 - 日期：2026-12-08
-- 状态：方向已与用户确认，待实现
+- 状态：已实现（分支 `feat/connection-poke`，实施记录见 §9）
 - 基线：dev `d3d716ee`
 - 影响范围：`hetu/endpoint/poke.py`（新：`UserPoke` 组件、`poke`）、`hetu/endpoint/__init__.py` 与 `hetu/__init__.py`（导出）、
   `hetu/data/backend/session.py`（一个只读属性）、`hetu/server/poke.py`（新：每连接的 on_poke 执行器）、`hetu/server/websocket.py`
@@ -189,3 +189,17 @@ class UserPoke(BaseComponent):
   不受影响；断言簇 id、表数量的既有测试要跟着改。
 - `on_poke` 写库：登录补跑、被顶号未发现的旧连接也会跑，文档要求它只做"按现状刷新"，写库要自己保证幂等。
 - 复制延迟超过预算时 `on_poke` 可能读到旧值，与订阅推送同一保证级别；下一次戳会纠正。
+
+## 9. 实施记录（2026-12-08）
+
+按 §7 分步提交：`470347b8`（`Session.active` + `UserPoke` / `poke` + 单元测试）、`c75a1e0e`（`hetu/server/poke.py` 执行器与
+`call_poke_system`）、`4358ef51`（`websocket.py` 接线 + 端到端测试）、`de2ff794`（文档）。
+
+- 实现与设计稿一致。`on_poke_defined()` 放在 `hetu/server/poke.py`；`hetu.endpoint` 包上的 `poke` 是导出的函数，遮住了同名
+  模块（同 `guard`），测试里用 `importlib.import_module("hetu.endpoint.poke")` 拿模块。
+- 测试：`tests/test_poke.py`（单元，四个后端）、`tests/test_poke_ws.py`（端到端，redis / sqlite）、`tests/app_poke.py`（专用应用）。
+  全量 `uv run --with pytest==9.1.1 pytest -n 8 tests/`：4167 passed、60 skipped。
+- 反向验证：去掉 `websocket.py` 的接线，端到端 5 条失败（戳不在线用户、断开时取消两条本来就不依赖接线）；`call_poke_system`
+  改成拿连接自己的 ctx 跑，"on_poke 在事务里等着时 RPC 照常执行"和"以连接的身份跑"两条失败，报 `KeyError`：RPC 把 on_poke
+  的 `ctx.repo` 换掉了。
+
