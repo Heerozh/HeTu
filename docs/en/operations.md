@@ -713,6 +713,14 @@ before upgrading:
   logged-in connections subscribing to the `Connection` table above for when it
   is closed).
 
+A component HeTu adds for itself may also need an `upgrade` run. For example,
+the `UserPoke` table used by `hetu.poke` forms a cluster of its own, and
+clusters are numbered in the order of their core components' names, so every
+cluster whose name sorts after it gets a new number. After upgrading HeTu the
+server reports that those tables need migrating to a new cluster and refuses to
+start: stop the servers, run `upgrade` once (it renames those tables' keys to
+the new numbers), then start them again.
+
 Turning an index that is in use into a composite index is a **breaking
 change**: every query without group values fails afterwards, older client SDKs
 subscribing to that index are disconnected by the server (4002, which the SDK

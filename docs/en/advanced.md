@@ -20,7 +20,8 @@ once a project leaves the prototype stage:
 - **[`call_lock`](#call_lock-and-idempotent-system-execution)** — make a
   `System` idempotent under retries.
 - **[Lifecycle hooks](#the-on_disconnect-hook)** — `on_disconnect` runs on
-  socket close.
+  socket close; [`on_poke`](#the-on_poke-hook) lets a connection refresh its
+  `user_data` after someone else changes the user's membership.
 - **[Raw `Endpoints`](#raw-endpoints-multi-system-or-non-database-rpcs)** —
   RPC handlers without a transaction, for non-database work or to call
   multiple `Systems` independently.
@@ -344,6 +345,92 @@ Notes:
   connections that make no calls do not refresh it, and a connection
   whose row is deleted can no longer be detected as kicked.
 
+## The `on_poke` hook
+
+`ctx.user_data` can only be changed by the connection's own calls. When
+someone else changes a user's membership (kicked from a guild, expelled from
+a faction), their connection still holds the old value: RLS subscriptions
+judge visibility against `ctx.user_data` on every push, so a client that
+never refreshes it (a modified client, say) keeps receiving rows written to
+the old group until it reconnects.
+
+Fix that by calling `await hetu.poke(ctx, *user_ids)` after the commit in the
+`System` that changes the membership. Every live connection of those users
+on this instance (on any worker) then runs the `System` named `on_poke`
+once, as itself (its own `ctx.caller`, `ctx.user_data` and `ctx.group`),
+where you refresh `user_data` from the database:
+
+```python
+@hetu.define_system(
+    namespace="MyGame",
+    components=(Member,),
+    permission=hetu.Permission.USER,
+)
+async def kick_member(ctx: hetu.SystemContext, user_id: int):
+    row = await ctx.repo[Member].get(owner=user_id)
+    ...  # check that ctx.caller leads the guild
+    row.legion = 0
+    await ctx.repo[Member].update(row)
+    await ctx.session_commit()  # commit first
+    await hetu.poke(ctx, user_id)  # then poke
+
+
+@hetu.define_system(
+    namespace="MyGame",
+    components=(Member,),
+    permission=None,  # not callable by clients
+)
+async def on_poke(ctx: hetu.SystemContext):
+    row = await ctx.repo[Member].get(owner=ctx.caller)
+    ctx.user_data["legion"] = int(row.legion) if row else 0
+```
+
+Notes:
+
+- **Call `hetu.poke` outside the transaction**: `await ctx.session_commit()`
+  first; inside a transaction it raises `RuntimeError`, so a rolled back or
+  retried `System` never pokes. The poke is a separate small write after the
+  commit: if the worker process dies in between, that poke is lost. You can
+  also poke from an `Endpoint`, a future call or `hetu call`.
+- **`on_poke` takes no arguments**: refresh from the current state of the
+  database. Without an `on_poke` `System`, `hetu.poke` does nothing; offline
+  users are ignored, and so is `0`.
+- **It runs about one replication budget later** (0.1 s by default, the
+  same order as subscription pushes): `on_poke` reads replicas, which must
+  catch up with what was committed before the poke. Several pokes in a row
+  may be merged into one run, but it always runs at least once after the
+  last poke. With replica lag above the budget it can still read old values;
+  the next poke corrects them.
+- **It also runs once after login** (after `elevate`, about one budget
+  later): pokes that arrive before the connection's subscription takes
+  effect are not notified, and this run covers them. Write `on_poke` as an
+  idempotent "refresh from current state"; do no one-off work in it.
+- **No frame is sent to the client** and the send rate limit is not
+  touched; the return value is discarded. An exception in `on_poke` is only
+  logged, the connection stays open. A connection known to be kicked does
+  not run it; when a connection closes, an `on_poke` still running is
+  cancelled before `on_disconnect` runs.
+- **`on_poke` gets its own `ctx`**, so it runs alongside the connection's
+  calls without either waiting for the other: `ctx.caller`, `ctx.group` and
+  `ctx.connection_id` are copied from the connection, and `ctx.user_data` is
+  the connection's very `dict`. Changing it in place
+  (`ctx.user_data["legion"] = ...`) takes effect immediately, so later pushes
+  are judged by the new value; replacing the whole dict or changing
+  `ctx.group` is copied back to the connection when `on_poke` finishes.
+- **Poke the affected user wherever their membership changes, including in
+  their own call** (poke yourself after joining a guild): `on_poke` may
+  interleave with the connection's own calls on `user_data`, and it runs at
+  least once more after the last poke, which makes the end result right.
+- **Rows already pushed are not withdrawn**: old rows that are no longer
+  visible and never written again stay on the client; have the client clear
+  them if needed.
+- **`permission=None`**, for the same reason as `on_disconnect`.
+- `Sandbox.call` opens a new connection per call and never receives pokes;
+  unit-test `on_poke` with
+  `call_system("on_poke", caller=..., user_data=...)`.
+- The poke signal lives in the volatile `core` table `UserPoke` (one row per
+  user ever poked), which `hetu upgrade` clears.
+
 ## Raw `Endpoints` (multi-`System` or non-database RPCs)
 
 Most RPC handlers should be `Systems`. Reach for `@define_endpoint` only
@@ -399,7 +486,10 @@ What each field is for:
   *Not* persisted; gone when the socket closes. It is also the default
   source for `rls_compare`'s third tuple element when the named
   attribute isn't found on `ctx` itself; if it's found in neither, no
-  row of that component is visible to the connection.
+  row of that component is visible to the connection. When someone else
+  changes the user's membership (say, kicks them from a guild), use
+  `hetu.poke` to make their connections refresh it; see
+  [the `on_poke` hook](#the-on_poke-hook).
 - **`ctx.group: str`** — the connection's group label. The default is
   `"guest"`; the engine treats any value starting with `"admin"` as an
   administrator (skipping RLS row filters and allowing
