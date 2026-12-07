@@ -88,6 +88,8 @@ async def on_poke(ctx: hetu.SystemContext):
         raise RuntimeError("on_poke boom for test")
     if mode == 2:
         assert member is not None
+        # 打个标记再等：user_data 和连接共用一个 dict，测试经 peek 看到它就知道 on_poke 已经在事务里等着了
+        ctx.user_data["holding"] = True
         await asyncio.sleep(float(member.hold))
     if mode == 3:
         ctx.user_data = {**ctx.user_data, "legion": legion, "replaced": True}
@@ -141,6 +143,12 @@ async def call_then_poke(ctx: hetu.EndpointContext, user_id):
     """Endpoint 里先调一个 System（之后 ctx.repo 还留着那次的），再戳"""
     await ctx.systems.call("set_member", int(user_id), 0, 0, 0.0, False)
     await hetu.poke(ctx, int(user_id))
+
+
+@hetu.define_endpoint(namespace="pytest", permission=hetu.Permission.EVERYBODY)
+async def peek(ctx: hetu.EndpointContext, key):
+    """读这条连接 user_data 里的一个值"""
+    return hetu.ResponseToClient({"value": ctx.user_data.get(key)})
 
 
 @hetu.define_system(

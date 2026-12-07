@@ -108,6 +108,15 @@ async def _wait_record(harness, user_id: int, pred, timeout: float = 5.0):
         await asyncio.sleep(0.02)
 
 
+async def _wait_holding(client, timeout: float = 5.0) -> None:
+    """等补跑的 on_poke 已经在事务里等着（它在 user_data 里打的标记，和连接共用一个 dict）"""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while (await _rpc(client, "peek", "holding"))[1]["value"] is not True:
+        assert loop.time() < deadline, "on_poke 一直没开始等"
+        await asyncio.sleep(0.02)
+
+
 async def _assert_silent(client, seconds: float = 0.3) -> None:
     """这段时间里客户端什么都没收到：没有帧，连接也没断"""
     with pytest.raises(TimeoutError):
@@ -288,7 +297,7 @@ def test_rpc_runs_while_on_poke_holds_its_transaction(poke_server):
         )  # on_poke 在事务里等 2 秒
         a = await connect()
         await _rpc(a, "login", 105, "conn-a")  # 约一个预算之后补跑的 on_poke 开始等
-        await asyncio.sleep(0.4)
+        await _wait_holding(a)
 
         reply = await asyncio.wait_for(_rpc(a, "touch", 7), 5)
         replied = time.time()
@@ -311,7 +320,7 @@ def test_disconnect_cancels_running_on_poke(poke_server):
         )  # on_poke 在事务里等 1 秒
         a = await connect()
         await _rpc(a, "login", 106, "conn-a")
-        await asyncio.sleep(0.4)  # 补跑的 on_poke 正在等
+        await _wait_holding(a)  # 补跑的 on_poke 正在等
         await a.close()
 
         loop = asyncio.get_running_loop()
