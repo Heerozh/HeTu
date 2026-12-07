@@ -33,6 +33,15 @@ replay = logging.getLogger("HeTu.replay")
 Spawn = Callable[[Coroutine[Any, Any, None]], asyncio.Task]
 
 
+def on_poke_defined() -> bool:
+    """应用定义了 on_poke（按名字找主 namespace 的，同 on_disconnect）"""
+    try:
+        SystemCaller.call_check(POKE_SYSTEM)
+    except ValueError:
+        return False
+    return True
+
+
 class PokeRunner:
     """
     一条连接的 on_poke 执行器。
