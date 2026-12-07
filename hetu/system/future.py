@@ -520,6 +520,9 @@ async def exec_future_call(call: np.record, caller: SystemCaller, tbl: Table):
     res = None
     # 未来调用不走Endpoint，请求时间戳要自己打，否则System读到的ctx.timestamp恒为0
     caller.context.timestamp = time.time()
+    # 各实例的执行器共用一个 ctx：按这条调用所在的实例设 ctx.systems（同 on_start），目标 System 里才能用它
+    # （ctx.systems.call 嵌套调用，hetu.poke 按它找本实例的表）。以前一直是 None
+    caller.context.systems = caller
     try:
         res = await caller.call_(
             sys,

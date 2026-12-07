@@ -112,6 +112,34 @@ async def test_poke_without_on_poke_does_nothing(test_app, tbl_mgr, new_ctx):
     assert await _poke_counts(tbl_mgr, 9) == {}
 
 
+async def test_poke_from_a_future_call(poke_app, tbl_mgr, new_ctx):
+    """
+    未来调用里戳：未来调用的 ctx 以前没有 systems（一直是 None），poke 一定抛 AttributeError，数据提交了、戳却丢了。
+    跑真实的 future_call_task
+    """
+    import contextlib
+    from types import SimpleNamespace
+
+    from hetu.system import future
+
+    ctx = new_ctx()
+    await ctx.systems.call("schedule_kick", 9, 3)
+    runtime = SimpleNamespace(
+        table_managers={"server1": tbl_mgr}, config={"NAMESPACE": "pytest"}
+    )
+    task = asyncio.create_task(future.future_call_task(runtime))
+    try:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 10
+        while await _poke_counts(tbl_mgr, 9) != {9: 1}:
+            assert loop.time() < deadline, "未来调用里的戳没写出来"
+            await asyncio.sleep(0.05)
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 async def test_poke_conflicts_raise_runtime_error(
     monkeypatch, poke_app, tbl_mgr, new_ctx
 ):

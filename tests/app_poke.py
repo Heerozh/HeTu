@@ -144,6 +144,29 @@ async def call_then_poke(ctx: hetu.EndpointContext, user_id):
 
 
 @hetu.define_system(
+    namespace="pytest", components=(PokeMember,), permission=None, call_lock=True
+)
+async def kick_later(ctx: hetu.SystemContext, user_id, legion):
+    """未来调用的目标：改归属，提交之后戳他"""
+    async with ctx.repo[PokeMember].upsert(owner=int(user_id)) as row:
+        row.legion = legion
+    await ctx.session_commit()
+    await hetu.poke(ctx, int(user_id))
+
+
+@hetu.define_system(
+    namespace="pytest",
+    permission=hetu.Permission.EVERYBODY,
+    depends=("create_future_call:poke",),
+)
+async def schedule_kick(ctx: hetu.SystemContext, user_id, legion):
+    """建一条马上到期的未来调用 kick_later"""
+    return await ctx.depend["create_future_call:poke"](
+        ctx, -1, "kick_later", user_id, legion, timeout=10, recurring=False
+    )
+
+
+@hetu.define_system(
     namespace="pytest", components=(LegionMsg,), permission=hetu.Permission.EVERYBODY
 )
 async def post_msg(ctx: hetu.SystemContext, legion, text):
