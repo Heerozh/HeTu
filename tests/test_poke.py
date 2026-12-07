@@ -14,6 +14,7 @@ import hetu
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import RaceCondition
 from hetu.data.backend.repo import UpsertContext
+from hetu.data.backend.session import Session
 from hetu.endpoint import connection
 from hetu.endpoint.executor import EndpointExecutor
 from hetu.endpoint.poke import UserPoke
@@ -140,24 +141,38 @@ async def test_poke_from_a_future_call(poke_app, tbl_mgr, new_ctx):
             await task
 
 
-async def test_poke_conflicts_raise_runtime_error(
-    monkeypatch, poke_app, tbl_mgr, new_ctx
+@pytest.mark.parametrize("where", ["body", "commit"])
+async def test_poke_gives_up_on_conflicts_with_a_warning(
+    monkeypatch, where, poke_app, tbl_mgr, new_ctx
 ):
     """
-    冲突重试用尽一律抛 RuntimeError，不能是 RaceCondition：戳是在 System 提交之后调用的，RaceCondition 漏到
-    SystemCaller 会把已经提交的 System 整个重跑一遍
+    写信号行一直冲突（循环体里、提交时都试）：放弃这次戳、记一条警告，不往外抛——调用方的数据已经提交，不能让它因此
+    失败。尤其不能漏出 RaceCondition：SystemCaller 会当成这个 System 的冲突，把已经提交的 System 整个重跑一遍
     """
-    monkeypatch.setattr(poke_module, "POKE_ATTEMPTS", 2)
 
     async def always_race(self):
         raise RaceCondition("forced by test")
 
-    monkeypatch.setattr(UpsertContext, "__aenter__", always_race)
     ctx = new_ctx()
-    with pytest.raises(RuntimeError) as exc_info:
-        await hetu.poke(ctx, 9)
-    assert not isinstance(exc_info.value, RaceCondition)
-    assert isinstance(exc_info.value.__cause__, RaceCondition)
+    handler = _Records(logging.WARNING)
+    hetu_logger = logging.getLogger("HeTu.root")
+    hetu_logger.addHandler(handler)
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(poke_module, "POKE_ATTEMPTS", 2)
+            if where == "body":
+                m.setattr(UpsertContext, "__aenter__", always_race)
+            else:
+                m.setattr(Session, "commit", always_race)
+            await hetu.poke(ctx, 9)
+    finally:
+        hetu_logger.removeHandler(handler)
+
+    assert any(
+        r.levelno == logging.WARNING and "[9]" in r.getMessage()
+        for r in handler.records
+    ), [r.getMessage() for r in handler.records]
+    assert await _poke_counts(tbl_mgr, 9) == {}
 
 
 # ============================ 执行器（PokeRunner） ============================
@@ -299,8 +314,8 @@ async def test_runner_survives_a_failing_run(short_budget):
 class _Records(logging.Handler):
     """直接挂在 HeTu.root 上收日志：起服类测试会把它的 propagate 关掉，caplog 收不到"""
 
-    def __init__(self):
-        super().__init__(logging.ERROR)
+    def __init__(self, level=logging.ERROR):
+        super().__init__(level)
         self.records: list[logging.LogRecord] = []
 
     def emit(self, record):

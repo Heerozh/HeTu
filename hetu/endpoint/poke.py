@@ -12,12 +12,16 @@ Poke users' connections: each of their live connections runs the app's ``on_poke
 System once, as itself.
 """
 
+import logging
+
 import numpy as np
 
 from ..data import BaseComponent, Permission, define_component, property_field
 from ..data.backend import RaceCondition
 from ..i18n import _
 from .context import Context
+
+logger = logging.getLogger("HeTu.root")
 
 # 被戳的连接跑的 System 名。同 on_disconnect，按名字找主 namespace 的
 POKE_SYSTEM = "on_poke"
@@ -56,6 +60,8 @@ async def poke(ctx: Context, *user_ids: int) -> None:
       但最后一次戳之后至少跑一次。不给客户端发任何帧；``on_poke`` 抛错只记日志、不断开连接。
     - 用户不在线时什么都不发生；0（未登录）跳过；应用没定义 ``on_poke`` 时什么都不做。
     - 不带参数：``on_poke`` 按库里的现状刷新。
+    - 尽力而为，有小概率丢失：副本落后超过预算时 ``on_poke`` 可能读到旧值；提交之后、戳之前进程崩溃；写信号行一直
+      冲突（副本落后太多），重试几次仍失败时放弃，只记一条警告。
 
     Poke users: each of their live connections on this instance (on any worker) runs
     the app's ``on_poke(ctx)`` System once, as itself (its own caller, user_data and
@@ -67,7 +73,10 @@ async def poke(ctx: Context, *user_ids: int) -> None:
     runs about one replication budget after the poke; several pokes may be merged,
     but it always runs at least once after the last one. No frame is sent to the
     client, and an exception in ``on_poke`` is only logged. Offline users and user id
-    0 are ignored; without an ``on_poke`` System this does nothing.
+    0 are ignored; without an ``on_poke`` System this does nothing. Pokes are best
+    effort and may be lost now and then: a replica lagging beyond the budget, a crash
+    between the commit and the poke, or a signal write that keeps conflicting (given
+    up with a warning).
 
     Parameters
     ----------
@@ -79,11 +88,11 @@ async def poke(ctx: Context, *user_ids: int) -> None:
     Raises
     ------
     RuntimeError
-        在事务里调用；或者写信号行时冲突，重试几次仍失败。
+        在事务里调用。
 
     Notes
     -----
-    戳是提交之后的另一次小写入（``core.UserPoke`` 表），提交和戳之间进程崩溃会丢这次戳。
+    戳是提交之后的另一次小写入（``core.UserPoke`` 表）。
     用法上，凡是改变归属的地方都戳一下当事人，包括他自己的那次调用（加入军团之后戳自己）：
     ``on_poke`` 可能和这条连接上的调用交错改 ``user_data``，最后一次戳之后至少再跑一次，结果才是对的。
 
@@ -118,11 +127,19 @@ async def poke(ctx: Context, *user_ids: int) -> None:
                 for user_id in targets:
                     async with repo.upsert(id=user_id) as row:
                         row.count += 1
-    except RaceCondition as e:
-        # 最后一次的循环体里冲突时原样抛出（提交时冲突、重试用尽的已经是 RuntimeError）。戳是在 System 提交之后
-        # 调用的，RaceCondition 漏出去会被 SystemCaller 当成这个 System 的冲突，把已经提交了的 System 整个重跑一遍
-        raise RuntimeError(
-            _("hetu.poke 写信号行冲突，试了 {attempts} 次仍失败").format(
-                attempts=POKE_ATTEMPTS
-            )
-        ) from e
+    except RuntimeError as e:
+        # 提交时冲突、重试用尽：重试器把 RaceCondition 包成 RuntimeError。别的 RuntimeError 照抛
+        if not isinstance(e.__cause__, RaceCondition):
+            raise
+        gave_up: Exception = e
+    except RaceCondition as e:  # 最后一次的循环体里冲突，原样抛出
+        gave_up = e
+    else:
+        return
+    # 一直冲突（副本落后太多之类）：放弃这次戳，只记警告。戳是尽力而为的，调用方的数据已经提交，不能因此让它失败；
+    # 更不能把 RaceCondition 抛出去：SystemCaller 会当成这个 System 的冲突，把已经提交了的 System 整个重跑一遍
+    logger.warning(
+        _(
+            "⚠️ [📞Poke] 戳用户 {users} 时写信号行一直冲突，试了 {attempts} 次，放弃，这次戳丢了：{err}"
+        ).format(users=targets, attempts=POKE_ATTEMPTS, err=gave_up)
+    )
