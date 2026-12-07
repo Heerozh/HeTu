@@ -19,7 +19,7 @@ class PokeMember(hetu.BaseComponent):
 
     owner: np.int64 = hetu.property_field(0, unique=True)
     legion: np.int64 = hetu.property_field(0)
-    # on_poke 的行为：0 正常；1 抛错；2 在事务里先等 hold 秒再记
+    # on_poke 的行为：0 正常；1 抛错；2 在事务里先等 hold 秒再记；3 把 user_data 整个换掉、改 group
     mode: np.int32 = hetu.property_field(0)
     hold: np.double = hetu.property_field(0)
 
@@ -89,7 +89,11 @@ async def on_poke(ctx: hetu.SystemContext):
     if mode == 2:
         assert member is not None
         await asyncio.sleep(float(member.hold))
-    ctx.user_data["legion"] = legion
+    if mode == 3:
+        ctx.user_data = {**ctx.user_data, "legion": legion, "replaced": True}
+        ctx.group = "poked"
+    else:
+        ctx.user_data["legion"] = legion
     async with ctx.repo[PokeRecord].upsert(owner=ctx.caller) as rec:
         rec.count += 1
         rec.connection_id = ctx.connection_id

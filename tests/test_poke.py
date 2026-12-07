@@ -1,9 +1,11 @@
 """
-hetu.poke（写信号行）的单元测试。端到端（连接收到通知、跑 on_poke）见 test_poke_ws.py。
-设计稿 docs/superpowers/specs/2026-12-08-connection-poke-design.md
+hetu.poke（写信号行）、连接一侧的执行器（PokeRunner）与 on_poke 调用（call_poke_system）的单元测试。
+端到端（连接收到通知、跑 on_poke）见 test_poke_ws.py。设计稿 docs/superpowers/specs/2026-12-08-connection-poke-design.md
 """
 
+import asyncio
 import importlib
+import logging
 import sys
 
 import pytest
@@ -12,8 +14,10 @@ import hetu
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import RaceCondition
 from hetu.data.backend.repo import UpsertContext
+from hetu.endpoint import connection
 from hetu.endpoint.executor import EndpointExecutor
 from hetu.endpoint.poke import UserPoke
+from hetu.server.poke import PokeRunner, call_poke_system
 
 # hetu.endpoint 包上的 poke 是导出的函数（同 guard），模块要从 sys.modules 拿
 poke_module = importlib.import_module("hetu.endpoint.poke")
@@ -126,3 +130,222 @@ async def test_poke_conflicts_raise_runtime_error(
         await hetu.poke(ctx, 9)
     assert not isinstance(exc_info.value, RaceCondition)
     assert isinstance(exc_info.value.__cause__, RaceCondition)
+
+
+# ============================ 执行器（PokeRunner） ============================
+
+BUDGET = 0.05
+
+
+@pytest.fixture
+def short_budget(monkeypatch):
+    """复制延迟预算调小（同 test_ws_serve 的做法：patch replication_budget，别改 UPDATE_FREQUENCY）"""
+    monkeypatch.setattr(connection, "replication_budget", lambda: BUDGET)
+
+
+async def test_runner_merges_a_burst(short_budget):
+    """同一时刻连着来的几次戳合并成一次，在一个预算之后才跑"""
+    loop = asyncio.get_running_loop()
+    runs: list[float] = []
+
+    async def run():
+        runs.append(loop.time())
+
+    runner = PokeRunner(run)
+    poked_at = loop.time()
+    for _ in range(5):
+        runner.poked()
+    await asyncio.sleep(BUDGET * 4)
+    assert len(runs) == 1
+    assert runs[0] >= poked_at + BUDGET - 0.005
+    runner.close()
+
+
+async def test_runner_runs_a_budget_after_the_latest_poke(short_budget):
+    """隔开的几次戳：每次跑都在它之前最近一次戳的一个预算之后，最后一次戳之后至少跑一次"""
+    loop = asyncio.get_running_loop()
+    pokes: list[float] = []
+    runs: list[float] = []
+
+    async def run():
+        runs.append(loop.time())
+
+    runner = PokeRunner(run)
+    for _ in range(4):
+        pokes.append(loop.time())
+        runner.poked()
+        await asyncio.sleep(BUDGET / 3)
+    await asyncio.sleep(BUDGET * 4)
+    assert 1 <= len(runs) <= len(pokes)
+    for ran in runs:
+        latest = max(p for p in pokes if p <= ran)
+        assert ran >= latest + BUDGET - 0.005
+    assert runs[-1] >= pokes[-1] + BUDGET - 0.005
+    runner.close()
+
+
+async def test_runner_runs_again_for_a_poke_during_the_run(short_budget):
+    """跑的期间来的戳：跑完之后再跑一次"""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    runs = 0
+
+    async def run():
+        nonlocal runs
+        runs += 1
+        started.set()
+        if runs == 1:
+            await release.wait()
+
+    runner = PokeRunner(run)
+    runner.poked()
+    await asyncio.wait_for(started.wait(), 5)
+    runner.poked()
+    release.set()
+    await asyncio.sleep(BUDGET * 4)
+    assert runs == 2
+    runner.close()
+
+
+async def test_runner_close_cancels_and_ignores_later_pokes(short_budget):
+    started = asyncio.Event()
+    runs = 0
+
+    async def run():
+        nonlocal runs
+        runs += 1
+        started.set()
+        await asyncio.sleep(10)
+
+    runner = PokeRunner(run)
+    runner.poked()
+    await asyncio.wait_for(started.wait(), 5)
+    task = runner.close()
+    assert task is not None
+    await asyncio.wait([task])
+    assert task.cancelled()
+
+    runner.poked()
+    await asyncio.sleep(BUDGET * 3)
+    assert runs == 1
+    assert runner.close() is None
+
+
+async def test_runner_close_while_waiting_never_runs(short_budget):
+    runs = 0
+
+    async def run():
+        nonlocal runs
+        runs += 1
+
+    runner = PokeRunner(run)
+    runner.poked()
+    task = runner.close()
+    assert task is not None
+    await asyncio.wait([task])
+    await asyncio.sleep(BUDGET * 3)
+    assert runs == 0
+
+
+async def test_runner_survives_a_failing_run(short_budget):
+    """run 抛出的异常记日志，之后的戳照常跑"""
+    runs = 0
+
+    async def run():
+        nonlocal runs
+        runs += 1
+        raise RuntimeError("boom for test")
+
+    runner = PokeRunner(run)
+    runner.poked()
+    await asyncio.sleep(BUDGET * 3)
+    runner.poked()
+    await asyncio.sleep(BUDGET * 3)
+    assert runs == 2
+    runner.close()
+
+
+# ============================ 跑 on_poke（call_poke_system） ============================
+
+
+class _Records(logging.Handler):
+    """直接挂在 HeTu.root 上收日志：起服类测试会把它的 propagate 关掉，caplog 收不到"""
+
+    def __init__(self):
+        super().__init__(logging.ERROR)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+async def _set_member(tbl_mgr, new_ctx, user_id, legion, mode=0):
+    """改归属（不戳），等副本同步：on_poke 读的是副本"""
+    await new_ctx().systems.call("set_member", user_id, legion, mode, 0.0, False)
+    member = tbl_mgr.get_table(sys.modules["app_poke"].PokeMember)
+    await member.backend.wait_for_synced()
+
+
+async def _record(tbl_mgr, user_id):
+    """读 master 上 on_poke 记的那一笔，没有为 None"""
+    table = tbl_mgr.get_table(sys.modules["app_poke"].PokeRecord)
+    session = table.session()
+    session.only_master = True
+    async with session:
+        return await session.using(table.comp_cls).get(owner=user_id)
+
+
+def _connection_ctx(new_ctx, user_id):
+    ctx = new_ctx()
+    ctx.caller = user_id
+    ctx.connection_id = 4242
+    ctx.user_data = {"tag": "conn-a", "legion": 5}
+    return ctx
+
+
+async def test_call_poke_system_runs_as_the_connection(poke_app, tbl_mgr, new_ctx):
+    """以连接的身份跑；user_data 是同一个 dict，就地改立即可见；连接 ctx 上在跑的 RPC 的 repo 不受影响"""
+    await _set_member(tbl_mgr, new_ctx, 7, 9)
+    ctx = _connection_ctx(new_ctx, 7)
+    user_data = ctx.user_data
+    in_flight = {"rpc": object()}
+    ctx.repo = in_flight  # type: ignore[assignment]  # 假装连接上正有一个 RPC 的事务开着
+
+    await call_poke_system("pytest", tbl_mgr, ctx)
+
+    assert ctx.user_data is user_data
+    assert user_data["legion"] == 9
+    assert ctx.repo is in_flight
+    rec = await _record(tbl_mgr, 7)
+    assert rec is not None
+    assert (int(rec.count), int(rec.connection_id), str(rec.tag)) == (1, 4242, "conn-a")
+
+
+async def test_call_poke_system_writes_back_replaced_state(poke_app, tbl_mgr, new_ctx):
+    """on_poke 把 user_data 整个换掉、改了 group：写回连接的 ctx"""
+    await _set_member(tbl_mgr, new_ctx, 7, 9, mode=3)
+    ctx = _connection_ctx(new_ctx, 7)
+    old = ctx.user_data
+
+    await call_poke_system("pytest", tbl_mgr, ctx)
+
+    assert ctx.user_data is not old
+    assert ctx.user_data == {"tag": "conn-a", "legion": 9, "replaced": True}
+    assert ctx.group == "poked"
+
+
+async def test_call_poke_system_logs_errors(poke_app, tbl_mgr, new_ctx):
+    """on_poke 抛错只记日志，不往外抛"""
+    await _set_member(tbl_mgr, new_ctx, 7, 9, mode=1)
+    ctx = _connection_ctx(new_ctx, 7)
+    handler = _Records()
+    hetu_logger = logging.getLogger("HeTu.root")
+    hetu_logger.addHandler(handler)
+    try:
+        await call_poke_system("pytest", tbl_mgr, ctx)
+    finally:
+        hetu_logger.removeHandler(handler)
+
+    assert any("on_poke" in r.getMessage() for r in handler.records)
+    assert ctx.user_data["legion"] == 5
+    assert await _record(tbl_mgr, 7) is None
