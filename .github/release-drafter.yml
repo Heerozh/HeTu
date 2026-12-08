@@ -24,27 +24,38 @@ categories:
 # 汇总 PR 本身只会变成一条没有信息量的 "- dev (#132)"。
 exclude-labels:
   - "skip-changelog"
+# 分类按 PR 标题的前缀（feat: / fix(scope): / refactor!: …）打 label，不看分支名：
+# changelog 里显示的就是标题，按标题分才对得上；分支名常和标题不一致（ci/ 分支修
+# bug、fix/ 分支只改测试），两套规则并用会打出两个分类 label，同一条重复列两次
+# （release-drafter 把 PR 放进它 label 命中的每一个分类）。
+# 标题没有约定前缀的 PR 不打 label，会出现在草稿顶部的未分类区，手动补 label。
+# 注意：
+# - autolabeler 只在 PR opened / reopened / synchronize 时跑，已合并的 PR 要手动改 label。
+# - release-drafter 只读默认分支（main）上的这个文件，改动要随发版进 main 才生效。
+# - 正则用单引号：双引号里的 \( 是非法的 YAML 转义；也别用不带斜杠的写法，那会编成
+#   带 g 标志的子串匹配。
 autolabeler:
-  # dev -> main 的汇总 PR：head 分支恒为 dev，自动打 skip-changelog。
-  # 必须用 /^dev$/ 锚定：不带斜杠的写法是子串匹配，会误伤 dependabot 的
-  # dependabot/uv/dev/* 分支（其 target-branch 为 dev，分支名里带 dev）。
+  # 不进 changelog：
+  # - dev -> main 的汇总 PR：head 分支恒为 dev。必须用 /^dev$/ 锚定，否则会误伤
+  #   dependabot 的 dependabot/uv/dev/* 分支（其 target-branch 为 dev，分支名里带 dev）。
+  # - 只改测试 / 压测的 PR，对使用者没有影响。
   - label: "skip-changelog"
     branch:
       - "/^dev$/"
-  - label: "chore"
-    branch:
-      - "/maint\/.+/"
-      - "/chore\/.+/"
-  - label: "bug"
-    branch:
-      - "/fix\/.+/"
+    title:
+      - '/^(test|bench)(\(.*\))?!?:/i'
   - label: "enhancement"
-    branch:
-      - "/feature\/.+/"
-      - "/feat\/.+/"
+    title:
+      - '/^(feat|enh)(\(.*\))?!?:/i'
+  - label: "bug"
+    title:
+      - '/^fix(\(.*\))?!?:/i'
   - label: "performance"
-    branch:
-      - "/perf\/.+/"
+    title:
+      - '/^perf(\(.*\))?!?:/i'
+  - label: "chore"
+    title:
+      - '/^(refactor|chore|maint|ci|docs?|build|style)(\(.*\))?!?:/i'
 change-template: "- $TITLE @$AUTHOR (#$NUMBER)"
 change-title-escapes: "\\<*_&" # You can add # and @ to disable mentions, and add ` to disable code blocks.
 version-resolver:
