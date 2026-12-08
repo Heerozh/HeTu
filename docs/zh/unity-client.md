@@ -4,7 +4,7 @@ description: "将 Unity 连接到 HeTu 服务器：`System` RPC、行订阅以�
 type: docs
 weight: 35
 prev: concepts
-next: advanced
+next: python-client
 ---
 
 Unity SDK (`cn.hetudb.clientsdk`) 是 Unity 游戏与 HeTu 服务器通信的方式。它封装了
@@ -12,11 +12,12 @@ WebSocket 协议、消息管道（MessagePack + zlib + 加密）以及订阅管�
 
 - **`HeTuClient.Instance`** — 单例，对应一条物理 WebSocket。最底层：你自己调用 `Connect`、自己处理
   断线、自己重新鉴权。
-- **`HeTuSessionClient.Instance`** — *游戏客户端推荐用这个。* 同样是单例，是建在 `HeTuClient` 之上的
-  持久逻辑会话：自动重连、重跑你的 `bootstrap`（比如登录），并自动恢复所有还活着的订阅。
+- **`HeTuSessionClient.Instance`** — *游戏客户端推荐用这个。* 建在 `HeTuClient.Instance` 之上的持久逻辑
+  会话：自动重连、重跑你的 `bootstrap`（比如登录），并自动恢复所有还活着的订阅。需要第二条连接（比如社交服）时
+  `new HeTuSessionClient(name)`，它自带一条连接，见[多条连接](#多条连接)。
 
-两者的报文协议、组件、`CallSystem` 以及 `WatchRow` / `WatchRange` 的用法完全一样 — 会话客户端只是在
-断网时把它们续上。先读[连接、调用、断开](#连接调用断开)了解基本操作，再看
+两者的报文协议、组件、`CallSystem` 以及 `WatchRow` / `WatchRange` 的用法基本一样 — 会话客户端在断网时把它们
+续上，还多了离线时调用的处理、探活等几样。先读[连接、调用、断开](#连接调用断开)了解基本操作，再看
 [逻辑会话](#逻辑会话hetusessionclient)里的生产用法。
 
 本文假设你已能启动服务器并阅读过[概念](concepts.md) — `Components`、`Systems` 和
@@ -39,8 +40,8 @@ https://github.com/Heerozh/HeTu.git?path=/ClientSDK/unity/cn.hetudb.clientsdk
 
 ## 连接、调用、断开
 
-整个客户端是一个单例：`HeTuClient.Instance`。没有单独的“客户端构建器”对象 — 你直接在单例上配置回调并调用
-`Connect`。
+`HeTuClient.Instance` 是默认的那条连接：你直接在它上面配置回调并调用 `Connect`。（需要多条连接时用
+`new HeTuSessionClient(name)`，见[多条连接](#多条连接)。）
 
 ```csharp
 using HeTu;
@@ -140,6 +141,9 @@ HeTuClient.Instance.SystemLocalCallbacks["move_to"] = args =>
 };
 ```
 
+`HeTuSessionClient` 也有 `SystemLocalCallbacks`，转到它自己那条连接（`Instance` 的就是 `HeTuClient.Instance` 的
+那一个）。在会话里，本地回调在调用真正发出时才执行：排队中的调用要等重连之后。
+
 ## 订阅：`WatchRow` vs `WatchRange` vs `WatchTable`
 
 三种订阅都是**实时的**：当底层行在 Redis 中发生变化时，服务器会推送增量更新。
@@ -160,9 +164,19 @@ HeTuClient.Instance.SystemLocalCallbacks["move_to"] = args =>
 `WatchRange` 的 `force=true`（默认值）即使初始查询返回零行也会保持订阅活跃，因此新插入的行仍然会触发
 `OnInsert` / `ObserveAdd`。如果你不希望订阅空查询，请设置 `force=false`。
 
+`WatchRange` 的 `limit` 要在 1 到服务端的 `MAX_RANGE_LIMIT`（默认 200）之间：小于 1 时 SDK 当场抛
+`ArgumentOutOfRangeException`，请求不会发出去；超过上限的，服务端当作非法操作，以 4002 断开连接，
+SDK 不会重连。要看的行更多，就分页订多个窗口；"行多、行小、很少变"的整张表用 `WatchTable`。
+
+按哪些索引能查由服务端决定：`WatchRow` / `WatchRange` 按非 `id` 的索引查，要服务端在组件上用 `client_query`
+开放（判定为相等的 RLS 组件的判定列、`unique` 索引默认能点查，`OWNER` 的 `owner` 只能查自己，见
+[概念 · 客户端能怎么查](concepts.md#客户端能怎么查)）。没开放的
+查询返回 `null`，连接不断开，原因只写在服务端日志里，开发时请留意。`id` 只能点查：按时间取最新 N 条，请按带索引的
+时间戳字段（比如 `created_at_ms`）用 `desc: true` 查。
+
 `WatchTable` 返回的对象和 `WatchRange` 是同一个 `IndexSubscription<T>`，事件与 R3 流用法完全一样，
-区别在服务端：`WatchRange` 为结果集里的每一行各订阅一个频道，几千行就是几千个频道；`WatchTable`
-不管多少行都只订一个表级频道，所以不计入行订阅配额。代价是该表**任何**写入都会触发一次
+区别在服务端：`WatchRange` 为结果集里的每一行各订阅一个频道，一次最多 `MAX_RANGE_LIMIT` 行；
+`WatchTable` 不管多少行都只订一个表级频道。代价是该表**任何**写入都会触发一次
 通知（服务端按权限过滤后再推），所以高频写入的表（位置、血量）请用 `WatchRange`。
 服务端组件要声明 `table_sub=True`（见[概念 · 订阅](concepts.md#何时用整表订阅)），没声明的表、
 以及行数超过 `MAX_TABLE_SUBSCRIPTION_ROWS`（默认 10 万）的表都会拒绝整表订阅，此时返回 `null`。
@@ -192,7 +206,8 @@ names.OnDelete += (sub, id) => RemoveNameTag(id);
 ### 按组订阅复合索引
 
 服务端用 `property_field(groupby=...)` 声明的复合索引（见[概念](concepts.md)），订阅时用最后一个参数
-`group` 给出全部分组列的值，只订这一组。`WatchRow` 和 `WatchRange` 都有这个参数：
+`group` 给出全部分组列的值，只订这一组。`WatchRow` 和 `WatchRange` 都有这个参数。客户端要按它查，服务端还要
+声明 `client_query`，比如 `level = property_field(0, groupby="zone", client_query="range")`：
 
 ```csharp
 // level 按 zone 分组：订 zone=3 里 level 在 [10, 20] 的行，按 level 排序
@@ -224,6 +239,8 @@ var log = await HeTuClient.Instance.WatchRange<ChangeLog>(
     group: new Dictionary<string, object> { ["owner"] = myId });
 ```
 
+- **服务端要开放区间查询**：提交序号列要声明 `client_query="range"`，比如
+  `seq = property_field(0, commit_seq=True, groupby="owner", client_query="range")`，否则订阅返回 `null`。
 - **游标只沿连续的号推进**：同一批推送里有多行时，按 `seq` 排好，从游标加一开始一个号接一个号地处理，处理到哪就把
   游标推到哪。遇到缺号就停下，后面的行先缓存起来：读写分离代理按命令分流、原生 cluster 下有多个副本时，服务器读回
   这一批时可能漏掉中间某一行，下一批推送会补上。不要直接把游标推到这一批里最大的号，那样漏掉的那一行就永远不会被
@@ -271,6 +288,7 @@ public class Position : IBaseComponent
 ```csharp
 async void SubscribeOthers()
 {
+    // 服务端要给 Position.owner 声明 client_query="range"（见概念 · 客户端能怎么查）
     var players = await HeTuClient.Instance.WatchRange<Position>(
         "owner", 1, 999, 100);
     players.AddTo(gameObject); // 当此 GameObject 销毁时释放
@@ -305,6 +323,7 @@ async void SubscribeOthers()
 ```csharp
 async void SubscribeOthers()
 {
+    // 服务端要给 Position.owner 声明 client_query="range"（见概念 · 客户端能怎么查）
     var players = await HeTuClient.Instance.WatchRange<Position>(
         "owner", 1, 999, 100);
     players.AddTo(gameObject);
@@ -387,9 +406,10 @@ try { /* 使用 sub */ } finally { sub.Dispose(); }
 ## 逻辑会话：`HeTuSessionClient`
 
 裸的 `HeTuClient` 就是一条物理 WebSocket — 断了之后数据就不再更新，直到你重连、重新登录、重新发出每一个
-`WatchRow` / `WatchRange`。`HeTuSessionClient` 替你做这些事。和 `HeTuClient` 一样，它也是单例
-（`HeTuSessionClient.Instance`）— 它管理底层的 `HeTuClient.Instance`，自己重连，重跑你的 `bootstrap`
-（通常是登录那一次调用），并按每个还活着的订阅的**原始订阅意图**（组件 + 索引 + 值 / 范围）重新订阅。
+`WatchRow` / `WatchRange`。`HeTuSessionClient` 替你做这些事：自己重连，重跑你的 `bootstrap`（通常是登录那一次
+调用），并按每个还活着的订阅的**原始订阅意图**（组件 + 索引 + 值 / 范围）重新订阅。
+`HeTuSessionClient.Instance` 用底层 `HeTuClient.Instance` 那条连接；需要第二条连接（比如社交服）时
+`new HeTuSessionClient(name)`，见[多条连接](#多条连接)。
 
 ```csharp
 var session = HeTuSessionClient.Instance;
@@ -398,13 +418,14 @@ await session.Connect(
     "ws://127.0.0.1:2466/hetu/MyGame",
     bootstrap: async client =>
     {
-        // 'client' 就是 HeTuClient.Instance — 正在建立的那条物理连接。
+        // 'client' 是这个会话正在建立的那条物理连接（Instance 的就是 HeTuClient.Instance）。
         // 每次（重）连都要重新鉴权。
         await client.CallSystem("login", SelfID);
     });
 // 这时 session.State 已经是 Ready。
 
 using var hp = await session.WatchRow<HP>("owner", SelfID);
+// 服务端要给 Position.zone 声明 client_query="point"
 using var nearby = await session.WatchRange<Position>("zone", zone, zone, 50);
 
 await session.CallSystem("move_to", 12f, 8f);
@@ -422,7 +443,7 @@ Awaitable Connect(
     Func<HeTuClient, Awaitable> bootstrap = null,
     TimeSpan? reconnectDelay = null,        // 默认 1 秒
     TimeSpan? maxReconnectDelay = null,     // 默认 30 秒（指数退避的上限）
-    int maxReconnectAttempts = 20,          // 0 = 不限次数
+    int? maxReconnectAttempts = null,       // null = 沿用 MaxReconnectAttempts 属性（初始 20）；≤ 0 = 不限次数
     TimeSpan? connectTimeout = null,        // 默认 30 秒
     TimeSpan? requestTimeout = null,        // 默认 30 秒
     double? reconnectJitter = null);        // 默认 0.5
@@ -434,14 +455,17 @@ Awaitable Connect(
 - 一出错就抛出**底层的那个失败异常** — 会话在**第一次到达 `Ready` 之前不会重试**。首次连接中的任何失败
   （套接字关闭、bootstrap 抛异常、恢复订阅出错）都会在第一次尝试时进入 `Faulted` 终态，await 拿到的是原始
   异常（比如你的 `CallSystem("login", ...)` 抛的异常，或者
-  `InvalidOperationException("Connection closed: <reason>")`）。用同样的 URL / 凭据重试也没用，所以 SDK 不会去试。
+  `InvalidOperationException("Connection closed: <reason>")`）。SDK 不重试首次连接，要不要重试由应用决定，见
+  [首次连接失败](#首次连接失败)。
 - 在 `connectTimeout`（默认 30 秒）内没到 `Ready` 就抛 **`TimeoutException`** — 主要是给传输层卡住、又一直
   不报关闭 / 错误的情况兜底。`Message` 和 `InnerException` 带着最后一次捕获到的错误（如果有的话）。抛出前会
   `Close()` 会话，之后可以再次 `Connect(...)`。
 - 别的代码路径调用了 `Close()` 时，抛 **`OperationCanceledException`**。
+- `new` 出来的会话 `Dispose()` 之后再 `Connect`，抛 **`ObjectDisposedException`**。
 
 会话已经在运行时再调用 `Connect` 会抛异常 — 真要换个 URL 重连，先调 `Close()`。`Close()` 之后（或者进入
-`Faulted` 之后）可以再次 `Connect`，状态机会用一个全新的内核从头开始。
+`Faulted` 之后）可以再次 `Connect`，状态机会用一个全新的内核从头开始：`SetBootstrap` 装上的 bootstrap 不保留
+（在 `Connect` 里重新传），`MaxReconnectAttempts` 和 `QueueCallsWhileOffline` 两个属性保留。
 
 ### 默认值 — 什么时候该改
 
@@ -450,12 +474,19 @@ Awaitable Connect(
 - `reconnectJitter = 0.5` — 每次等待的时长是当前退避延迟的 [0.5, 1] 倍之间的一个随机值（一开始是 0.5～1 秒，
   到上限时是 15～30 秒）；退避延迟本身照样按上面翻倍。不然同一时刻掉线的客户端（服务器重启、网关摘掉一个节点）
   会在同一瞬间一起重连，一轮接一轮，每一轮都是一次建连风暴。传 `0` 就是精确的延迟。
-- `maxReconnectAttempts = 20` — **只管会话至少到达过一次 `Ready` 之后的重连**。按上面的指数退避，20 次大约
-  要在游戏里重试 4～8 分钟（不算抖动是 1+2+4+8+16+30 × 15 ≈ 481 秒）才放弃、进入 `Faulted`。维护窗口很长的话
-  传 `0`（不限次数），玩家开着应用，服务器恢复后就能连回来。**首次连接永远只试 1 次** — 凭据或 URL 可能就是
-  错的，重试没有意义。
-- `connectTimeout = 30s` — 只管**首次** `Connect`；`Ready` 之后的重连不受它限制。如果设了
-  `maxReconnectAttempts > 0`，考虑调大或者关掉它 — 否则哪个预算先用完就按哪个算。
+- `MaxReconnectAttempts = 20` — 是属性，跨 `Connect` 保留、随时可改（`Connect` 的同名参数给了就写进它）。
+  **只管会话至少到达过一次 `Ready` 之后的重连**。断线那一次也算一次失败，所以上限 N 是"断线后最多再重连
+  N − 1 次"；按上面的指数退避，20 次大约要在游戏里重试 4～8 分钟才放弃、进入 `Faulted`。维护窗口很长、或者是
+  不拦游戏的副连接，就设成 `0`（不限次数）。改上限**不清零**连续失败计数（`ConsecutiveFailures`）：计数已经
+  ≥ 新上限时，下一次失败就进 `Faulted`。由 [`CheckAlive`](#探活checkalive) 发起的立即重连不计数。**首次连接
+  永远只试 1 次**。
+- `connectTimeout = 30s` — 首次 `Connect` 的整体预算（到点 `Close()` 并抛 `TimeoutException`）。`Ready` 之后的
+  每一轮重连，连接 + bootstrap 也受它限制：到点计一次失败、照常退避重连。恢复订阅不设总时限（订阅是一个接一个
+  恢复的，订阅多、延迟高时本来就可能超过 30 秒），每个恢复请求受 `requestTimeout` 限制。
+- `requestTimeout = 30s` — 单次请求的无响应超时：发出去这么久没有任何回应，就认定连接不通、走断线重连。重连时
+  每个恢复订阅的请求也受它限制。传 `TimeSpan.Zero` 会关掉这些保护（[`CheckAlive`](#探活checkalive) 的总时长这时按 30 秒封顶）。
+- 这些计时按不受 `Time.timeScale` 影响的帧时间走（单帧最多算 1 秒）；主循环停下时（移动端切后台、WebGL 标签页在
+  后台）计时也停，回前台后接着计（所以回前台要调 [`CheckAlive`](#探活checkalive)）。
 
 ### 状态机
 
@@ -463,62 +494,237 @@ Awaitable Connect(
 
 | 状态                       | 含义                                                                                     |
 |--------------------------|----------------------------------------------------------------------------------------|
-| `Stopped`                | 初始状态，或者 `Close()` / `Dispose()` 之后。`Connect()` 让它往下走。                                |
+| `Stopped`                | 初始状态，或者 `Close()` / `Dispose()` 之后。`Connect()` 让它往下走（`new` 出来的会话 `Dispose()` 之后不能再用）。 |
 | `Connecting`             | WebSocket 握手中。                                                                         |
 | `Bootstrapping`          | 套接字已连上；你的 `bootstrap` 委托正在运行。                                                         |
 | `RestoringSubscriptions` | bootstrap 完成；正在重新发出每个还活着的 `WatchRow` / `WatchRange`。                                  |
-| `Ready`                  | 排队的调用已经发完；触发 `Ready` 事件。稳定状态。                                                         |
-| `Reconnecting`           | 短暂断线；等完当前的退避延迟（带抖动）后回到 `Connecting`。                                                  |
-| `Faulted`                | 终态 — 首次连接失败（总是终态）、`Ready` 之后重连次数用完（`maxReconnectAttempts`）、被顶号（`HeTuKickedException`，不会重试），或者其他终态 close 码比如请求被拒（`HeTuConnectionRejectedException`，不会重试）。`Faulted` 事件带着最后一个 `Exception`。 |
+| `Ready`                  | 稳定状态。进入时先按顺序发出排队的调用和订阅（`StateChanged(Ready)` 回调里发的调用排在它们后面）。                |
+| `Reconnecting`           | 短暂断线；等完当前的退避延迟（带抖动）后回到 `Connecting`。`CheckAlive` 会打断等待、立即重连。                          |
+| `Faulted`                | 终态 — 首次连接失败、`Ready` 之后重连次数用完、bootstrap 被永久拒绝、被顶号、其他终态 close 码。见 [Faulted 之后](#faulted-之后应用层恢复)。 |
 
-`Faulted` **事件**的范围比 `Faulted` **状态**大：每次尝试失败都会触发一次 — `Ready` 之前的失败触发一次后进入
-终态；`Ready` 之后的短暂断线每次重试都会触发。在回调里看 `session.State` 就能分清是终态还是短暂的（`Ready`
-之后重试期间状态停在 `Reconnecting`）。
+`Faulted` **事件**的范围比 `Faulted` **状态**大：每次尝试失败都会触发一次，而且是在 SDK 决定"重连还是终态"
+**之前**触发 — 回调里 `session.State` 还是失败前的状态，在里面调 `Connect` 会抛"已经在运行中"。**终态的信号是
+`StateChanged(Faulted)`**，应用层的恢复写在那里；想知道原因，就记下 `Faulted` 事件带的最后一个异常。
 
 被顶号是重试的例外：账号在别处登录时，服务器以 close 码 `4001` 关闭连接，会话直接进入 `Faulted`，异常为
 `HeTuKickedException`，不会重连 — 重连会重跑你的登录 `bootstrap`、把另一台设备顶掉，两边就会一直互相顶号。
-在 `Faulted` 回调里（或者 `await Connect` 外面）判断它，提示"账号已在别处登录"。其他终态 close 码（4000-4999，
-比如 `4002` 请求被拒）同样直接进入 `Faulted`，异常为 `HeTuConnectionRejectedException`：同样的请求重试也只会
-再被拒。可以提示"版本不匹配，请更新"之类。
+提示"账号已在别处登录"。其他终态 close 码（4000-4999，比如 `4002` 请求被拒）同样直接进入 `Faulted`，异常为
+`HeTuConnectionRejectedException`：同样的请求重试也只会再被拒。可以提示"版本不匹配，请更新"之类。
+
+### Faulted 之后：应用层恢复
+
+| 来源 | 例子 | 应用通常怎么做 |
+|---|---|---|
+| 被顶号（4001，`HeTuKickedException`） | 同一账号在别的设备登录 | 提示玩家，不重连 |
+| 其它终态码（4000-4999，`HeTuConnectionRejectedException`） | 客户端比服务器新 | 提示更新 |
+| `Ready` 之后 bootstrap 抛出永久性异常（见下） | 票据过期、登录被拒 | 换新凭据后重新 `Connect` |
+| 重连次数用尽 | 20 次的上限用完 | 主连接弹窗；副连接过一阵再 `Connect` |
+| 首次连接失败 | 服务器不可达 | 应用自己重试，见[首次连接失败](#首次连接失败) |
+
+进 `Faulted` 后，会话的所有订阅句柄都被 `Dispose`（`sub.IsDisposed` 为 true；R3 链收到 OnCompleted，普通事件
+收不到任何东西），排着队、还没发出的调用报 `HeTuNotReadyException`（`InnerException` 是这次失败的原因），之后的调用
+和订阅抛 `HeTuNotReadyException`。恢复的方式是重新 `Connect`（建一个新内核），再
+重建订阅。SDK 不把订阅带过 `Faulted`：重新登录的可能是另一个账号，旧订阅的条件（比如 owner = 旧 id）就不对了。
+
+**bootstrap 抛出的异常怎么算。** `Ready` 之后，bootstrap 在套接字还活着时抛出下面这些，按临时失败、照常退避重连；
+其余（`HeTuCallFailedException`、别的 `HeTuCallRejectedException`、你自己的异常）当成永久拒绝，直接 `Faulted`：
+
+- `OperationCanceledException` 及其子类
+- `TimeoutException`
+- `HeTuNotReadyException`、`CallOutcomeUnknownException`（比如 bootstrap 要先从另一个会话拿票据，那边断了）
+- `Code` 为 `RATE_LIMITED` 的 `HeTuCallRejectedException`（内置的 `@rate_limit` 限流）
+
+想让 SDK 重试就抛 `OperationCanceledException`：登录 System 返回"服务器忙"之类的临时失败时，转成它再抛。注意
+debug 与 release 的差别：登录 System 在服务端抛异常时，debug 模式回 `err` 帧（客户端抛
+`HeTuCallFailedException`，按永久拒绝），release 模式以 1011 断开连接（按断线重连）。
+
+**被放弃那一轮的 bootstrap。** 一轮重连超时、断线时，那一轮的 bootstrap 不会自己停下；每一轮拿到的又是同一个
+`HeTuClient`，它醒来后发的请求会落到当前这条连接上（比如重复登录、用上过期的票据）。bootstrap 开头取一次
+`BootstrapCancellation`，等完别的会话之后先检查它：
+
+```csharp
+bootstrap: async client =>
+{
+    var ct = social.BootstrapCancellation;   // 开头取一次，取到的是这一轮的
+    var ticket = await HeTuSessionClient.Instance.CallSystem("issue_social_ticket");
+    ct.ThrowIfCancellationRequested();       // 这一轮已经被放弃了，别在当前连接上登录
+    await client.CallSystem("login_with_ticket", ticket.To<string>());
+}
+```
+
+### 首次连接失败
+
+SDK 不重试首次连接：连接或 bootstrap 失败时会话进 `Faulted`（`HasBeenReady == false`），`await Connect` 抛出
+原始异常；`connectTimeout` 到点时会话被 `Close()`（`Stopped`），`await Connect` 抛 `TimeoutException`。需要重试
+的（比如对局里第一次连社交服、社交服暂时不可达）由应用自己循环 `Connect`，并且要**退避加抖动**，否则服务器恢复的
+那一刻所有客户端会一起连上来。被顶号、请求被拒这两种终态别重试。
+
+### 多条连接
+
+`new HeTuSessionClient(name)` 自带一条 `HeTuClient` 连接，连接、登录、重连、关闭都只管自己这条，和
+`HeTuSessionClient.Instance`、别的会话互不影响。`name` 只是个标签：这条连接的日志 tag 是
+`[HeTuClient:name]`，Inspector 事件也带上它。每个会话有自己的 URL、`authKey`、`bootstrap`、重连策略和事件；
+服务器用了[自定义管道层](advanced.md#自定义消息管道层)的，在 `Connect` 之前调 `session.SetupPipeline(...)`。
+
+例：先连大厅服当主连接（断线要拦游戏），进对局后主连接换成对局服，大厅连接只给社交功能用、不拦游戏：
+
+```csharp
+var lobby = new HeTuSessionClient("lobby");   // 挂在跨场景的对象上
+await lobby.Connect(lobbyUrl, lobbyAuthKey, bootstrap: LoginLobby);
+
+// 进对局：对局连接成了主连接
+await HeTuSessionClient.Instance.Connect(matchUrl, matchAuthKey, bootstrap: LoginMatch);
+lobby.MaxReconnectAttempts = 0;          // 不限次重连
+lobby.QueueCallsWhileOffline = false;    // 调用不排队：没连上当场抛 HeTuNotReadyException
+// 拦游戏的遮罩改为监听 HeTuSessionClient.Instance.StateChanged（应用自己的代码）
+
+// 回大厅：再设回去
+lobby.MaxReconnectAttempts = HeTuSessionClient.DefaultMaxReconnectAttempts;
+lobby.QueueCallsWhileOffline = true;
+```
+
+打开社交面板时显示 Loading、连上为止（订阅不受 `QueueCallsWhileOffline` 影响，始终排队）：
+
+```csharp
+CancellationTokenSource _cts;
+
+async void OnEnable()
+{
+    _cts = new CancellationTokenSource();
+    loading.SetActive(true);
+    _ = lobby.CheckAlive();   // 连接死了就立刻重连，不用等退避
+    try
+    {
+        // 查自己的 owner：OWNER 组件默认就能查，公开组件要声明 client_query="caller"
+        _friends = await lobby.WatchRange<Friend>("owner", selfId, selfId, 100,
+            cancellationToken: _cts.Token);   // 面板关了就撤回，不会把句柄交给关掉的面板
+    }
+    catch (OperationCanceledException)
+    {
+        return;
+    }
+    loading.SetActive(false);
+}
+
+void OnDisable()
+{
+    _cts.Cancel();
+    _friends?.Dispose();
+    _friends = null;
+}
+```
+
+还要知道的：
+
+- **Editor 窗口只看 `Instance`。** Inspector 和驿栈窗口只显示 `HeTuClient.Instance` 那条连接；主连接会切换的
+  项目，总有一个阶段看不到主连接的流量。别的会话可以在控制台里看收发：
+  `lobby.ConfigureInspector(true); lobby.AddInspectorDispatcher(new LoggerInspectorTraceDispatcher());`
+  （日志带连接名）。
+- **转发的成员。** `OnCallRejected`、`SystemLocalCallbacks`、Inspector 的方法、`SetupPipeline` 都转到这个会话
+  自己的连接。会话不公开它的 `HeTuClient`：bootstrap 里拿到的那个只用来调登录之类的请求，别存起来直接
+  `Close()` — 那样会话收不到断线。
+- **生命周期。** `new` 出来的会话在退出 Play 模式、应用退出时自动 `Dispose()`，除此之外没有任何东西会替你关：挂在
+  跨场景的对象上，登出时 `Dispose()`。设成不限次重连的会话忘了关，会一直在后台重连。`Instance` 在退出 Play 模式、
+  应用退出时自动 `Close()`；Editor 关了 Domain Reload 时，它的两个属性会带进下一次 Play。
+
+### 探活：`CheckAlive`
+
+回到前台时，连接常常是**半开**的：手机切后台期间 NAT 映射过期、或者换了网络，服务器的关闭信号送不到客户端，
+套接字看着还是 Open、会话还是 `Ready`，要等某个请求超时（30 秒）才发现；平时没有流量的连接（比如社交连接）可能
+一直半开到玩家打开面板。`CheckAlive()` 让会话尽快确认连接还活着，死了就立刻重连：
+
+| 会话状态 | 行为 | 返回 |
+|---|---|---|
+| `Ready` | 发探活；收到它的回复 → 活着；一整个窗口（默认 5 秒）一帧都没收到 → 判定已死，走断线流程（订阅挂起、重连后恢复） | `Alive` / `Connecting` |
+| `Reconnecting` | 立即开始一轮重连（每个退避周期最多一次，不计入重连上限） | `Connecting` |
+| 连接中 / 登录中 / 恢复订阅中 | 不做事（这一轮受 `connectTimeout` 等限制） | `Connecting` |
+| 不在运行 | 不做事 | `NotRunning` |
+
+```csharp
+void OnApplicationPause(bool paused)
+{
+    if (!paused)
+    {
+        _ = HeTuSessionClient.Instance.CheckAlive();
+        _ = lobby.CheckAlive();
+    }
+}
+```
+
+- 回前台时对每个会话调一次；打开依赖某个会话的功能时，对它调一次。SDK 不自己挂应用的生命周期。
+- 探活订阅一张自己没权限的核心表，服务器不需要任何配置，对旧版本服务器也成立；它会出现在 Inspector 里（一次对
+  `Connection` 的 `get`）。
+- 只认探活自己的回复：回前台时积压的旧帧不能证明连接还活着。窗口里收到了别的帧（积压的推送、排在前面的回复），
+  就再给一个窗口，总时长不超过 `requestTimeout`（为 0 时按 30 秒）。
+- 两次探活至少隔 2 秒，期间的调用合并成下一次；每个结果都来自调用之后才发出的探活。所以每帧都调也不会撞上服务器
+  的收包频率上限。
+- 服务器逐条处理同一连接的请求：探活前面排着一个执行超过窗口的慢 RPC 时会误判为已死（在途的调用报
+  `CallOutcomeUnknownException`，还要重跑一次登录）。有这类 RPC 的应用调 `CheckAlive(timeout)` 时传更大的窗口。
 
 ### `CallSystem` 的语义
 
 调用在断线那一刻处在*哪个阶段*，表现不同：
 
-- **还没发出（在 `Ready` 之前排队的）** — 一直等到会话 `Ready`，再按顺序发出。从任何地方发起都是安全的，包括
-  在 `Ready` 事件里面。
+- **还没发出（在 `Ready` 之前排队的）** — 默认一直等到会话 `Ready`，再按顺序发出。从任何地方发起都是安全的，包括
+  在 `StateChanged(Ready)` 回调里面。`QueueCallsWhileOffline = false` 时，离线（连接中 / 重连中）的调用当场抛
+  `HeTuNotReadyException`，保证没有发出去；`Bootstrapping` / `RestoringSubscriptions` 时连接已经通了，照样排队，
+  那一轮失败的话这些调用报 `HeTuNotReadyException`。会话进 `Faulted`、首次连接超时的时候，还在排队的调用（两种模式
+  都是）同样报 `HeTuNotReadyException`，`InnerException` 是原因；`Close()` 时报 `OperationCanceledException`。
 - **断线时正在路上的** — 以 `CallOutcomeUnknownException` 失败。会话**从不自动重试**这类调用，因为服务器可能
   已经执行了它的副作用。如果调用是幂等的，自己捕获后重试。
+- **会话不在运行时**（从没 `Connect` 过、`Close()` / `Faulted` 之后、`new` 出来的会话 `Dispose()` 之后），
+  `CallSystem` 和 `Watch*` 同步抛 `HeTuNotReadyException`（继承 `InvalidOperationException`，`State` 是当时的
+  会话状态）。同步抛：`_ = session.CallSystem(...)` 这种不 await 的写法也能在调用处看到错误。
 
 ```csharp
 try {
-    await session.CallSystem("buy", itemId);
+    await lobby.CallSystem("send_chat", text);
+} catch (HeTuNotReadyException) {
+    toast.Show("没连上，消息没有发出去");
 } catch (CallOutcomeUnknownException) {
-    // 服务器可能扣了玩家的钱，也可能没扣。每个调用自己决定怎么处理。
+    // 服务器可能已经执行了，也可能没有。每个调用自己决定怎么处理。
+    toast.Show("网络断了，消息可能已经发出");
 }
 ```
+
+这个保证是单向的：报 `HeTuNotReadyException` 的一定没发出去；反过来不成立 — 发进一个已经死掉、关闭信号还没到的
+连接的调用报 `CallOutcomeUnknownException`，`Close()` 时在途的调用报 `OperationCanceledException`，它们都可能已经
+生效。
+
+排队的调用撤不回来：`QueueCallsWhileOffline = true` 时，用户已经放弃的调用（比如面板早就关了）可能在几分钟、几小时
+后才执行，周期性的调用还会积压、重连时一次性发出，可能撞上服务器的收包频率上限（4002）。不拦游戏、不限次重连的
+会话建议设成 `false`。
 
 ### 订阅的存续
 
 `session.WatchRow<T>` / `session.WatchRange<T>` 返回的就是上面见过的 `RowSubscription<T>` /
-`IndexSubscription<T>`，会话额外填好三个钩子：
+`IndexSubscription<T>`，会话额外填好这些钩子：
 
 - **`sub.IsStale`** — 底层套接字断开期间为 `true`。`sub.Data` / `sub.Rows` 保留最后已知的值；会话再次
   `Ready` 之前不会有更新。
 - **`sub.OnResynced`** — 每次重连、快照刷新完之后触发一次。断线期间发生的插入 / 更新 / 删除会先经过正常的
   `OnInsert` / `OnUpdate` / `OnDelete` 事件（以及对应的 R3 流）重放一遍，所以你的回调看到的是一份干净的差异，
   而不只是一个"全部重新加载了"的信号。用它来清掉 UI 上的"数据过期"提示。
+- **`sub.IsDisposed`** — 你自己 `Dispose` 了，或者订阅已经失效（会话 `Close()` / `Faulted`，重连恢复时服务端不再
+  给这个订阅：行被删除了、`force: false` 的范围空了、整表超了上限或没了权限）时为 `true`。失效的句柄 `IsStale` 恒为 `false`，只看它看不出来。
 - **去重** — 用同样的参数调用两次 `WatchRow` / `WatchRange`，只发一个服务端订阅，但每个调用方都拿到**自己的**
   订阅对象；*每一个*都 `Dispose` 之后才会远程退订，重连时这个查询也只为它们恢复一次。
+- **取消等待** — `WatchRow` / `WatchRange` / `WatchTable` 最后一个参数是 `CancellationToken`：结果到达之前取消，
+  await 以 `OperationCanceledException` 结束，这次订阅从会话里撤回（还没发出的不再发，已发出的回复到了就退订），
+  晚到的句柄不会交给已经关掉的界面。典型传 `destroyCancellationToken`，或者面板自己的令牌（见
+  [多条连接](#多条连接)的例子）。
 
 `RowSubscription` 的恢复目标是**绑定到的那一行的 `ID`**，不是最初的索引 / 值：如果你调用的是
-`session.WatchRow<Player>("owner", userId)`，匹配到的行主键是 `42`，重连时就按 `id=42` 重新订阅。你离线期间
-不再满足原始条件的那一行**不会**被换掉 — 订阅会触发 `Update(null)`，并一直绑定在 `42` 上。
+`session.WatchRow<Player>("owner", userId)`，匹配到的行主键是 `42`，重连时就按 `id=42` 重新订阅。你离线期间那一行
+不再满足原始条件（比如 owner 改了）时**不会**换成别的行，订阅照旧绑定在 `42` 上；那一行被删除了的话，先推一次
+删除，然后句柄被 `Dispose`。范围 / 整表订阅恢复时服务端不再给（见上面 `IsDisposed`）也一样：先把现有的行逐个推成
+删除、清空 `Rows`，再 `Dispose` 句柄。
 
 ### 关闭
 
-`HeTuSessionClient.Instance.Close()`（或者 `Dispose()` — 两者是同一个）以 `OperationCanceledException` 取消
-正在进行的调用，释放它持有的每个订阅，并销毁套接字。单例本身还在 — 再调 `Connect(...)` 就能开始一个新会话。
+`HeTuSessionClient.Instance.Close()`（或者 `Dispose()` — 对 `Instance` 两者是同一个）以
+`OperationCanceledException` 取消正在进行的调用，释放它持有的每个订阅，并销毁套接字。单例本身还在 — 再调
+`Connect(...)` 就能开始一个新会话。退出 Play 模式、应用退出时 `Instance` 会自动 `Close()`。
 
 ```csharp
 async void Start() {
@@ -529,11 +735,14 @@ async void Start() {
 void OnDestroy() => HeTuSessionClient.Instance.Close();
 ```
 
+`new` 出来的会话：`Close()` 之后还能再 `Connect`；`Dispose()` 会连同它自己的连接一起释放，之后不能再用。见
+[多条连接](#多条连接)里的生命周期。
+
 ## Unity 版本说明
 
-- **Unity 6000+** — `Connect`、`CallSystem`、`WatchRow` 和 `WatchRange` 返回 `Awaitable<T>`。使用
-  `await Awaitable.WaitForSecondsAsync(...)` 进行延迟。
-- **Unity 2022.3** — 相同的 API 返回 `UniTask<T>`。通过设置向导安装 UniTask。使用
+- **Unity 6000+** — `Connect`、`CallSystem`、`WatchRow`、`WatchRange`、`WatchTable` 和 `CheckAlive` 返回
+  `Awaitable` / `Awaitable<T>`。使用 `await Awaitable.WaitForSecondsAsync(...)` 进行延迟。
+- **Unity 2022.3** — 相同的 API 返回 `UniTask` / `UniTask<T>`。通过设置向导安装 UniTask。使用
   `await UniTask.Delay(ms)` 进行延迟。
 
 两种代码路径编译在 `#if UNITY_6000_0_OR_NEWER` 后面，因此你的调用代码只需要选择一种延迟风格即可。

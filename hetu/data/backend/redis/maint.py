@@ -7,7 +7,6 @@
 
 import logging
 from collections.abc import Mapping
-from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any, cast, final, override
 
 import numpy as np
@@ -16,6 +15,7 @@ from redis.cluster import RedisCluster
 from ....common.helper import batched
 from ...component import BaseComponent
 from ..base import (
+    MaintenanceLock,
     RowFormat,
     TableMaintenance,
     member_row_id_,
@@ -27,12 +27,50 @@ from ..table import TableReference
 
 if TYPE_CHECKING:
     import redis
-    import redis.lock
     from redis.typing import EncodableT, FieldT
 
     from .client import RedisBackendClient
 
 logger = logging.getLogger("HeTu.root")
+
+
+@final
+class RedisMaintenanceLock(MaintenanceLock):
+    """Redis 后端的维护锁：SET NX PX 拿锁，续期、释放用比对 token 的脚本（同 redis-py 的 Lock）"""
+
+    # KEYS[1] 锁，ARGV[1] token，ARGV[2] 过期毫秒数
+    _RENEW_LUA = """
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("PEXPIRE", KEYS[1], ARGV[2])
+end
+return 0
+"""
+    # KEYS[1] 锁，ARGV[1] token
+    _RELEASE_LUA = """
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+end
+return 0
+"""
+
+    def __init__(
+        self, io: redis.Redis | RedisCluster, key: str, timeout: float
+    ) -> None:
+        super().__init__(key, timeout)
+        self.io = io
+
+    @override
+    def try_acquire_(self, token: bytes, timeout: float) -> bool:
+        return bool(self.io.set(self.key, token, nx=True, px=int(timeout * 1000)))
+
+    @override
+    def renew_(self, token: bytes, timeout: float) -> bool:
+        ms = int(timeout * 1000)
+        return bool(cast(int, self.io.eval(self._RENEW_LUA, 1, self.key, token, ms)))
+
+    @override
+    def release_(self, token: bytes) -> bool:
+        return bool(cast(int, self.io.eval(self._RELEASE_LUA, 1, self.key, token)))
 
 
 @final
@@ -45,6 +83,8 @@ class RedisTableMaintenance(TableMaintenance):
     """
 
     _lock_key = "maintenance:lock"
+    # 持有期间后台续期（见 MaintenanceLock），过期时间只决定持有的进程死了之后多久能被别人拿到
+    _lock_timeout = 60 * 5
     client: RedisBackendClient
 
     @staticmethod
@@ -131,13 +171,15 @@ class RedisTableMaintenance(TableMaintenance):
         )
 
     @override
-    def get_lock(self) -> AbstractContextManager:
+    def get_lock(self) -> RedisMaintenanceLock:
         """获得一个可以锁整个数据库的with锁"""
         return self.lock
 
     def __init__(self, master: RedisBackendClient):
         super().__init__(master)
-        self.lock: redis.lock.Lock = self.client.io.lock(self._lock_key, timeout=60 * 5)
+        self.lock = RedisMaintenanceLock(
+            self.client.io, self._lock_key, self._lock_timeout
+        )
 
     @override
     def do_create_table_(self, table_ref: TableReference) -> TableMaintenance.TableMeta:

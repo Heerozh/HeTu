@@ -39,7 +39,9 @@ import math
 import random
 import re
 import struct
+import threading
 import time
+import uuid
 import warnings
 from collections import deque
 from collections.abc import (
@@ -60,6 +62,7 @@ from typing import (
     ClassVar,
     Literal,
     NamedTuple,
+    Self,
     final,
     overload,
 )
@@ -910,6 +913,20 @@ class BackendClient:
         # assert not self.is_servant, "is_synced只能在master上调用"
         raise NotImplementedError
 
+    async def is_lag_free(self) -> bool:
+        """
+        经本连接读，能不能保证读到全部已提交的写入：只有本连接连的就是唯一的写入节点、而且
+        没有任何副本（单机部署、开发环境）时为 True。订阅初始化据此省掉等复制延迟预算的那
+        一个 interval。拿不准一律回 False（按可能落后处理），默认实现即如此。
+
+        Whether reads through this client are guaranteed to see every committed write:
+        True only when it is connected to the single write node and no replica exists
+        (single-instance deployments, development). Subscription initialization skips
+        the replication lag budget wait when it is True. Returns False whenever in
+        doubt, which is also the default.
+        """
+        return False
+
     # 类型注解部分
     @overload
     async def get(
@@ -1524,6 +1541,114 @@ class BackendClientFactory:
         return BackendClientFactory._registry[alias]
 
 
+class MaintenanceLock(AbstractContextManager):
+    """
+    锁整个库的维护锁（`TableMaintenance.get_lock` 返回的）：带过期时间的 SET NX，获取时阻塞轮询，
+    只释放自己拿到的。持有期间后台线程每 timeout/3 秒续期一次，迁移、重建索引持锁多久都不会过期；
+    持有的进程死了、不再续期，最多 timeout 秒后锁自己过期，别人才能拿到。
+
+    续期出错（比如暂时连不上）下一轮再试，过期之前还有两次机会；发现锁已经不是自己的（续期断了
+    超过 timeout 秒后过期、被别人拿走，或者被删掉），打 error 日志、不再续期，释放时报错。
+
+    后端实现 `try_acquire_` / `renew_` / `release_` 三个原语。
+
+    The database-wide maintenance lock returned by `TableMaintenance.get_lock`: SET NX with a
+    timeout, blocking acquire, released only by its owner. While it is held, a background
+    thread renews it every timeout/3 seconds, so long migrations and index rebuilds never
+    outlive it; if the holder dies, the lock expires within `timeout` seconds.
+    """
+
+    # 续期线程的名字（测试按它检查线程停没停）
+    RENEW_THREAD_NAME = "hetu-maintenance-lock"
+
+    def __init__(self, key: str, timeout: float, sleep: float = 0.1):
+        self.key = key
+        self.timeout = timeout
+        """过期秒数：持有的进程死了、不再续期之后，最多过多久别人能拿到"""
+        self.sleep = sleep
+        """拿不到锁时每隔多少秒再试"""
+        self.lost = False
+        """本次持有期间，续期发现锁已经不是自己的了"""
+        self._token: bytes | None = None
+        self._stop: threading.Event | None = None
+        self._renewer: threading.Thread | None = None
+
+    def try_acquire_(self, token: bytes, timeout: float) -> bool:
+        """内部方法，后端实现：`SET key token NX`，timeout 秒后过期，返回拿没拿到"""
+        raise NotImplementedError
+
+    def renew_(self, token: bytes, timeout: float) -> bool:
+        """内部方法，后端实现：值还是 token（且没过期）才把过期时间刷成 timeout 秒后，返回刷没刷"""
+        raise NotImplementedError
+
+    def release_(self, token: bytes) -> bool:
+        """内部方法，后端实现：值还是 token（且没过期）才删，返回删没删"""
+        raise NotImplementedError
+
+    def __enter__(self) -> Self:
+        assert self._token is None, "维护锁不可重入"
+        token = uuid.uuid4().hex.encode()
+        timeout = self.timeout
+        while not self.try_acquire_(token, timeout):
+            time.sleep(self.sleep)
+        self._token = token
+        self.lost = False
+        self._stop = threading.Event()
+        self._renewer = threading.Thread(
+            target=self._renew_forever,
+            args=(token, timeout, self._stop),
+            name=self.RENEW_THREAD_NAME,
+            daemon=True,
+        )
+        self._renewer.start()
+        return self
+
+    def _renew_forever(
+        self, token: bytes, timeout: float, stop: threading.Event
+    ) -> None:
+        """续期线程：每 timeout/3 秒续期一次，直到释放时 stop 被置位，或者发现锁已经不是自己的"""
+        while not stop.wait(timeout / 3):
+            try:
+                renewed = self.renew_(token, timeout)
+            except Exception as e:  # noqa: BLE001  连不上之类：下一轮再试，过期前还有两次机会
+                logger.warning(
+                    _("⚠️ [💾TABLE_MAINT] 维护锁 {key} 续期失败，将重试：{err}").format(
+                        key=self.key, err=f"{type(e).__name__}:{e}"
+                    )
+                )
+                continue
+            if renewed:
+                continue
+            # 等这次续期的时候已经释放了（只在释放时 join 超时才会发生）
+            if stop.is_set():
+                return
+            self.lost = True
+            logger.error(
+                _(
+                    "❌ [💾TABLE_MAINT] 维护锁 {key} 已经不是本进程的了（续期断了超过 "
+                    "{timeout} 秒后过期、被别人拿走，或者被删掉），不再续期。正在做的迁移、"
+                    "重建索引可能和别的进程同时在写库"
+                ).format(key=self.key, timeout=timeout)
+            )
+            return
+
+    def __exit__(self, *exc_info: object) -> None:
+        token, stop, renewer = self._token, self._stop, self._renewer
+        assert token is not None and stop is not None and renewer is not None
+        self._token = self._stop = self._renewer = None
+        # 先停续期、再释放。续期卡在连接上的话不死等：续期和释放都要比对 token，释放之后才到的
+        # 续期什么也不会做
+        stop.set()
+        renewer.join(self.timeout)
+        if not self.release_(token):
+            raise RuntimeError(
+                _(
+                    "维护锁已经不是本进程的了，无法释放：{key}（续期断了超过 {timeout} 秒后"
+                    "过期、被别人拿走，或者被删掉）"
+                ).format(key=self.key, timeout=self.timeout)
+            )
+
+
 class TableMaintenance:
     """
     组件表维护类，继承此类实现具体的维护逻辑。
@@ -1586,8 +1711,11 @@ class TableMaintenance:
         """内部方法，把组件类或组件名统一成组件名"""
         return comp if isinstance(comp, str) else comp.name_
 
-    def get_lock(self) -> AbstractContextManager:
-        """获得一个可以锁整个数据库的with锁，在获得锁之前堵塞，获得锁之后可以安全的进行表结构变更等操作，操作完成后释放锁"""
+    def get_lock(self) -> MaintenanceLock:
+        """
+        获得一个可以锁整个数据库的with锁，在获得锁之前堵塞，获得锁之后可以安全的进行表结构变更等操作，
+        操作完成后释放锁。持有期间自动续期，操作多久都不会过期，见 `MaintenanceLock`
+        """
         raise NotImplementedError
 
     def do_create_table_(self, table_ref: TableReference) -> TableMeta:

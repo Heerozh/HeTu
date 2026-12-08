@@ -17,6 +17,7 @@ define_component = data.define_component
 define_route = webext.define_route
 on_server_setup = webext.on_server_setup
 elevate = endpoint.elevate
+poke = endpoint.poke
 ResponseToClient = endpoint.ResponseToClient
 EndpointContext = endpoint.Context
 guard = endpoint.guard
@@ -50,6 +51,7 @@ __all__ = [  # noqa: RUF022 按用途分组
     "on_server_setup",
     # ===
     "elevate",
+    "poke",
     "ResponseToClient",
     "guard",
     "rate_limit",

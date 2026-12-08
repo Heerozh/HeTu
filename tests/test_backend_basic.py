@@ -5,6 +5,7 @@
 #  @email: heeroz@gmail.com
 #  """
 
+import asyncio
 import pytest
 import numpy as np
 import threading
@@ -164,3 +165,114 @@ async def test_get_lock_blocks_until_release(auto_backend):
     assert not errors, f"线程执行出现异常: {errors!r}"
     assert waiter_done.is_set()
     assert elapsed["seconds"] >= 0.15
+
+
+async def test_get_lock_renews_while_held(auto_backend):
+    """
+    迁移、重建索引持锁的时间超过维护锁的过期时间：持有期间后台续期，锁一直是自己的，别的进程拿
+    不到，释放时不报错。不续期的话，大表迁移 / 重建跑过 5 分钟锁就过期了，别人能拿到，释放时报错
+    """
+    backend = auto_backend("lock_renew")
+    holder = backend.get_table_maintenance().get_lock()
+    holder.timeout = 1.0
+    acquired = threading.Event()
+    errors: list[BaseException] = []
+
+    def waiter():
+        try:
+            with backend.get_table_maintenance().get_lock():
+                acquired.set()
+        except BaseException as exc:  # noqa: BLE001  线程里的任何错误都带回主线程报告
+            errors.append(exc)
+
+    with holder:
+        t_waiter = threading.Thread(target=waiter, daemon=True)
+        t_waiter.start()
+        await asyncio.sleep(2.5)  # 持锁时间是过期时间的 2.5 倍
+        assert not acquired.is_set(), "持锁期间锁过期了，别的进程拿到了锁"
+    t_waiter.join(timeout=3.0)
+    assert not errors, f"线程执行出现异常: {errors!r}"
+    assert acquired.is_set()
+    # 释放之后续期线程都停了
+    assert not [t for t in threading.enumerate() if t.name == holder.RENEW_THREAD_NAME]
+
+
+async def test_get_lock_expires_when_holder_stops_renewing(auto_backend, monkeypatch):
+    """持有的进程死了、不再续期：过期后别人能拿到；原持有者释放时报错，也不会删掉别人的锁"""
+    backend = auto_backend("lock_expire")
+    stuck = backend.get_table_maintenance().get_lock()
+    stuck.timeout = 0.3
+    # 续期什么也不做，等同于持有的进程已经死了
+    monkeypatch.setattr(stuck, "renew_", lambda token, timeout: True)
+    stuck.__enter__()
+    await asyncio.sleep(0.5)
+    # 别人拿到了锁；原持有者释放失败，退出 with 时别人照常释放（锁没被误删）
+    with (
+        backend.get_table_maintenance().get_lock(),
+        pytest.raises(RuntimeError, match="无法释放"),
+    ):
+        stuck.__exit__(None, None, None)
+
+
+def test_maintenance_lock_renew_failures(caplog):
+    """
+    续期出错（比如暂时连不上）下一轮再试，锁还是自己的；续期发现锁已经不是自己的，打 error、
+    不再续期，释放时报错
+    """
+    import logging
+
+    from hetu.data.backend.base import MaintenanceLock
+
+    class FakeLock(MaintenanceLock):
+        """锁的状态放在内存里，不会自己过期"""
+
+        def __init__(self):
+            super().__init__("fake:lock", timeout=0.3)
+            self.owner: bytes | None = None
+            self.renews = 0
+            self.fail_renews = 0
+
+        def try_acquire_(self, token, timeout):
+            if self.owner is not None:
+                return False
+            self.owner = token
+            return True
+
+        def renew_(self, token, timeout):
+            self.renews += 1
+            if self.fail_renews:
+                self.fail_renews -= 1
+                raise ConnectionError("连不上")
+            return self.owner == token
+
+        def release_(self, token):
+            if self.owner != token:
+                return False
+            self.owner = None
+            return True
+
+    def wait_until(cond):
+        deadline = time.monotonic() + 5.0
+        while not cond():
+            assert time.monotonic() < deadline, "等待超时"
+            time.sleep(0.01)
+
+    caplog.set_level(logging.WARNING, logger="HeTu.root")
+    lock = FakeLock()
+    lock.fail_renews = 2
+    with lock:
+        wait_until(lambda: lock.renews >= 3)  # 前两次出错，第三次续上
+        assert not lock.lost
+    assert lock.owner is None
+    assert "续期失败，将重试" in caplog.text
+
+    renews_when_lost = None
+    with pytest.raises(RuntimeError, match="无法释放"), lock:
+        lock.owner = b"someone else"  # 锁被别人拿走了
+        wait_until(lambda: lock.lost)
+        renews_when_lost = lock.renews
+        time.sleep(0.3)
+    # 断言放在 with 外面：写在里面的话，失败会被释放时的 RuntimeError 盖掉
+    assert lock.lost
+    assert lock.renews == renews_when_lost, "发现锁丢了之后还在续期"
+    assert "已经不是本进程的了" in caplog.text

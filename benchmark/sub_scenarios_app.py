@@ -53,7 +53,8 @@ class ChatMessage(hetu.BaseComponent):
     name: str = hetu.property_field("", dtype="U32")
     text: str = hetu.property_field("", dtype="U256")
     kind: str = hetu.property_field("chat", dtype="U16")
-    created_at_ms: np.int64 = hetu.property_field(0, index=True)
+    # 客户端按它取最新的消息（id 不能做区间查询）
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
     ts: np.float64 = hetu.property_field(0)
 
 

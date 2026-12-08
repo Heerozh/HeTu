@@ -34,10 +34,11 @@ row-level security. Authoritative source: https://github.com/Heerozh/HeTu
 ## Client SDK
 
 - [Unity Client SDK](https://raw.githubusercontent.com/Heerozh/HeTu/main/docs/en/unity-client.md): UPM 安装（`cn.hetudb.clientsdk`）、`HeTuClient.Instance`、`CallSystem` RPC（`CallSystemAwaitPush` 等调用引起的订阅推送到了才返回）、`Get` / `Range` 订阅、两种数据更新模式（事件回调与 R3 Reactive）、生命周期绑定、WebGL 支持
+- [Python Client SDK](https://raw.githubusercontent.com/Heerozh/HeTu/main/docs/en/python-client.md): `hetudb-client`（`ClientSDK/python`，导入名 `hetu_client`）：asyncio + aiohttp，一个进程开多条连接，给压测机器人、工具脚本和测试用；`connect`、`call_system` / `call_system_await_push`、`watch_row` / `watch_range` / `watch_table`、关闭码与异常、`Observer` 压测钩子；共用 `ClientSession` 要 `TCPConnector(limit=0)`
 
 ## Advanced
 
-- [Advanced](https://raw.githubusercontent.com/Heerozh/HeTu/main/docs/en/advanced.md): 项目进入真实阶段后会用到的特性——`System` copies（vertical sharding via tag suffixes）、FutureCalls（定时 / 周期 System 调用）、`call_lock`（幂等 System）、`on_disconnect` 生命周期 hook、binlog 式同步（`commit_seq` 消费方写法；库外 / headless 消费方用 `servant_seq_read` 确认缺口、`servant_seq_head` 读发到第几号、裁剪只删落盘游标之前的行）、Raw Endpoints（无事务 RPC）、custom pipeline layers、自定义 HTTP 端点（`define_route` / `on_server_setup`，aiohttp handler）、用于 range query 的 NumPy patterns、`hetu.headless`（非服务器进程直接读写组件表）
+- [Advanced](https://raw.githubusercontent.com/Heerozh/HeTu/main/docs/en/advanced.md): 项目进入真实阶段后会用到的特性——`System` copies（vertical sharding via tag suffixes）、FutureCalls（定时 / 周期 System 调用）、`call_lock`（幂等 System）、`on_disconnect` / `on_poke` 生命周期 hook（`hetu.poke` 让别人的连接刷新 `user_data`）、binlog 式同步（`commit_seq` 消费方写法；库外 / headless 消费方用 `servant_seq_read` 确认缺口、`servant_seq_head` 读发到第几号、裁剪只删落盘游标之前的行）、Raw Endpoints（无事务 RPC）、custom pipeline layers、自定义 HTTP 端点（`define_route` / `on_server_setup`，aiohttp handler）、用于 range query 的 NumPy patterns、`hetu.headless`（非服务器进程直接读写组件表）
 
 ## Operations & Deployment
 

@@ -128,6 +128,72 @@ namespace Tests.HeTu
                 $"HandleConnectionClosed 订阅数应恒为 1,实际 {count}");
         }
 
+        /// <summary>
+        ///     回归：会话因服务器断开进 Faulted，在 StateChanged(Faulted) 回调里同步 Connect，新连接要能
+        ///     连上。修复前 HeTuClient 挂在 OnClosed 上的清理排在会话的处理之后，执行时把回调里刚建的
+        ///     新 socket 关掉、取消新连接。
+        ///     <para>
+        ///         要测试服是 release 模式（默认）：调不存在的 System 时服务器以 4002 断开。debug 模式下
+        ///         服务器回 err、不断开，测不到这条路径，用例标成 Ignore。
+        ///     </para>
+        /// </summary>
+        [UnityTest]
+        [Timeout(30000)]
+        public IEnumerator TestSyncReconnectInsideFaultedCallback()
+        {
+            // 4002 断开时 SDK 会打一条 Error 日志
+            LogAssert.ignoreFailingMessages = true;
+            yield return RunTask(SyncReconnectInsideFaultedCallbackAsync());
+        }
+
+        private static async Task SyncReconnectInsideFaultedCallbackAsync()
+        {
+            using var session = new HeTuSessionClient("sync-reconnect");
+            await session.Connect(Url, AuthKey);
+
+            Exception reconnectFailure = null;
+            var retried = false;
+            session.StateChanged += state =>
+            {
+                if (state != HeTuSessionState.Faulted || retried)
+                    return;
+                retried = true;
+                Reconnect(); // 同步发起：Connect 在回调里当场建新 socket
+            };
+
+            async void Reconnect()
+            {
+                try
+                {
+                    await session.Connect(Url, AuthKey);
+                }
+                catch (Exception ex)
+                {
+                    reconnectFailure = ex;
+                }
+            }
+
+            // 调服务器上不存在的 System：release 模式下服务器以 4002 断开，会话进 Faulted
+            try
+            {
+                await session.CallSystem("no_such_system_for_sync_reconnect");
+            }
+            catch (Exception)
+            {
+                // 结果未知 / err 都行，看的是之后的重连
+            }
+
+            var deadline = Time.realtimeSinceStartup + 10f;
+            while (session.State != HeTuSessionState.Ready && reconnectFailure == null &&
+                   Time.realtimeSinceStartup < deadline)
+                await Settle();
+
+            if (!retried)
+                Assert.Ignore("测试服是 debug 模式：调不存在的 System 回 err、不断开，测不到这条路径");
+            Assert.IsNull(reconnectFailure, $"回调里同步发起的重连失败了：{reconnectFailure}");
+            Assert.AreEqual(HeTuSessionState.Ready, session.State, "回调里同步发起的重连要能连上");
+        }
+
 #if UNITY_6000_0_OR_NEWER
         private static async Awaitable Settle() =>
             await Awaitable.WaitForSecondsAsync(0.2f);

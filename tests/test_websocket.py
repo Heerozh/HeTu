@@ -333,9 +333,9 @@ def test_websocket_kick_connect(test_server):
         await client2.send(["rpc", "add_rls_comp_value", 2])
         await client2.recv()
 
-        # client2 顶掉了 client1：服务器收到 client1 那行 Connection 的变更通知后会
-        # 主动断开它，不用等 client1 再调一次 system。留点时间给通知（SQL hub 轮询 0.1s）
-        await asyncio.sleep(0.5)
+        # client2 顶掉了 client1：服务器收到顶号通知后，隔约一个复制延迟预算在副本上核实了就主动断开
+        # client1，不用等它再调一次 system。副本落后时要多等几档，等到连接真的关掉
+        await asyncio.wait_for(client1.wait_closed(), 5)
 
         # 测试踢出成功
         with pytest.raises(ConnectionClosedError):
@@ -364,7 +364,8 @@ def test_websocket_kick_without_rpc_after_login(test_server):
         await client2.send(["rpc", "login", 1])
         await client2.recv()
 
-        # client1 没有任何后续调用，只能靠 owner 索引值频道的通知把它断开
+        # client1 没有任何后续调用，只能靠后台的顶号核查把它断开（登录后那组，或者 owner 索引值频道的通知起的
+        # 那组；只靠通知的情况见 test_ws_serve 的 test_kick_after_post_login_rechecks_found_by_notification）
         with pytest.raises((ConnectionClosedError, ConnectionClosedOK)) as exc_info:
             async with asyncio.timeout(3):
                 await client1.recv()
@@ -733,11 +734,9 @@ def test_websocket_kicked_unnoticed_disconnect_system_not_as_user(
 
 
 def test_call_flooding_lv1_normal(test_server):
-    # 测试CLIENT_SEND_LIMITS配置
-    # CLIENT_SEND_LIMITS:
-    # - [ 10, 1 ]  <---测试该层
-    # - [ 27, 5 ]
-    # 登录后默认CLIENT_SEND_LIMITS值乘10,所以是100次/秒
+    # CLIENT_SEND_LIMITS 的每档 [n, t] 是令牌桶：最多连发 n 条、每秒补回 n/t 条。第一档 [10, 1] 登录后
+    # 乘 10 是 [100, 1]：第一条（login）用掉未登录时 10 个里的 1 个，登录后还剩 99 个，连着 100 次调用不超限。
+    # 多档的组合用假时钟测，见 test_endpoint_connection.py、test_flood_limits.py
     async def normal_routine(connect):
         client1 = await connect()
         for i in range(100):
@@ -747,53 +746,26 @@ def test_call_flooding_lv1_normal(test_server):
     test_server.websocket("/hetu/pytest_1", mimic=normal_routine)
 
 
-def test_call_flooding_lv1_flooding(test_server):
-    # 原来 Sanic 的测试客户端在同一个测试里起两次服会撞端口（Address already in use），所以分成了
-    # 2个测试
+def test_call_flooding_burst(test_server):
+    # 登录后一口气发 1000 条：第一档最多连发 100 条，处理期间补回的（每秒 100 个）也远不到 1000 条。
+    # 不按"第 101 条"卡边界：服务器边处理边补回令牌，按条数卡边界会不稳
     close = None
 
     async def flooding_routine(connect):
         nonlocal close
         client1 = await connect()
+        await client1.send(["rpc", "login", 1])
+        await client1.recv()
         with pytest.raises(ConnectionClosedError) as exc_info:
-            for i in range(101):
+            for _ in range(1000):
                 await client1.send(["rpc", "login", 1])
+            while True:
                 await client1.recv()
         close = exc_info.value.rcvd
 
     test_server.websocket("/hetu/pytest_1", mimic=flooding_routine)
     # 超出接收频率上限算客户端越界：带 4002 断开，客户端别重连
     assert close is not None and close.code == connection.CLOSE_REJECTED, close
-
-
-def test_call_flooding_lv2_normal(test_server):
-    # 测试CLIENT_SEND_LIMITS配置
-    # CLIENT_SEND_LIMITS:
-    # - [ 10, 1 ]
-    # - [ 27, 5 ]  <---测试该层
-    # 登录后默认CLIENT_SEND_LIMITS值乘10,所以是270次/秒
-    async def normal_routine_lv2(connect):
-        client1 = await connect()
-        for i in range(270):
-            await client1.send(["rpc", "login", 1])
-            await client1.recv()
-            if i == 99:
-                await asyncio.sleep(1)
-
-    test_server.websocket("/hetu/pytest_1", mimic=normal_routine_lv2)
-
-
-def test_call_flooding_lv2_flooding(test_server):
-    async def flooding_routine_lv2(connect):
-        client1 = await connect()
-        with pytest.raises(ConnectionClosedError):
-            for i in range(271):
-                await client1.send(["rpc", "login", 1])
-                await client1.recv()
-                if i == 99:
-                    await asyncio.sleep(1)
-
-    test_server.websocket("/hetu/pytest_1", mimic=flooding_routine_lv2)
 
 
 @pytest.mark.timeout(20)
@@ -1168,6 +1140,36 @@ async def test_send_loop_drained_flushes_pushes_then_goes_away(monkeypatch):
     assert ws.frames == [["rsp", "ok"], ["updt", "sub_1", {"1": {"v": 1}}], ["sync", 7]]
     assert ws.failed == [(connection.CLOSE_GOING_AWAY, "")]
     assert counted == [1]
+
+
+async def test_send_loop_counts_frames_in_stats(monkeypatch):
+    """周期统计：updt 推送与其余帧（回复、sync）分开数帧数和编码之后的字节数"""
+    import json
+
+    from hetu.common.stats import STATS
+    from hetu.server.receiver import PUSH_DRAINED
+    from hetu.server.websocket import PushQueue, send_loop
+
+    monkeypatch.setattr(websocket_server, "PUSH_MAX_HOLD", 60)
+    ws = _FakeSendWs()
+    outbox = _FakeOutbox({"sub_1": {"1": {"v": 1}}}, synced=[7])
+    queue = PushQueue(8)
+    queue.put_nowait(["rsp", "ok"])
+    queue.put_nowait(PUSH_DRAINED)
+    STATS.drain()
+    await asyncio.wait_for(
+        send_loop(
+            cast(Any, ws),
+            cast(Any, outbox),
+            queue,
+            pack=lambda reply: json.dumps(reply).encode(),
+            flooded=lambda: False,
+        ),
+        2,
+    )
+    rsp, updt, sync = ws.frames
+    assert STATS.push == [1, len(updt)]
+    assert STATS.reply == [2, len(rsp) + len(sync)]
 
 
 async def test_send_loop_drained_takes_pushes_and_syncs_together():
@@ -1847,21 +1849,16 @@ def test_websocket_motd(test_server):
 
 
 @pytest.mark.timeout(20)
-def test_websocket_setup_failure_deletes_connection_row(
-    monkeypatch, test_server, ws_redis_url
-):
-    """initialize() 落库之后初始化再出错（这里让订阅管理器构造失败）：连接断开，
-    且本连接那行 Connection 必须被删掉，不能永远留在库里（匿名连接数按 IP 计数）"""
-    import redis
+def test_websocket_setup_failure_closes_connection(monkeypatch, test_server):
+    """初始化出错（这里让订阅管理器构造失败）：连接断开。这时还没登录，没有 Connection 行要清（行在登录时才插入，
+    设计稿 2026-11-29-lazy-connection-row §3.1；没登录的连接不碰库见 test_ws_serve 的
+    test_anonymous_connection_touches_no_backend）"""
 
     class BrokenBroker:
         def __init__(self, *args, **kwargs):
             raise RuntimeError("broker boom")
 
     monkeypatch.setattr(websocket_server, "SubscriptionBroker", BrokenBroker)
-    r = redis.Redis.from_url(ws_redis_url)
-    pattern = "pytest_1:Connection:*:id:*"
-    before = len(r.keys(pattern))
 
     async def routine(connect):
         client1 = (
@@ -1869,13 +1866,6 @@ def test_websocket_setup_failure_deletes_connection_row(
         )  # 握手在 initialize 之前，能成功；之后服务端初始化失败
         with pytest.raises((ConnectionClosedError, ConnectionClosedOK)):
             await client1.recv()
-        for _ in range(50):  # 等 finally 里的 terminate() 跑完
-            if len(r.keys(pattern)) == before:
-                break
-            await asyncio.sleep(0.05)
-        assert len(r.keys(pattern)) == before, (
-            "初始化失败的连接把 Connection 行留在库里了"
-        )
 
     test_server.websocket("/hetu/pytest_1", mimic=routine)
 
@@ -2046,9 +2036,13 @@ def test_websocket_streaming_close_mid_fragment(test_server):
         # Redis 整个 session 共用、不清库，前面的用例可能留下行：只看本连接带来的变化
         before = await count_rows()
         client = await connect()
-        # 确认初始化完成，然后停在下一条消息的分片中间。
-        await client.send(["rpc", "echo_response", ["ready"]])
-        assert await client.recv() == ["rsp", ["ready"]]
+        # 登录（行在登录时才插入），然后停在下一条消息的分片中间。
+        await client.send(["rpc", "login", 199981])
+        assert await client.recv() == ["rsp", {"id": 199981}]
+        for _ in range(100):  # 副本上看得到这一行
+            if await count_rows() == before + 1:
+                break
+            await asyncio.sleep(0.02)
         assert await count_rows() == before + 1
         await client.write_frame(False, Opcode.BINARY, b"incomplete")
         await client.close()
@@ -2144,41 +2138,30 @@ def test_websocket_handshake_timeout_closes_with_rejected(monkeypatch, test_serv
 
 
 @pytest.mark.timeout(30)
-def test_websocket_disconnect_during_initialize_deletes_connection_row(
-    monkeypatch, test_server, ws_redis_url
+def test_websocket_disconnect_right_after_login_deletes_connection_row(
+    test_server, ws_redis_url
 ):
     """
-    客户端握手完立刻断开，服务端还在 initialize 里（Connection 行已经提交、在等副本同步）：拆连接
-    照样要删掉这一行。以前 initialize 在拆连接的 try 外面、行 id 也是返回之后
-    才记下，这一行就永远留在库里
+    客户端发完登录就断开，服务端的登录可能已经提交、也可能还在途中（行在登录时才插入）：拆连接照样要删掉这一行，
+    不能留在库里。行刚提交时副本上可能还没有，删行读不到会按复制延迟预算退避重试（设计稿
+    2026-11-29-lazy-connection-row §3.4）。走到哪条路是随机的，这里只是端到端的冒烟；提交途中被取消的两种结果
+    分别由 test_ws_serve 的 test_cancel_during_login_commit_cleans_up 钉住
     """
     import redis
 
-    from hetu.data.backend import Backend
-
-    entered = asyncio.Event()
-    wait_for_synced = Backend.wait_for_synced
-
-    async def slow_once(self):
-        if not entered.is_set():
-            entered.set()
-            await asyncio.sleep(1)  # 客户端趁这时断开
-        await wait_for_synced(self)
-
-    monkeypatch.setattr(Backend, "wait_for_synced", slow_once)
     r = redis.Redis.from_url(ws_redis_url)
     pattern = "pytest_1:Connection:*:id:*"
     before = len(r.keys(pattern))
 
     async def routine(connect):
         client = await connect()
-        await asyncio.wait_for(entered.wait(), 5)
+        await client.send(["rpc", "login", 199982])
         client.transport.abort()
         await _wait_server_connections(test_server.runtime, 0)
 
     test_server.websocket("/hetu/pytest_1", mimic=routine)
     assert len(r.keys(pattern)) == before, (
-        "初始化途中断开的连接把 Connection 行留在库里了"
+        "登录之后马上断开的连接把 Connection 行留在库里了"
     )
 
 
@@ -2201,3 +2184,43 @@ def test_no_access_log(test_server, caplog):
     assert response.status == 200
     access = [r for r in caplog.records if r.name == "aiohttp.access"]
     assert access == []
+
+
+@pytest.mark.timeout(20)
+def test_websocket_disallowed_query_replies_none(test_server):
+    """
+    客户端查询白名单：没开放的查法回 None（get 回 None 行，range 回空列表），连接不断开，之后的
+    消息照常处理。IndexComp2 的 name、owner 都没声明 client_query，查的行是存在的（没有白名单就
+    会查到）；id 不能做区间查询
+    """
+    replies = []
+
+    async def routine(connect):
+        client = await connect()
+        await client.send(["rpc", "login", 7302])
+        await client.recv()
+        await client.send(["rpc", "create_row", 7302, 1.0, "7302"])
+        await client.recv()
+        await client.send(["rpc", "set_public_name", 7301, "A"])
+        await client.recv()
+        for frame in (
+            ["sub", "IndexComp2", "get", "name", "User_7302"],
+            ["sub", "IndexComp2", "range", "owner", 7302, None, 10],
+            ["sub", "IndexComp2", "range", "owner", 0, 2**31, 10],
+            ["sub", "PublicNames", "range", "id", 0, 2**63 - 1, 10],
+            ["sub", "PublicNames", "get", "owner", 7301],
+        ):
+            await client.send(frame)
+            replies.append(await client.recv())
+        await client.send(["rpc", "echo_response", ["still open"]])
+        replies.append(await client.recv())
+
+    test_server.websocket("/hetu/pytest_1", mimic=routine)
+    assert replies[:4] == [
+        ["sub", None, None],
+        ["sub", None, []],
+        ["sub", None, []],
+        ["sub", None, []],
+    ]
+    assert replies[4][0] == "sub" and replies[4][1] and replies[4][2]["name"] == "A"
+    assert replies[5] == ["rsp", ["still open"]]

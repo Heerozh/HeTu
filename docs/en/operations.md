@@ -102,14 +102,41 @@ population while staying consistent.
   that row changes again — which is why subscription pushes are only guaranteed
   to be up to date in about 99% of cases. Monitor replica replication lag (e.g.
   the "sync delay" metric in your cloud console) and keep it well below 100 ms.
+  The initial full read of a table subscription waits one such interval as well
+  (whole tables are not re-read afterwards), so the first connection in a worker
+  to subscribe a table gets its reply about 100 ms later; later ones in the same
+  worker get the shared snapshot at once. When the read endpoint is a master
+  with no replica at all (`INFO replication` reports `role:master` and
+  `connected_slaves:0`, i.e. a single-instance deployment) there is no
+  replication lag and this wait is skipped. A read/write-splitting proxy must
+  forward INFO to the master; one that answers as a replica-less master while
+  routing reads to replicas would be misjudged.
+  Connection bookkeeping follows the same budget and only reads replicas, never
+  the master (behind a proxy, a read sent to the master may be served by a
+  replica too): the server closes a kicked connection only once it sees, on a
+  replica, that the connection's row has been marked — about one budget after
+  the notification, then again after 5 and 25 budgets if it did not see it yet;
+  a login rejected with `kick_logged_in=False` is re-read once after a budget;
+  deleting the row at disconnect retries with backoff while it is not visible.
+  With lag above the budget, kicked connections are noticed later and a login
+  may occasionally be rejected once, but a player who just logged in is never
+  mistaken for a kicked one.
 - Every logged-in connection also subscribes to the `Connection` table's
   `owner == this user` index-value channel, so when it gets kicked the server
-  closes it proactively and the RPC path no longer reads the row on every
-  call; if a notification is lost, `CONNECTION_ALIVE_RECHECK_INTERVAL`
+  checks and closes it proactively, and the RPC path no longer reads the row on
+  every call; if a notification is lost, `CONNECTION_ALIVE_RECHECK_INTERVAL`
   (default 5 s) re-checks as a fallback. Before disconnecting, the server
   sends a WebSocket close frame with code `4001` and reason `kicked`, so the
   client can tell the user "logged in elsewhere" — and should not reconnect
-  automatically (reconnecting logs in again and kicks the other side).
+  automatically (reconnecting logs in again and kicks the other side). To take
+  a connection offline yourself (admin tools, `hetu shell`), set the `owner` of
+  its `Connection` row to 0 — do not delete the row: a connection whose row is
+  gone can never be detected as kicked (a missing row reads as not yet
+  replicated). Changing `owner` sends no notification: the connection is only
+  closed at the check before its first call made once
+  `CONNECTION_ALIVE_RECHECK_INTERVAL` has passed since its last check, and a
+  connection that makes no calls is never closed (it keeps receiving that
+  user's pushes).
 - Every server-initiated disconnect carries a close code, and clients decide
   whether to reconnect from it: `4002 rejected` means the client broke the
   rules (illegal call, malformed message, send-rate limit — typically a
@@ -117,6 +144,55 @@ population while staying consistent.
   error (backend unreachable, a System raised). Everything in 4000-4999 is
   terminal and the SDK does not reconnect; 1011 and network loss (1006, no
   close frame) reconnect with backoff. The details are only in the server log.
+- **Send-rate limits** (`CLIENT_SEND_LIMITS` / `SERVER_SEND_LIMITS`): each
+  tier `[n, t]` is a token bucket — at most n messages in one burst, then n/t
+  more per second, and every tier must hold; exceeding one disconnects with
+  `4002`. With the template defaults an anonymous connection may burst 10
+  messages and sustain 1 per second, ten times that after login. If your client
+  sends hundreds of messages at once (say, subscribing to hundreds of rows on a
+  scene change), raise the first tier of both settings: every request gets a
+  reply, and replies count toward `SERVER_SEND_LIMITS` (a push carries all of
+  one subscription's changes in a single frame, which counts once).
+- **Per-IP limit on short connections**: every connection that closes within
+  `SHORT_CONNECTION_SECONDS` (default 60) — unless it was closed for a
+  shutdown, or the server failed before the connection was set up — uses one
+  token of its IP's allowance (`SHORT_CONNECTION_LIMITS_BY_IP`, by default up
+  to 30, refilling one every 20 s). An IPv6 /64 prefix counts as one IP;
+  loopback addresses (`127.0.0.1`, `::1` and the like) are not limited. Once
+  the allowance is used up, new connections from that IP get HTTP
+  `429` (with `Retry-After`) before the WebSocket upgrade: no handshake, no
+  database work. This stops clients that reconnect to refresh their send-rate
+  allowance or to load the database; long-lived connections, many players
+  behind one NAT connecting together, and everyone reconnecting after a restart
+  use none of it. The SDK treats a 429 as a failed connect: terminal on the
+  first connect, retried with backoff after `Ready`. It relies on the real
+  client address (see `PROXIES_COUNT` under "Load balancing") and is counted
+  in each worker's memory: with N workers an IP effectively gets N allowances.
+  For an exact global rate limit use the gateway or your cloud provider's WAF;
+  the official Caddy image used by the reference deployment has no rate
+  limiting, it needs the `caddy-ratelimit` module built in with xcaddy.
+- **Anonymous connections per IP** (`MAX_ANONYMOUS_CONNECTION_BY_IP`, 10 in the
+  template; 0, unset or `null` means unlimited): an IP may hold at most this many connections
+  that have not logged in yet (no successful `elevate`). At the limit, new
+  connections from that IP get HTTP `429` before the WebSocket upgrade, with no
+  `Retry-After` and the body `Too Many Anonymous Connections` (so it can be told
+  apart from the short-connection 429) — no handshake, no database work, and no
+  short-connection token is used. A connection stops counting once it logs in.
+  As with the short-connection limit, an IPv6 /64 counts as one IP, loopback
+  addresses are not limited, it relies on the real client address, and it is
+  counted in each worker's memory (summed over all instances the worker
+  serves), so with N workers an IP can hold N times as
+  many. Connections that have not logged in are not stored, so the
+  `Connection` table only holds logged-in connections.
+- **Shared outgoing IPs**: behind a carrier NAT, an internet café, an office
+  network or CI / test machines sharing one exit, everyone's short connections
+  (a phone going to the background, restarting the client during development)
+  share one allowance, and together more than about one per worker every 20 s
+  means intermittent 429s. If the server log warns about too many short
+  connections from such an IP and players there occasionally fail to connect,
+  loosen `SHORT_CONNECTION_LIMITS_BY_IP` first (a larger n holds more, a
+  smaller t refills faster) or lower `SHORT_CONNECTION_SECONDS`; development
+  and LAN test servers can simply set it to `[]`.
 - `servants` is optional. Leaving it empty puts you in single-master mode —
   fine for small games.
 - Set Redis `client-output-buffer-limit` on the servants conservatively;
@@ -413,8 +489,9 @@ shuts down in this order:
    order id and call a `call_lock=True` System from an Endpoint with
    `ctx.systems.call(..., uuid=order_id)` to deduplicate (see
    [Advanced](advanced.md)).
-4. Run the disconnect System and delete the Connection rows, waiting at most
-   `GRACEFUL_SHUTDOWN_TIMEOUT` (15 seconds by default).
+4. Run the disconnect System and delete the Connection rows of logged-in
+   connections, waiting at most `GRACEFUL_SHUTDOWN_TIMEOUT` (15 seconds by
+   default).
 5. Stop FutureCalls, delete the registry entry, release the Worker ID lease
    and disconnect from the backends.
 
@@ -609,6 +686,40 @@ table reports that it needs migrating and the server refuses to start; one
 format (regardless of `--no-rebuild-index`), without moving row data or
 generating migration scripts. Do not run old and new versions against the same
 database during this upgrade either.
+
+HeTu's own components need an `upgrade` run when their definitions change, too.
+For example, when the `Connection` table dropped the index on `address` (the
+change that stopped storing connections that have not logged in), the server
+reports that the table needs migrating and refuses to start after upgrading
+HeTu: stop the servers, run `upgrade` once, then start them again. It is a
+volatile component, so it is simply recreated from the new definition, without
+`--drop-data`. Admin tools can no longer query or subscribe to `Connection` by
+`address` afterwards.
+
+The same change also changes how `Connection` rows are used; check your own code
+before upgrading:
+- A connection is judged kicked only when its row is seen with an `owner` other
+  than itself; a missing row is taken as "not replicated yet" and does not count.
+  Earlier versions of the Advanced guide suggested a periodic task that deletes
+  `Connection` rows whose `last_active` is stale. If you wrote one, remove it
+  before upgrading: the heartbeat is only written on calls, so a player who is
+  connected but makes no calls has a "stale" `last_active` long before leaving;
+  once that row is deleted the connection can never be detected as kicked, and
+  when the account logs in elsewhere both connections stay online. Clean up your
+  own data instead (e.g. players still marked online with no recent activity),
+  not the `Connection` rows.
+- Deleting a `Connection` row no longer kicks the connection. To take a
+  connection offline, set the `owner` of its row to 0 (see the bullet on
+  logged-in connections subscribing to the `Connection` table above for when it
+  is closed).
+
+A component HeTu adds for itself may also need an `upgrade` run. For example,
+the `UserPoke` table used by `hetu.poke` forms a cluster of its own, and
+clusters are numbered in the order of their core components' names, so every
+cluster whose name sorts after it gets a new number. After upgrading HeTu the
+server reports that those tables need migrating to a new cluster and refuses to
+start: stop the servers, run `upgrade` once (it renames those tables' keys to
+the new numbers), then start them again.
 
 Turning an index that is in use into a composite index is a **breaking
 change**: every query without group values fails afterwards, older client SDKs

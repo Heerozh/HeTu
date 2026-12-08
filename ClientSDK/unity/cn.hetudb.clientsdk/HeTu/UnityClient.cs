@@ -22,11 +22,30 @@ namespace HeTu
     /// </summary>
     public sealed class HeTuClient : HeTuClientBase
     {
-        private static readonly Lazy<HeTuClient> s_lazy = new(() =>
+        private static readonly Lazy<HeTuClient> s_lazy = new(() => new HeTuClient());
+
+        // 第一次用到这个类型时（Instance 或 new）把 SDK 日志接到 Unity 控制台；用户先调过
+        // Logger.SetLogger 的不覆盖
+        static HeTuClient() =>
+            Logger.Instance.SetLoggerIfUnset(Debug.Log, Debug.LogError, Debug.Log);
+
+        /// <summary>
+        ///     新建一条独立的连接（不是 <see cref="Instance" />）。一般不直接用，而是用
+        ///     <c>new HeTuSessionClient(name)</c>，它自带一条。
+        ///     Creates a separate connection (not <see cref="Instance" />). Usually you
+        ///     use <c>new HeTuSessionClient(name)</c>, which owns one.
+        /// </summary>
+        public HeTuClient()
         {
-            Logger.Instance.SetLogger(Debug.Log, Debug.LogError, Debug.Log);
-            return new HeTuClient();
-        });
+        }
+
+        /// <summary>
+        ///     新建一条带名字的连接：日志 tag 是 <c>[HeTuClient:name]</c>，Inspector 事件带上它。
+        ///     Creates a named connection; logs are tagged <c>[HeTuClient:name]</c>.
+        /// </summary>
+        public HeTuClient(string name) : base(name)
+        {
+        }
 
 #if UNITY_6000_0_OR_NEWER
         private static AwaitableCompletionSource<T> NewCompletionSource<T>() => new();
@@ -46,6 +65,11 @@ namespace HeTu
 #endif
 
         private IWebSocket _socket;
+
+        // 正在派发自己关闭事件的那条 socket。OnClosed 上排在前面的处理（比如会话在 StateChanged(Faulted)
+        // 回调里同步重连）可能当场 Connect：这条 socket 的状态这时还停在 Closing，Connect 要把它当成已关闭；
+        // 新连接建起来之后，排在后面的 HandleConnectionClosed 也不能再把它拆掉
+        private IWebSocket _closingSocket;
 
         /// <summary>
         ///     全局单例客户端实例。
@@ -95,10 +119,19 @@ namespace HeTu
             socket.OnClose += (_, e) =>
             {
                 if (socket != _socket) return;
-                // 正常关闭原因给 null；其余（含服务端自定义的 4xxx，如被顶号 4001）给原因。
-                // 用 e.Code 而非 e.StatusCode：后者把枚举外的码（4xxx）都折成 Unknown
-                onClose(e.Code,
-                    e.StatusCode == CloseStatusCode.Normal ? null : e.Reason);
+                _closingSocket = socket;
+                try
+                {
+                    // 正常关闭原因给 null；其余（含服务端自定义的 4xxx，如被顶号 4001）给原因。
+                    // 用 e.Code 而非 e.StatusCode：后者把枚举外的码（4xxx）都折成 Unknown
+                    onClose(e.Code,
+                        e.StatusCode == CloseStatusCode.Normal ? null : e.Reason);
+                }
+                finally
+                {
+                    if (_closingSocket == socket)
+                        _closingSocket = null;
+                }
             };
             socket.OnError += (_, e) =>
             {
@@ -140,13 +173,19 @@ namespace HeTu
             CancellationToken cancellationToken = default)
         {
             var state = _socket?.ReadyState ?? WebSocketState.Closed;
-            if (state != WebSocketState.Closed)
+            // 在这条 socket 自己的关闭事件里重连（见 _closingSocket）：它已经关了，状态只是还没变成 Closed
+            var reconnectingInsideClose = _socket != null && _socket == _closingSocket;
+            if (state != WebSocketState.Closed && !reconnectingInsideClose)
                 throw new InvalidOperationException(
                     $"Connect前请先Close Socket, socket state:{_socket?.ReadyState}");
 
             if (authKey != null)
                 ConfigureCryptoAuthKey(authKey);
 
+            // 关闭事件派发途中重连：旧连接的 CloseCore 还没跑，已收到回复、还在等推送的调用要在下面取消
+            // 等待者之前按成功完成（同 CloseCore）
+            if (reconnectingInsideClose)
+                FinishPushCallsOnClose();
             _connectionCancelSource?.Cancel();
             _connectionCancelSource?.Dispose();
             _connectionCancelSource = new CancellationTokenSource();
@@ -188,6 +227,10 @@ namespace HeTu
         // 消费方,保留形参只为匹配 OnClosed 的 Action<string> 签名。
         private void HandleConnectionClosed(string errMsg)
         {
+            // 关闭事件派发途中，排在前面的处理已经建了新连接（_socket 换了），或者已经 Close 过
+            // （_socket 为 null）：旧连接已经收拾过，不能再把新连接拆掉
+            if (_closingSocket != null && _socket != _closingSocket)
+                return;
             CloseCore();
         }
 
@@ -250,7 +293,7 @@ namespace HeTu
                 switch (outcome)
                 {
                     case CallOutcome.Canceled:
-                        Logger.Instance.Error("CallSystem过程中遇到取消信号");
+                        Log.Error("CallSystem过程中遇到取消信号");
                         tcs.TrySetCanceled();
                         break;
                     case CallOutcome.Rejected:
@@ -354,7 +397,7 @@ namespace HeTu
             {
                 if (cancel)
                 {
-                    Logger.Instance.Error("订阅数据过程中遇到取消信号");
+                    Log.Error("订阅数据过程中遇到取消信号");
                     tcs.TrySetCanceled();
                 }
                 else if (ex != null)
@@ -399,6 +442,8 @@ namespace HeTu
         /// <summary>
         ///     订阅组件的索引数据。`index`是开启了索引的属性名，`left`和`right`为索引范围，
         ///     `limit`为返回数量，`desc`为是否降序，`force`为未查询到数据时是否也强制订阅。
+        ///     `limit`要在 1 到服务端的 MAX_RANGE_LIMIT（默认 200）之间：小于 1 抛
+        ///     <see cref="ArgumentOutOfRangeException" />，超过上限服务端以 4002 断开连接。
         ///     `index`是复合索引（服务端`property_field(groupby=...)`）时，用`group`给出全部分组列
         ///     的值，例如 level 按 zone 分组时，订阅 zone=3 里 level 在 [10, 20] 的行：
         ///     `WatchRange&lt;Item&gt;("level", 10, 20, 100,
@@ -466,7 +511,7 @@ namespace HeTu
                 {
                     if (cancel)
                     {
-                        Logger.Instance.Error("订阅数据过程中遇到取消信号");
+                        Log.Error("订阅数据过程中遇到取消信号");
                         tcs.TrySetCanceled();
                     }
                     else if (ex != null)
@@ -495,7 +540,9 @@ namespace HeTu
         /// <param name="index">索引字段名。</param>
         /// <param name="left">范围左边界。</param>
         /// <param name="right">范围右边界。</param>
-        /// <param name="limit">返回条数上限。</param>
+        /// <param name="limit">
+        ///     返回条数上限，1 到服务端的 MAX_RANGE_LIMIT（默认 200），见 WatchRange&lt;T&gt;。
+        /// </param>
         /// <param name="desc">是否降序。</param>
         /// <param name="force">未命中时是否保持订阅。</param>
         /// <param name="group">复合索引的分组值 {分组列: 值}，单列索引不给，见 WatchRange&lt;T&gt;。</param>
@@ -561,7 +608,7 @@ namespace HeTu
                 {
                     if (cancel)
                     {
-                        Logger.Instance.Error("订阅数据过程中遇到取消信号");
+                        Log.Error("订阅数据过程中遇到取消信号");
                         tcs.TrySetCanceled();
                     }
                     else if (ex != null)

@@ -6,9 +6,7 @@ import string
 
 import msgspec
 import websockets
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-
-from hetu.server import pipeline
+from hetu_client import ClientPipeline, default_layers
 
 msg_encoder = msgspec.msgpack.Encoder()
 msg_decoder = msgspec.msgpack.Decoder()
@@ -47,37 +45,22 @@ def _bytes(data: str | bytes) -> bytes:
 async def connection():
     ws = await websockets.connect(HETU_URL)
 
-    # 设置管道
-    client_pipe = pipeline.MessagePipeline()
-    client_pipe.add_layer(pipeline.JSONBinaryLayer())
-    client_pipe.add_layer(pipeline.ZlibLayer())
-    crypto_layer = pipeline.CryptoLayer()
-    client_pipe.add_layer(crypto_layer)
-    # 握手（与 tests/test_websocket.py 一致）
-    private_key = X25519PrivateKey.generate()
-    handshake_msg = [b""] * client_pipe.num_handshake_layers
-    handshake_msg[-1] = private_key.public_key().public_bytes_raw()
-    await ws.send(client_pipe.encode(None, handshake_msg))
-    peer_handshake = client_pipe.decode(None, _bytes(await ws.recv()))
-    assert isinstance(peer_handshake, list)
-    ctx, _ = client_pipe.handshake(peer_handshake)
-    ctx[-1] = crypto_layer.client_handshake(
-        private_key.private_bytes_raw(), peer_handshake[-1]
-    )
+    # 握手：jsonb + zlib + crypto，用 Python 客户端 SDK 的层（hetu_client 的层带连接状态，一条连接一份）
+    client_pipe = ClientPipeline(default_layers())
+    await ws.send(client_pipe.hello())
+    client_pipe.handshake(_bytes(await ws.recv()))
 
-    pipe_ctx = ctx
-
-    yield ws, client_pipe, pipe_ctx
+    yield ws, client_pipe
     await ws.close()
 
 
 async def rpc(connection, message):
-    websocket, client_pipe, pipe_ctx = connection
+    websocket, client_pipe = connection
     # 为了测试准确的性能，采用call-response模式
-    await websocket.send(client_pipe.encode(pipe_ctx, message))
+    await websocket.send(client_pipe.encode(message))
     # 统计事务冲突率
     received = await websocket.recv()
-    received = client_pipe.decode(pipe_ctx, received)
+    received = client_pipe.decode(_bytes(received))
     return received[1]
 
 

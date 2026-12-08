@@ -30,7 +30,7 @@ EndpointContext(
 ) -> None
 ```
 
-<small>Source: [`hetu/endpoint/context.py:21`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L21)</small>
+<small>Source: [`hetu/endpoint/context.py:39`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L39)</small>
 
 
 
@@ -61,9 +61,9 @@ Endpoint调用时的上下文，由engine创建并作为 `ctx` 参数传入Endpo
 
 - **`guard_state`** (dict[str, Any]) — 每连接的 guard 私有状态（如 rate_limit 的窗口计数）；纯内存、不跨连接。
 
-- **`client_limits`** (list[list[int]]) — 客户端消息发送限制（次数）。
+- **`client_limits`** (list[list[int]]) — 客户端发消息的频率上限，每项 ``[n, t]`` 是一个令牌桶（见 `configure`）。
 
-- **`server_limits`** (list[list[int]]) — 服务端消息发送限制（次数）。
+- **`server_limits`** (list[list[int]]) — 服务端发消息的频率上限，每项 ``[n, t]`` 是一个令牌桶（见 `configure`）。
 
 - **`max_row_sub`** (int) — 行订阅数量限制。
 
@@ -88,7 +88,7 @@ Endpoint调用时的上下文，由engine创建并作为 `ctx` 参数传入Endpo
 is_admin()
 ```
 
-<small>Source: [`hetu/endpoint/context.py:74`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L74)</small>
+<small>Source: [`hetu/endpoint/context.py:107`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L107)</small>
 
 是否管理员连接（group 以 "admin" 开头）：可调用 ADMIN、GM 权限的 System/Endpoint，
 可订阅 ADMIN 组件，订阅时不受 RLS 限制。这是后台管理工具用的 root 级权限，不要给游戏
@@ -111,7 +111,7 @@ back-office tools only, never for game-client connections (those use GM).
 is_gm()
 ```
 
-<small>Source: [`hetu/endpoint/context.py:84`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L84)</small>
+<small>Source: [`hetu/endpoint/context.py:117`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L117)</small>
 
 是否 GM 连接（group 以 "gm" 开头）：登录后可调用 `Permission.GM` 的 System/Endpoint，
 读数据和普通玩家一样。
@@ -132,7 +132,7 @@ Whether this is a GM connection (group starts with "gm").
 configure(client_limits, server_limits, max_row_sub, max_index_sub, max_table_sub=0)
 ```
 
-<small>Source: [`hetu/endpoint/context.py:92`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L92)</small>
+<small>Source: [`hetu/endpoint/context.py:125`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L125)</small>
 
 配置当前连接的限流与订阅配额。
 
@@ -142,12 +142,12 @@ configure(client_limits, server_limits, max_row_sub, max_index_sub, max_table_su
 
 **Parameters**
 
-- **`client_limits`** (Any) — 客户端向服务端发送消息的频率限制。每项格式为
-``[最大消息数, 统计时间(秒)]``；空列表表示不限制。
-一般对应配置项 `CLIENT_SEND_LIMITS`。
+- **`client_limits`** (Any) — 客户端向服务端发送消息的频率限制。每项 ``[n, t]`` 是一个令牌桶：
+最多连发 n 条，每秒补回 n/t 条；几项都要满足，空列表表示不限制。
+超了按 flood 攻击断开连接。一般对应配置项 `CLIENT_SEND_LIMITS`。
 
-- **`server_limits`** (Any) — 服务端向客户端发送消息的频率限制。每项格式同上；
-一般对应配置项 `SERVER_SEND_LIMITS`。
+- **`server_limits`** (Any) — 服务端向客户端发送消息的频率限制。每项格式同上，超了按订阅攻击
+断开连接；一般对应配置项 `SERVER_SEND_LIMITS`。
 
 - **`max_row_sub`** (Any) — 当前连接允许的最大行订阅数量。一般对应配置项
 `MAX_ROW_SUBSCRIPTION`。
@@ -167,9 +167,9 @@ configure(client_limits, server_limits, max_row_sub, max_index_sub, max_table_su
 
 **Notes**
 
-本方法只负责保存传入值，不做校验、排序或拷贝。
-`client_limits` 和 `server_limits` 应按统计时间从小到大排列，
-因为后续限流检查会使用最后一项的时间窗口作为计数重置基准。
+本方法只负责保存传入值，不做校验或拷贝。连接运行中换掉
+`client_limits` / `server_limits`（比如 [`elevate`](endpoint.md#elevate) 登录后把每项的 n 乘 10）
+时，已经用掉、还没补回来的量照记。
 
 
 
@@ -182,7 +182,7 @@ rls_check(
 ) -> bool
 ```
 
-<small>Source: [`hetu/endpoint/context.py:132`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L132)</small>
+<small>Source: [`hetu/endpoint/context.py:165`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/context.py#L165)</small>
 
 检查当前用户对某个component的权限
 
@@ -239,18 +239,28 @@ ResponseToClient(message: list | dict)
 elevate(ctx: hetu.endpoint.context.Context, user_id: int, kick_logged_in=True)
 ```
 
-<small>Source: [`hetu/endpoint/connection.py:147`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/connection.py#L147)</small>
+<small>Source: [`hetu/endpoint/connection.py:167`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/connection.py#L167)</small>
 
 
 
 提升到User权限。如果该连接已提权，或user_id已在其他连接登录，返回False。
 如果成功，则ctx.caller会被设置为user_id，同时事务结束，之后将无法调用ctx[Components]。
+本连接的 Connection 行在这里插入（owner 是 user_id），没登录的连接不落库。
 
 kick_logged_in:
-    如果user_id已在其他连接登录，则标记该连接断开并返回True。服务器随后主动断开该连接，
-    断开前先发 WebSocket close 码 `CLOSE_KICKED` (4001)、原因 "kicked"，客户端可据此提示。
-    被顶掉的连接的 `on_disconnect` 以匿名身份（`ctx.caller == 0`）运行，不会动已在新连接
-    上的这个用户。
+    如果user_id已在其他连接登录，则标记该连接断开并返回True：把它那行的 owner 改成 0（不删行）。
+    服务器发现之后（隔约一个复制延迟预算）主动断开该连接，断开前先发 WebSocket close 码
+    `CLOSE_KICKED` (4001)、原因 "kicked"，客户端可据此提示。被顶掉的连接的 `on_disconnect` 以
+    匿名身份（`ctx.caller == 0`）运行，不会动已在新连接上的这个用户。
+
+Elevate this connection to USER: on success ``ctx.caller`` becomes ``user_id`` and
+the connection's Connection row is inserted (anonymous connections have no row).
+Returns ``(False, reason)`` if this connection is already elevated, or ``user_id`` is
+logged in on another connection and ``kick_logged_in`` is false (unless that one has
+been idle longer than ``ENDPOINT_CALL_IDLE_TIMEOUT``). With ``kick_logged_in`` the
+other connection is marked (its row's owner set to 0); about one replication budget
+later, once a replica shows the mark, the server closes it with ``CLOSE_KICKED``
+(4001), and its ``on_disconnect`` runs with ``ctx.caller == 0``.
 
 
 
@@ -263,6 +273,9 @@ kick_logged_in:
 
 ### Notes
 本方法是一个独立的事务，如果你在System中(另一个事务中）调用此方法，父事务回退时不会回退此方法的结果。
+读都走副本，不读 master（设计稿 docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md §3.2）。
+
+This is a separate transaction: rolling back a calling System does not undo it.
 
 
 

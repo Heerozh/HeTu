@@ -26,7 +26,7 @@ define_component(
 ) -> collections.abc.Callable[[type[hetu.data.component.BaseComponent]], type[hetu.data.component.BaseComponent]] | type[hetu.data.component.BaseComponent]
 ```
 
-<small>Source: [`hetu/data/component.py:533`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/component.py#L533)</small>
+<small>Source: [`hetu/data/component.py:579`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/component.py#L579)</small>
 
 
 
@@ -103,14 +103,17 @@ subscriptions on other components are rejected.
 
 
 ### Notes
-`property_field(default, unique, index, dtype, point_sub, hidden, groupby, commit_seq)` 是Component的属性定义，可定义默认值和数据类型。
+`property_field(default, unique, index, dtype, point_sub, hidden, groupby, commit_seq, client_query)` 是Component的属性定义，可定义默认值和数据类型。
     - `index` 表示此属性开启索引；
     - `unique` 表示属性值必须唯一，启动此项默认会同时打开index；
     - `point_sub` 表示此索引支持高效点订阅，启动此项默认会同时打开index；
     - `hidden` 表示此属性对客户端隐藏：订阅推送不带它，客户端也不能按它查询；
     - `groupby` 表示建复合索引：按分组列分组、组内按此属性排序，启动此项默认会同时打开index；
     - `commit_seq` 表示提交序号列：提交成功时由提交脚本按组从 1 连续发号，用户不能写，
-      事务里 insert 之后、提交之前是 0，按这个索引查不到这些行，启动此项默认会同时打开index。
+      事务里 insert 之后、提交之前是 0，按这个索引查不到这些行，启动此项默认会同时打开index；
+    - `client_query` 表示客户端订阅能怎么按此索引查（`"point"` / `"range"` / `"caller"`）。
+      默认只有 id，以及判定为相等的 RLS 组件的判定列和 unique 索引能点查，其余索引客户端
+      不能查。
 
 .. warning:: ⚠️ 警告：索引会降低全表性能，请控制数量。其中unique索引降低的更多。
 
@@ -136,7 +139,7 @@ define_endpoint(
 )
 ```
 
-<small>Source: [`hetu/endpoint/definer.py:93`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/definer.py#L93)</small>
+<small>Source: [`hetu/endpoint/definer.py:122`](https://github.com/Heerozh/HeTu/blob/main/hetu/endpoint/definer.py#L122)</small>
 
 
 
@@ -150,7 +153,9 @@ System在定义时，如果设置了permission，则会自动生成对应的Endp
 ### Parameters
 
 - **`namespace`** (Any) — 是你的项目名，服务器启动时，一个网络地址只能绑定一个namespace下的Endpoint们。
-定义为"global"的Endpoint永远会被绑定并启用，用于在项目间通用。
+定义为"global"（默认值）的Endpoint永远会被绑定并启用，在每个namespace都能调用，
+用于在项目间通用。它不能和namespace自己的Endpoint（含带permission的System生成的）
+同名，否则启动时报错。
 
 - **`force`** (Any) — 遇到重复定义是否强制覆盖前一个, 单元测试用
 
@@ -280,7 +285,7 @@ define_system(
 )
 ```
 
-<small>Source: [`hetu/system/definer.py:372`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/definer.py#L372)</small>
+<small>Source: [`hetu/system/definer.py:424`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/definer.py#L424)</small>
 
 
 
@@ -294,7 +299,8 @@ define_system(
 ### Parameters
 
 - **`namespace`** (Any) — 是你的项目名，服务器启动时，一个网络地址只能绑定一个namespace下的System们。
-定义为"global"的System永远会被绑定并启用，用于在项目间通用。
+定义为"global"的System永远会被绑定并启用，用于在项目间通用。它不能和namespace自己的
+System同名，带permission的也不能和namespace的Endpoint同名，否则启动时报错。
 
 - **`components`** (Any) — 引用Component，引用的Component可以在`ctx`中进行相关的事务操作，保证数据一致性。
 所有引用的Components会加入共置簇(Colocation Cluster)中，指放在同一个物理数据库中，
@@ -453,10 +459,11 @@ property_field(
     hidden: bool = False,
     groupby: str | tuple[str, ...] | list[str] = (),
     commit_seq: bool = False,
+    client_query: Literal['point', 'range', 'caller'] | None = None,
 ) -> Any
 ```
 
-<small>Source: [`hetu/data/component.py:72`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/component.py#L72)</small>
+<small>Source: [`hetu/data/component.py:83`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/component.py#L83)</small>
 
 
 
@@ -558,6 +565,32 @@ group. Inside the transaction it stays 0 and uncommitted rows do not appear
 on this index. Must be `np.int64` with default 0, cannot be `unique`, at
 most one per component; `point_sub` is ignored with a warning.
 
+- **`client_query`** (str | None, default `None`) — 客户端订阅时能怎么按这个索引查（服务端代码不受限）：
+
+- `"point"`：点查，即 `get`，或者省略 `right` / `left == right` 的 `range`；
+- `"range"`：点查和区间查询都行，单次行数受 `MAX_RANGE_LIMIT` 限制；
+- `"caller"`：只能点查自己，值必须等于登录的用户 id（`ctx.caller`）。
+
+不写时按默认：所有组件的 `id`，以及判定为相等（`eq`）的 RLS 组件（OWNER 一定是）的
+判定列和 unique 索引能点查，其中 OWNER 的 `owner` 默认是 `"caller"`；其余索引客户端都
+不能查，`id` 也不能做区间查询。声明会覆盖默认值。不允许的查询回 None、连接不断开，
+服务端打警告。字段必须已经建了索引（不会顺带建），不能是 hidden 的，`"caller"` 只能
+用在整数字段上。它只是订阅入口的访问规则，不进 schema，改动不用跑 `hetu upgrade`。
+RLS 组件上给别的索引开 `"range"` 也允许，但那样的查询是先查后筛：别人的行照样占
+limit 的名额。要按别的字段排自己的行，用按判定列分组的复合索引。
+
+How clients may query this index in subscriptions (server code is not
+restricted): `"point"` allows point queries, `"range"` point and range
+queries (rows capped by `MAX_RANGE_LIMIT`), `"caller"` point queries whose
+value equals the logged-in user id. By default only `id`, plus the judgment
+column and unique indexes of RLS components with an `eq` check, allow point
+queries (`owner` of OWNER components defaults to `"caller"`); other indexes
+are closed and `id` never allows range queries. A declaration overrides the
+default. Disallowed queries get None, the connection stays open and the
+server logs a warning. The field must already be indexed and cannot be
+hidden; `"caller"` needs an integer field. Not part of the schema: changing
+it needs no `hetu upgrade`.
+
 
 
 
@@ -595,7 +628,7 @@ most one per component; `point_sub` is ignored with a warning.
   否则 `row.size` 读到的是 numpy 的属性而不是字段值；
 - `default` 与 `dtype` 是否兼容；
 - `dtype` 是否可用于 NumPy structured array；
-- `unique/index/point_sub/hidden/groupby/commit_seq` 组合是否合法。
+- `unique/index/point_sub/hidden/groupby/commit_seq/client_query` 组合是否合法。
 
 
 

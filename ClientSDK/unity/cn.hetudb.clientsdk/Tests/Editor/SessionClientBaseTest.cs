@@ -9,7 +9,7 @@ using NUnit.Framework;
 namespace Tests.HeTu
 {
     [TestFixture]
-    public sealed class SessionClientBaseTest
+    public sealed partial class SessionClientBaseTest
     {
         // 测试里没 Dispose 的订阅在这里就回收：终结器的泄漏日志落在本测试里（先静默 logger），
         // 不会在之后别的测试（如 LoggerTest 接住日志断言时）冒出来
@@ -987,6 +987,25 @@ namespace Tests.HeTu
             Assert.AreEqual(0, transport.WatchedRanges.Count);
         }
 
+        // limit < 1 在入口当场抛、不排队：发出去的话服务端以 4002 断开，会话就此终止
+        [TestCase(0)]
+        [TestCase(-1)]
+        public void WatchRangeWithNonPositiveLimit_ThrowsWithoutQueueing(int limit)
+        {
+            var transport = new FakeTransport("c1");
+            var session = CreateSession(
+                new Queue<FakeTransport>(new[] { transport }),
+                new FakeScheduler());
+            session.Start();
+
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                session.WatchRange<TestComponent>(
+                    "level", 10L, 20L, limit, null, _ => { }, _ => { }));
+            transport.RaiseConnected();
+
+            Assert.AreEqual(0, transport.WatchedRanges.Count);
+        }
+
         [Test]
         public void WatchTable_RestoresViaTableAndReplacesSnapshotAfterReconnect()
         {
@@ -1269,7 +1288,7 @@ namespace Tests.HeTu
             transport.RaiseConnected();
             session.Close();
 
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.CallSystem("noop", Array.Empty<object>(),
                     _ => { }, _ => { }));
         }
@@ -1286,7 +1305,7 @@ namespace Tests.HeTu
             transport.RaiseConnected();
             session.Close();
 
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.WatchRow<TestComponent>("id", 1L, null,
                     _ => { }, _ => { }));
         }
@@ -1303,7 +1322,7 @@ namespace Tests.HeTu
             transport.RaiseConnected();
             session.Close();
 
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.WatchRange<TestComponent>("value", 0, 10, 10, null,
                     _ => { }, _ => { }));
         }
@@ -1628,7 +1647,7 @@ namespace Tests.HeTu
             Assert.NotNull(callFailure, "queued CallSystem must fail when entering Faulted");
             Assert.NotNull(watchFailure, "queued WatchRow must fail when entering Faulted");
 
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.CallSystem("noop", Array.Empty<object>(),
                     _ => { }, _ => { }));
         }
@@ -1892,7 +1911,7 @@ namespace Tests.HeTu
             var f = session.WaitForReady(TimeSpan.FromSeconds(5));
             Assert.IsTrue(f.IsFailed);
             Assert.IsInstanceOf<HeTuKickedException>(f.Exception);
-            Assert.Throws<ObjectDisposedException>(() =>
+            Assert.Throws<HeTuNotReadyException>(() =>
                 session.CallSystem("noop", Array.Empty<object>(), _ => { }, _ => { }));
         }
 
@@ -2486,6 +2505,13 @@ namespace Tests.HeTu
 
             // 非 null 时，CallSystem 以 CallOutcome.Failed + 该原因完成（模拟服务端 err 帧）。
             public string FailCallsWithReason { get; set; }
+
+            // 非 null 时，CallSystem 当场抛出它、什么都不发（模拟参数没法序列化，编码时就抛）
+            public Exception ThrowOnCall { get; set; }
+
+            // 非 null 时，WatchRow / WatchRange / WatchTable 当场抛出它、什么都不发（模拟参数没法
+            // 序列化，或同一 id 已用别的类型订过）
+            public Exception ThrowOnWatch { get; set; }
             public bool HoldWatchCallbacks { get; set; }
 
             // 为 true 时任何 watch 派发都当场回 canceled，模拟物理层已不可用但
@@ -2560,20 +2586,96 @@ namespace Tests.HeTu
             // 会话状态因此 stale 在 Ready。
             public void SimulateSilentDrop() => IsConnected = false;
 
-            public void CallSystem(string systemName, object[] args,
+            // 为 true 时调用当场被回绝、什么都不发（模拟 client 缓存的状态已不是 Connected，
+            // CallSystemSync 的 EnsureConnected 当场以 Canceled 回调）
+            public bool CancelCallsAtDispatch { get; set; }
+
+            // ---- 帧计数与探活 ----
+
+            public long ReceivedFrames { get; private set; }
+
+            // 模拟收到别的帧（推送、别的回复）
+            public void SimulateFrames(int count = 1) => ReceivedFrames += count;
+
+            public int ProbeCount { get; private set; }
+
+            // 为 true 时探活当场被回绝、什么都不发
+            public bool RejectProbes { get; set; }
+
+            // 为 true 时探活当场回复；否则挂住，测试用 ReplyProbes / CancelProbes 释放
+            public bool AutoReplyProbes { get; set; }
+
+            private readonly List<Action<bool>> _heldProbes = new();
+
+            public bool Probe(Action<bool> onReplied)
+            {
+                if (RejectProbes)
+                    return false;
+                ProbeCount++;
+                if (AutoReplyProbes)
+                {
+                    ReceivedFrames++;
+                    onReplied(true);
+                    return true;
+                }
+
+                _heldProbes.Add(onReplied);
+                return true;
+            }
+
+            public void ReplyProbes()
+            {
+                var snapshot = _heldProbes.ToArray();
+                _heldProbes.Clear();
+                foreach (var respond in snapshot)
+                {
+                    ReceivedFrames++;
+                    respond(true);
+                }
+            }
+
+            public void CancelProbes()
+            {
+                var snapshot = _heldProbes.ToArray();
+                _heldProbes.Clear();
+                foreach (var respond in snapshot)
+                    respond(false);
+            }
+
+            // HoldCallsOpen 时挂住的调用，测试用 ReleaseHeldCalls 以指定结果释放
+            private readonly List<Action<JsonObject, CallOutcome, string>> _heldCalls = new();
+
+            public void ReleaseHeldCalls(CallOutcome outcome)
+            {
+                var snapshot = _heldCalls.ToArray();
+                _heldCalls.Clear();
+                foreach (var respond in snapshot)
+                    respond(null, outcome, null);
+            }
+
+            public bool CallSystem(string systemName, object[] args,
                 Action<JsonObject, CallOutcome, string> onResponse,
                 bool awaitPush = false,
                 Action<JsonObject> onAnswered = null)
             {
+                if (ThrowOnCall != null)
+                    throw ThrowOnCall;
+                if (CancelCallsAtDispatch)
+                    return false;
+
                 Calls.Add(new CallRecord(systemName, args, awaitPush));
                 if (onAnswered != null)
                     _answerers[systemName] = onAnswered;
                 if (HoldCallsOpen)
-                    return;
+                {
+                    _heldCalls.Add(onResponse);
+                    return true;
+                }
                 if (FailCallsWithReason != null)
                     onResponse(null, CallOutcome.Failed, FailCallsWithReason);
                 else
                     onResponse(null, CallOutcome.Completed, null);
+                return true;
             }
 
             public void WatchRow<T>(
@@ -2585,6 +2687,8 @@ namespace Tests.HeTu
                 IReadOnlyDictionary<string, object> group = null)
                 where T : IBaseComponent
             {
+                if (ThrowOnWatch != null)
+                    throw ThrowOnWatch;
                 Operations.Add("watch-row");
                 WatchedRows.Add((index, value));
                 WatchedRowGroups.Add(group);
@@ -2646,6 +2750,8 @@ namespace Tests.HeTu
                 IReadOnlyDictionary<string, object> group = null)
                 where T : IBaseComponent
             {
+                if (ThrowOnWatch != null)
+                    throw ThrowOnWatch;
                 Operations.Add("watch-range");
                 var key = (index, left, right, limit, desc, force);
                 WatchedRanges.Add(key);
@@ -2655,6 +2761,13 @@ namespace Tests.HeTu
                     onResponse(null, true, null);
                     return;
                 }
+                // 结果设成 null = 服务端回 None（force=false 时范围是空的）
+                if (RangeResults[key] == null)
+                {
+                    onResponse(null, false, null);
+                    return;
+                }
+
                 var rows = RangeResults[key].Cast<T>().ToList();
                 componentName ??= typeof(T).Name;
                 // 同服务端：带 group 的 sub_id 在单列格式后面跟 {键=值,...}（键按名字排序）
@@ -2684,6 +2797,8 @@ namespace Tests.HeTu
                 StackTrace creationTrace = null)
                 where T : IBaseComponent
             {
+                if (ThrowOnWatch != null)
+                    throw ThrowOnWatch;
                 Operations.Add("watch-table");
                 componentName ??= typeof(T).Name;
                 WatchedTables.Add(componentName);
@@ -2692,6 +2807,13 @@ namespace Tests.HeTu
                     onResponse(null, true, null);
                     return;
                 }
+                // 结果设成 null = 服务端回 None（行数超上限、没了权限）
+                if (TableResults[componentName] == null)
+                {
+                    onResponse(null, false, null);
+                    return;
+                }
+
                 var rows = TableResults[componentName].Cast<T>().ToList();
                 var subId = HeTuClientBase.MakeTableSubId(componentName);
                 if (reusable != null)

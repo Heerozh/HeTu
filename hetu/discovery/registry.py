@@ -111,10 +111,11 @@ def decode_entry(raw: bytes | str) -> NodeEntry:
 
     Decode one entry; raises EntryError for garbage or an unknown format version.
     """
-    # 嵌套很深的 JSON（哪怕在不认识的字段里）msgspec 抛的是 RecursionError，不是 DecodeError
+    # 嵌套很深的 JSON（哪怕在不认识的字段里）msgspec 抛的是 RecursionError，不是 DecodeError；
+    # 字符串里有不是 UTF-8 的字节时，msgspec 0.23 之前抛的是 UnicodeDecodeError
     try:
         version = _version_decoder.decode(raw).v
-    except (msgspec.DecodeError, RecursionError) as e:
+    except (msgspec.DecodeError, UnicodeDecodeError, RecursionError) as e:
         raise EntryError(str(e) or type(e).__name__) from e
     if version != ENTRY_VERSION:
         raise EntryError(
@@ -124,7 +125,7 @@ def decode_entry(raw: bytes | str) -> NodeEntry:
         )
     try:
         return _entry_decoder.decode(raw)
-    except (msgspec.DecodeError, RecursionError) as e:
+    except (msgspec.DecodeError, UnicodeDecodeError, RecursionError) as e:
         raise EntryError(str(e) or type(e).__name__) from e
 
 

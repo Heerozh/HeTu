@@ -30,10 +30,11 @@ docs/api 的改动：行号一变，改了同一个源文件的 PR 就会互相�
 docs/api 是否过期。它的读者（文档站、`hetu/llms.txt`）只读 main。
 
 `hetu/i18n/*/LC_MESSAGES/messages.po` 不用手动同步：dev → main 的发版 PR 打开（及之后每次往
-dev 推）时，CD 跑 `autolang sync` + `autolang translate` 并把译文直接提交回 dev，随该 PR 当版
-生效，**合并前等这个 job 跑完**。`.mo` 不进 git，由 `setup.py` 在打 wheel / 镜像时编译进包；
-editable 安装不编（测试按 zh_CN 断言中文原文）。`tests/test_i18n_catalogs.py` 检查译文的
-`%` / `{}` 占位符与原文一致。
+dev 推）时，CI 的 `i18n` job 跑 `autolang sync` + `autolang translate`，译文有变化才提交回 dev，
+随该 PR 当版生效，**合并前等 CI 跑完**。译文提交带 `[skip ci]`、自己不触发 CI：`i18n` job 提交后
+单独跑 `tests/test_i18n_catalogs.py`（检查译文的 `%` / `{}` 占位符与原文一致），这一轮的结果由
+`i18n-status` 挂到译文提交上。`.mo` 不进 git，由 `setup.py` 在打 wheel / 镜像时编译进包；
+editable 安装不编（测试按 zh_CN 断言中文原文）。
 
 测试容器按 pytest 进程隔离（`tests/fixtures/docker_infra.py`）：每个进程（含 xdist 的每个
 worker）用带会话 ID 的容器名、docker 随机分配的端口启动自己的一套容器，所以多个 worktree /
@@ -68,18 +69,18 @@ worker）用带会话 ID 的容器名、docker 随机分配的端口启动自己
 ### Data Flow
 
 ```
-Client (Unity/JS/C#) ─WebSocket─► aiohttp Worker ──► EndpointExecutor
-                                                         │
-                                          ┌──────────────┤
-                                          ▼              ▼
-                                    SystemCaller    SubscriptionBroker（每连接）
-                                          │              │
-                                          │         SubscriptionHub（每 worker）
-                                          │              │
-                                    Session/Repo    MQClient (pub/sub)
-                                          │              │
-                                          ▼              ▼
-                                        Redis ◄──────────┘
+Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► EndpointExecutor
+                                                                │
+                                                 ┌──────────────┤
+                                                 ▼              ▼
+                                           SystemCaller    SubscriptionBroker（每连接）
+                                                 │              │
+                                                 │         SubscriptionHub（每 worker）
+                                                 │              │
+                                           Session/Repo    MQClient (pub/sub)
+                                                 │              │
+                                                 ▼              ▼
+                                               Redis ◄──────────┘
 ```
 
 1. Client 通过 WebSocket 连接到 `/hetu/<instance_name>`，并经过 message pipeline （jsonb →
@@ -170,6 +171,9 @@ Client (Unity/JS/C#) ─WebSocket─► aiohttp Worker ──► EndpointExecuto
 | `hetu/safelogging/`      | 进程安全的日志 queue/listener；通过 YAML 配置见 hetu/CONFIG_TEMPLATE.yml                |
 | `hetu/i18n/`             | gettext 风格的翻译，所有用户可见字符串都包在 `_("...")` 中                              |
 
+客户端 SDK 不在 `hetu/` 里：Unity / C# 在 `ClientSDK/unity/`（headless 版在 `ClientSDK/csharp/`），Python 在
+`ClientSDK/python/`（独立包 `hetudb-client`，见它的 CLAUDE.md）。
+
 ## Conventions
 
 - 4 空格缩进，行长 88（Ruff）
@@ -191,3 +195,8 @@ Client (Unity/JS/C#) ─WebSocket─► aiohttp Worker ──► EndpointExecuto
   比如事务中所有repo.get ()读操作可以是servant读，如果读到了旧数据有乐观锁。
   `tests/test_arch_master_reads.py` 负责守门，摸底用 `tools/master_read_audit`。
 - 副本间应隔离，不要使用会消耗所有副本甚至master cpu的指令，比如PUBLISH。
+
+协议约束：
+
+- 改 `hetu/server/pipeline/` 的握手 / 编解码，或 `receiver.py` / `websocket.py` 的消息约定时，C#（`ClientSDK/unity`）和
+  Python（`ClientSDK/python`）两个客户端 SDK 同一个提交跟着改；`tests/test_client_sdk_*.py` 会当场红。

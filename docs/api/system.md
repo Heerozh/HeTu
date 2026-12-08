@@ -15,7 +15,7 @@ weight: 30
 SeqReadResult(rows: RowsT, blocked: tuple[int, int] | None)
 ```
 
-<small>Source: [`hetu/data/backend/base.py:201`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L201)</small>
+<small>Source: [`hetu/data/backend/base.py:204`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L204)</small>
 
 
 **Bases:** `tuple`, `Generic`
@@ -599,7 +599,7 @@ get_components(namespace: str | None = None) -> dict[type[BaseComponent], int]
 build_endpoints()
 ```
 
-<small>Source: [`hetu/system/definer.py:310`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/definer.py#L310)</small>
+<small>Source: [`hetu/system/definer.py:362`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/definer.py#L362)</small>
 
 把System定义复制到EndpointDefines中，作为Endpoint使用
 
@@ -810,7 +810,7 @@ servant_get(
 ) -> numpy.record | dict[str, Any] | None
 ```
 
-<small>Source: [`hetu/data/backend/base.py:942`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L942)</small>
+<small>Source: [`hetu/data/backend/base.py:959`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L959)</small>
 
 从数据库直接获取单行数据。
 
@@ -857,7 +857,7 @@ servant_range(
 )
 ```
 
-<small>Source: [`hetu/data/backend/base.py:1072`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1072)</small>
+<small>Source: [`hetu/data/backend/base.py:1089`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1089)</small>
 
 从数据库直接查询索引 `index_name`，返回在 [`left`, `right`] 闭区间内数据。
 如果 `right` 为 `None`，则查询等于 `left` 的数据，限制 `limit` 条。
@@ -923,7 +923,7 @@ servant_range(
 servant_seq_head(group: collections.abc.Mapping[str, Any] | None = None) -> int
 ```
 
-<small>Source: [`hetu/data/backend/base.py:1264`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1264)</small>
+<small>Source: [`hetu/data/backend/base.py:1281`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1281)</small>
 
 Read the latest number issued by one commit_seq group.
 
@@ -965,7 +965,7 @@ servant_seq_head_many(
 ) -> list[int | None]
 ```
 
-<small>Source: [`hetu/data/backend/base.py:1304`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1304)</small>
+<small>Source: [`hetu/data/backend/base.py:1321`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1321)</small>
 
 Read the latest numbers issued by many commit_seq groups in one round trip.
 
@@ -1007,7 +1007,7 @@ servant_seq_read(
 ) -> hetu.data.backend.base.SeqReadResult[typing.Any]
 ```
 
-<small>Source: [`hetu/data/backend/base.py:1381`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1381)</small>
+<small>Source: [`hetu/data/backend/base.py:1398`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1398)</small>
 
 Read a commit_seq group incrementally after a cursor, confirming gaps on the way.
 
@@ -1065,7 +1065,7 @@ Read a commit_seq group incrementally after a cursor, confirming gaps on the way
 direct_set(id_: int, **kwargs: str) -> bool
 ```
 
-<small>Source: [`hetu/data/backend/base.py:1446`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1446)</small>
+<small>Source: [`hetu/data/backend/base.py:1463`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L1463)</small>
 
 UNSAFE! 只用于易失数据! 不会做类型检查!
 
@@ -1174,7 +1174,7 @@ is_same_txn_group(other: hetu.data.backend.table.TableReference) -> bool
 cancel_future_call(ctx: hetu.system.context.SystemContext, key: str) -> bool
 ```
 
-<small>Source: [`hetu/system/future.py:327`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/future.py#L327)</small>
+<small>Source: [`hetu/system/future.py:328`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/future.py#L328)</small>
 
 
 
@@ -1224,7 +1224,7 @@ create_future_call(
 )
 ```
 
-<small>Source: [`hetu/system/future.py:174`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/future.py#L174)</small>
+<small>Source: [`hetu/system/future.py:175`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/future.py#L175)</small>
 
 
 
@@ -1323,7 +1323,7 @@ ensure_future_call(
 )
 ```
 
-<small>Source: [`hetu/system/future.py:252`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/future.py#L252)</small>
+<small>Source: [`hetu/system/future.py:253`](https://github.com/Heerozh/HeTu/blob/main/hetu/system/future.py#L253)</small>
 
 
 

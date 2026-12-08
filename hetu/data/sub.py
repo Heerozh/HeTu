@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import numpy as np
 
+from hetu.common.stats import STATS
 from hetu.data.backend import BackendClient, MQClient, RowFormat
 from hetu.data.backend.base import (
     group_query_key_,
@@ -534,10 +535,13 @@ class TableSubscription(BaseSubscription):
         """
         先订阅、订上就生效：初始全量读完成之前弹出的通知攒进 pending（见 get_updated），读完再
         定向重读。整表重读太贵，不做补读：订阅生效后隔一个 interval 才全量读，生效前已在别的节点
-        上应用的写入不会再有通知，隔这一下，读到的副本也已应用（复制延迟在预算内）
+        上应用的写入不会再有通知，隔这一下，读到的副本也已应用（复制延迟在预算内）。读的节点
+        就是唯一的写入节点、没有副本时（`is_lag_free`，单机部署、开发环境）不用等：生效前提交的
+        写入都读得到，之后的都有通知
         """
         await hub.attach_(self, active=True)
-        await asyncio.sleep(hub.interval)
+        if not await self.servant.is_lag_free():
+            await asyncio.sleep(hub.interval)
         ref = self.table_ref
         rows, truncated = await read_whole_table_(self.servant, ref, self.max_rows)
         if truncated:
@@ -870,6 +874,11 @@ class SubscriptionHub:
     def mq(self) -> MQClient:
         """本订阅器的 MQClient（测试、压测看队列用）"""
         return self._mq
+
+    def stats_(self) -> tuple[int, int]:
+        """(订阅对象数, 各订阅成员数之和)：共享的订阅算一个对象，周期统计用"""
+        subs = self._by_token.values()
+        return len(subs), sum(len(sub.members) for sub in subs)
 
     @property
     def autostart(self) -> bool:
@@ -1494,10 +1503,12 @@ class SubscriptionHub:
         一样（设计稿 2026-10-10 §4.2）
         """
         fences: list[int] = []
+        started = 0.0
         try:
             work = self._repair(self._collect(batch, fences))
             if not work:
                 return
+            started = time.perf_counter()
             self._ticks += 1
             # 在本 tick 的任何读之前记下
             tick = self._staging = _Tick(self._ticks, self._effective_seq)
@@ -1519,6 +1530,8 @@ class SubscriptionHub:
                     self._staging = None
                     self._deliver(tick)
         finally:
+            if started:
+                STATS.hub_tick(time.perf_counter() - started)
             for fid in fences:
                 self._fire_fence(fid)
 
@@ -2046,6 +2059,7 @@ class SubscriptionBroker:
         self,
         backend: Backend,
         max_table_rows: int = 100_000,
+        max_range_limit: int = 200,
         hub: SubscriptionHub | None = None,
     ):
         """
@@ -2056,6 +2070,10 @@ class SubscriptionBroker:
         max_table_rows: int
             单次整表订阅（subscribe_table）允许的最大行数，超过则拒绝订阅。
             一般对应配置项 `MAX_TABLE_SUBSCRIPTION_ROWS`。
+        max_range_limit: int
+            范围订阅（subscribe_range）的 limit 上限，limit 要在 1 到它之间，否则抛 ValueError。
+            一般对应配置项 `MAX_RANGE_LIMIT`。
+            The cap on the limit of range subscriptions; usually `MAX_RANGE_LIMIT`.
         hub: SubscriptionHub | None
             处理订阅的 worker 级订阅器，默认取 backend 共享的那个（`SubscriptionHub.of`）。
             测试可以传入自己的实例。
@@ -2064,6 +2082,7 @@ class SubscriptionBroker:
         self._backend = backend
         self._hub = hub if hub is not None else SubscriptionHub.of(backend)
         self._max_table_rows = max_table_rows
+        self._max_range_limit = max_range_limit
 
         self._subs: dict[str, BaseSubscription] = {}  # key是sub_id
         # sub_id → 这次登记的记号（每次登记一个新的）：后半段、重复订阅据此认出 sub_id 还是不是它们
@@ -2104,7 +2123,7 @@ class SubscriptionBroker:
         self._borrowed.clear()
         self._synced.clear()
         # 两个退订并发，只等一个往返。内部关注的先撤：MQClient.close 在第一次 await 之前就同步
-        # 清掉回调，等订阅退订回来的期间顶号检测不会再触发（它会去 master 核一次，白读）
+        # 清掉回调，等订阅退订回来的期间顶号检测不会再触发（它会去副本核一次，白读）
         detach = asyncio.ensure_future(self._detach_all(subs)) if subs else None
         try:
             if self._watch_mq is not None:
@@ -2213,6 +2232,68 @@ class SubscriptionBroker:
                 "订阅，检查是否非法调用，caller：{caller}"
             ).format(
                 comp_name=table_ref.comp_name, index_name=index_name, caller=ctx.caller
+            )
+        )
+        return True
+
+    @classmethod
+    def _disallowed_query(
+        cls,
+        table_ref: TableReference,
+        ctx: Context,
+        index_name: str,
+        left: Any,
+        right: Any,
+        is_get: bool,
+    ) -> bool:
+        """
+        客户端查询白名单（组件的 `client_queries_`，见 `property_field` 的 `client_query`）：这个
+        索引没开放这种查法时警告并返回 True，客户端拿到的和没有表权限一样。admin 不受限。在参数
+        校验之后调：index_name 已确认是索引；left / right 是 get 按字面比较的值（`literal_bound_`
+        之后）或 range 的边界。get 一律算点查（按字面比较，最多一行）；range 是不是点查和
+        point_sub 同一个判定（`point_query_value_`）。设计稿 2026-11-29-client-query-allowlist
+        """
+        if ctx.is_admin():
+            return False
+        comp_cls = table_ref.comp_cls
+        allowed = comp_cls.client_queries_.get(index_name)
+        point = BackendClient.point_query_value_(
+            comp_cls.dtype_map_[index_name], left, right
+        )
+        is_point = is_get or point is not None
+        match allowed:
+            case "range":
+                return False
+            case "point" if is_point:
+                return False
+            case "caller" if point is not None and ctx.caller and point == ctx.caller:
+                return False
+        # 服务端打警告、写明怎么改，客户端不通知：回复和没有表权限一样（force 的 range 也回 None）
+        if index_name == "id":
+            hint = _(
+                "id 只能点查；按时间取最新的行请用带索引的时间戳字段，"
+                '并声明 client_query="range"'
+            )
+        elif allowed is None:
+            hint = _(
+                '客户端不能按它查询，需要的话在 property_field 里声明 client_query="{query}"'
+            ).format(query="point" if is_point else "range")
+        elif allowed == "point":
+            hint = _(
+                '只开放了点查（client_query="point"），要区间查询请声明 client_query="range"'
+            )
+        else:
+            hint = _('只能点查自己（client_query="caller"），值要等于登录的用户 id')
+        logger.warning(
+            _(
+                "⚠️ [📡Subscription] 不允许客户端这样查询 {comp_name}.{index_name}（{shape}）："
+                "{hint}，caller：{caller}"
+            ).format(
+                comp_name=table_ref.comp_name,
+                index_name=index_name,
+                shape=_("点查") if is_point else _("区间查询"),
+                hint=hint,
+                caller=ctx.caller,
             )
         )
         return True
@@ -2330,6 +2411,14 @@ class SubscriptionBroker:
         对象、不要拿它覆盖本地数据（官方 SDK 就是这样）。按 id 重复订阅客户端应该自己拦住；
         按非 id 索引订阅事先不知道会落到哪一行，落到已订阅的行是正常情况。
 
+        按 id 总是可以查；按别的索引查，要这个索引对客户端开放了点查（组件的 `client_queries_`，
+        见 `property_field` 的 `client_query`），否则回 (None, None)、服务端打警告，不读库。
+        admin 不受限。
+        `id` can always be queried; other indexes must allow client point queries (the
+        component's `client_queries_`, see `client_query` of `property_field`),
+        otherwise (None, None) is returned with a server warning. Admins are not
+        restricted.
+
         推送是尽力而为的最终一致：约 99% 的情况收到最新数据，Redis 压力过大时可能残留旧数据
         直到该行下次变更（见类说明）。
         Best-effort, eventually consistent: ~99% of the time the latest data arrives; stale
@@ -2338,9 +2427,10 @@ class SubscriptionBroker:
         Returns
         --------
         sub_id: str | None
-            订阅id，后续通过该id获取更新。如果未查询到数据，或rls不符，返回None。
+            订阅id，后续通过该id获取更新。如果未查询到数据、rls不符，或这个索引不允许客户端
+            点查，返回None。
         row: dict | None
-            订阅的行数据。如果未查询到数据，或rls不符，返回None。
+            订阅的行数据。如果未查询到数据、rls不符，或这个索引不允许客户端点查，返回None。
 
         See Also
         --------
@@ -2387,10 +2477,18 @@ class SubscriptionBroker:
         else:
             # 和 repo.get 一样按字面比较：字符串开头的 ( / [ 不是区间标记，"[GM]Bob" 不会订到
             # "GM]Bob" 那一行
+            bound = literal_bound_(query_value)
+            # 先校验参数（索引存在、值与分组值合法，不合法照旧抛错断开），再看这个索引开没开放
+            # 客户端点查：被拒的不读库
+            servant.check_range_(
+                table_ref, index_name, bound, None, 1, False, group=group
+            )
+            if self._disallowed_query(table_ref, ctx, index_name, bound, None, True):
+                return self._settled(None, None)
             ids = await servant.range(
                 table_ref,
                 index_name,
-                literal_bound_(query_value),
+                bound,
                 limit=1,
                 row_format=RowFormat.ID_LIST,
                 group=group,
@@ -2543,7 +2641,22 @@ class SubscriptionBroker:
         订阅会观察数据的变化/添加/删除，收到对应通知，由get_updates调用时处理。
 
         时间复杂度是O(log(N)+M)，N是index的总行数；M是limit。
+        limit 要在 1 到构造时给的 max_range_limit（配置项 `MAX_RANGE_LIMIT`，默认 200）之间，否则抛
+        ValueError，服务器里按非法操作断开连接。
+        The limit must be within 1..max_range_limit (`MAX_RANGE_LIMIT`, default 200);
+        otherwise ValueError is raised and the server closes the connection.
         Component权限是RLS时，查询后再根据权限筛选，limit为筛选前的行数，可能会获得少于limit行数据。
+
+        客户端能怎么查由组件的 `client_queries_` 决定（见 `property_field` 的 `client_query`）：
+        索引没开放、只开放了点查却做区间查询、`"caller"` 查的不是自己时，回 (None, [])、服务端
+        打警告，不登记、不读库。默认只有 id，以及判定为相等的 RLS 组件的判定列和 unique 索引能
+        点查；id 不能做区间查询。admin 不受限。
+        How clients may query is decided by the component's `client_queries_` (see
+        `client_query` of `property_field`); a query the index does not allow returns
+        (None, []) with a server warning, without registering or reading. By default
+        only `id`, plus the judgment column and unique indexes of RLS components with an
+        `eq` check, allow point queries; `id` never allows ranges. Admins are not
+        restricted.
 
         Notes
         -----
@@ -2579,8 +2692,8 @@ class SubscriptionBroker:
         Returns
         --------
         sub_id: str | None
-            订阅id，后续通过该id获取更新。如果无整表权限，返回None。
-            如果force为False，未查询到数据时，也会返回None。
+            订阅id，后续通过该id获取更新。如果无整表权限，或这个索引不允许客户端这样查，
+            返回None。如果force为False，未查询到数据时，也会返回None。
         rows: list[dict[str, Any]]
             订阅的多行数据，如果未查询到数据，返回空列表。
 
@@ -2632,6 +2745,19 @@ class SubscriptionBroker:
         servant.check_range_(
             table_ref, index_name, left, right, limit, desc, group=group
         )
+        # limit 还要在 1..MAX_RANGE_LIMIT：读接口里负数是不限行数，客户端一条订阅就能订下整张表（流量、
+        # worker 内存、区间查询每次索引写入都重读整个区间，设计稿 2026-11-29-range-limit-cap §1）。
+        # 只在这里拦，服务端的 repo.range 照旧
+        if not 1 <= limit <= self._max_range_limit:
+            raise ValueError(
+                _(
+                    "range 订阅的 limit 要在 1 到 {max_limit}（MAX_RANGE_LIMIT）之间，"
+                    "收到：{limit}"
+                ).format(max_limit=self._max_range_limit, limit=limit)
+            )
+        # 这个索引有没有开放这种查法（客户端查询白名单），参数校验过了才判：要用规范化后的值
+        if self._disallowed_query(table_ref, ctx, index_name, left, right, False):
+            return self._settled(None, [])
         group = group or None  # {} 与 None 是同一个查询
 
         sub_id = self.make_query_id_(
@@ -2854,7 +2980,7 @@ class SubscriptionBroker:
     ) -> Coroutine[Any, Any, tuple[str | None, list[dict]]]:
         """
         `subscribe_table` 的前半段：检查、登记（重复订阅也在这里认出来），订阅的初始化（订阅表级
-        频道，隔一个 interval 再全量读）交给 worker 级订阅器。返回后半段的协程，await 它得到与
+        频道，读的节点可能落后时隔一个 interval 再全量读）交给 worker 级订阅器。返回后半段的协程，await 它得到与
         `subscribe_table` 一样的 (sub_id, rows)，用法同 `begin_subscribe_get`。
 
         The first half of `subscribe_table`; see `begin_subscribe_get`.

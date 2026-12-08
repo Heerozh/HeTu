@@ -61,6 +61,13 @@ async def executor(tbl_mgr, chat_app):
     await executor.terminate()
 
 
+def test_chat_example_client_queries(chat_app):
+    """示例客户端（ChatView.cs）的两个查询要服务端开放：按 owner 列出在线成员、按 created_at_ms
+    取最新消息，都是区间查询"""
+    assert chat_app.OnlineUser.client_queries_.get("owner") == "range"
+    assert chat_app.ChatMessage.client_queries_.get("created_at_ms") == "range"
+
+
 def test_chat_example_exports_required_systems(chat_app):
     assert callable(chat_app.user_login)
     assert callable(chat_app.user_quit)

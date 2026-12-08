@@ -25,6 +25,14 @@ namespace HeTu
         public delegate void Callback(object[] args, bool cancel = false);
 
         private readonly ConcurrentQueue<PendingCallback> _requestCallbacks = new();
+        private readonly LogScope _log;
+
+        public ResponseManager() : this(null)
+        {
+        }
+
+        // 所属连接的日志作用域（LogScope 是 internal，带它的构造函数只能是 internal）
+        internal ResponseManager(LogScope log) => _log = log ?? LogScope.Default;
 
         /// <summary>
         ///     队列中的请求回调包装。
@@ -78,7 +86,7 @@ namespace HeTu
         public void CancelAll(string reason)
         {
             if (_requestCallbacks.IsEmpty) return;
-            Logger.Instance.Info($"{reason}, 取消所有等待任务...");
+            _log.Info($"{reason}, 取消所有等待任务...");
             foreach (var pending in _requestCallbacks)
                 pending.Callback?.Invoke(null, true);
             _requestCallbacks.Clear();

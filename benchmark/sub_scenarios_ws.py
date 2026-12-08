@@ -76,15 +76,12 @@ import psutil
 import redis
 import sub_scenarios_app as app
 import websockets.asyncio.client
-from cryptography.hazmat.primitives.asymmetric.x25519 import (
-    X25519PrivateKey,
-)
+from hetu_client import ClientPipeline, default_layers
 
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import Backend, RaceCondition, RowFormat
 from hetu.data.component import ComponentDefines
 from hetu.manager import ComponentTableManager
-from hetu.server import pipeline
 from hetu.system import SystemClusters
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -355,37 +352,18 @@ def _bytes(data: str | bytes) -> bytes:
     return data.encode() if isinstance(data, str) else data
 
 
-_PIPE: Any = None
-
-
-def _pipeline():
-    """每个进程一套 pipeline 层：层实例不带连接状态（服务端也是各连接共用），省得每条连接重建"""
-    global _PIPE
-    if _PIPE is None:
-        pipe = pipeline.MessagePipeline()
-        pipe.add_layer(pipeline.JSONBinaryLayer())
-        pipe.add_layer(pipeline.ZlibLayer())
-        crypto = pipeline.CryptoLayer()
-        pipe.add_layer(crypto)
-        _PIPE = (pipe, crypto)
-    return _PIPE
-
-
 async def ws_connect(url: str):
-    """连上并握手（同 tests/test_websocket.py），返回 (ws, pipeline, ctx)"""
+    """
+    连上并握手，返回 (ws, pipeline)。握手和编解码用 Python 客户端 SDK 的层（jsonb + zlib + crypto）：
+    hetu_client 的层带连接状态（zlib 流、nonce），一条连接一份
+    """
     ws = await websockets.asyncio.client.connect(
         url, max_size=None, open_timeout=120, ping_interval=None
     )
-    pipe, crypto = _pipeline()
-    pvt = X25519PrivateKey.generate()
-    hs = [b""] * pipe.num_handshake_layers
-    hs[-1] = pvt.public_key().public_bytes_raw()
-    await ws.send(pipe.encode(None, hs))
-    reply = pipe.decode(None, _bytes(await ws.recv()))
-    assert isinstance(reply, list)
-    ctx, _ = pipe.handshake(reply)
-    ctx[-1] = crypto.client_handshake(pvt.private_bytes_raw(), reply[-1])
-    return ws, pipe, ctx
+    pipe = ClientPipeline(default_layers())
+    await ws.send(pipe.hello())
+    pipe.handshake(_bytes(await ws.recv()))
+    return ws, pipe
 
 
 class Caller:
@@ -409,7 +387,7 @@ class Caller:
         self.pending: dict[int, dict[str, Any]] = {}
         self.records: list[dict[str, Any]] = []
 
-    async def run(self, ws, pipe, ctx) -> None:
+    async def run(self, ws, pipe) -> None:
         rng = random.Random(self.uid)
         loop = asyncio.get_running_loop()
         next_t = 0.0
@@ -447,7 +425,7 @@ class Caller:
                 req = ["rpcs", n, "rpcs_write", n, rid, self.chat]
             else:
                 req = ["rpc", "rpcs_write", n, rid, self.chat]
-            await ws.send(pipe.encode(ctx, req))
+            await ws.send(pipe.encode(req))
             try:
                 await asyncio.wait_for(done, 10)
             except TimeoutError:
@@ -541,37 +519,46 @@ async def _client_main(args, uids, url, ready, ctrl):
         caller = None
         item_sub = None
         async with sem:
-            ws, pipe, ctx = await ws_connect(url)
-            await ws.send(pipe.encode(ctx, ["rpc", "login", uid]))
-            msg = pipe.decode(ctx, _bytes(await ws.recv()))
+            ws, pipe = await ws_connect(url)
+            await ws.send(pipe.encode(["rpc", "login", uid]))
+            msg = pipe.decode(_bytes(await ws.recv()))
             assert isinstance(msg, list) and msg[0] == "rsp", msg
             if chat:
-                req = ["sub", "ChatMessage", "range", "id", 0, MAX_ID, args.limit, True]
+                req = [
+                    "sub",
+                    "ChatMessage",
+                    "range",
+                    "created_at_ms",
+                    0,
+                    MAX_ID,
+                    args.limit,
+                    True,
+                ]
             else:
                 req = ["sub", "Item", "range", "owner", uid, None, args.limit, False]
-            await ws.send(pipe.encode(ctx, [*req, True]))
-            msg = pipe.decode(ctx, _bytes(await ws.recv()))
+            await ws.send(pipe.encode([*req, True]))
+            msg = pipe.decode(_bytes(await ws.recv()))
             assert isinstance(msg, list) and msg[0] == "sub", msg[:2]
             state = states[uid] = {int(r["id"]) for r in msg[2]}
             if args.rpcs_rate > 0 and uid <= args.rpcs_conns:
                 caller = Caller(args, uid, calls_on)
                 if chat:  # chat 场景另订自己的物品，调用改的是它
                     req = ["sub", "Item", "range", "owner", uid, None, 10, False, True]
-                    await ws.send(pipe.encode(ctx, req))
-                    msg = pipe.decode(ctx, _bytes(await ws.recv()))
+                    await ws.send(pipe.encode(req))
+                    msg = pipe.decode(_bytes(await ws.recv()))
                     assert isinstance(msg, list) and msg[0] == "sub", msg[:2]
                     item_sub = msg[1]
                     caller.items = {int(r["id"]) for r in msg[2]}
                 else:
                     caller.items = state
                 callers.append(caller)
-                caller_tasks.append(asyncio.create_task(caller.run(ws, pipe, ctx)))
+                caller_tasks.append(asyncio.create_task(caller.run(ws, pipe)))
             with ready.get_lock():
                 ready.value += 1
         mine = f"r{uid}:"
         try:
             async for raw in ws:
-                msg = pipe.decode(ctx, _bytes(raw))
+                msg = pipe.decode(_bytes(raw))
                 if not isinstance(msg, list):
                     continue
                 if msg[0] != "updt":
@@ -683,7 +670,7 @@ async def _probe_main(args, url, ctrl):
     """
     rng = random.Random(20261115)
     setup_registry()
-    ws, pipe, ctx = await ws_connect(url)
+    ws, pipe = await ws_connect(url)
     rtts: list[tuple[float, float]] = []
     running = True
     want = asyncio.Event()
@@ -692,9 +679,9 @@ async def _probe_main(args, url, ctrl):
     request: list[Any] = []
 
     async def rpc(payload: list) -> Any:
-        await ws.send(pipe.encode(ctx, ["rpc", *payload]))
+        await ws.send(pipe.encode(["rpc", *payload]))
         while True:
-            msg = pipe.decode(ctx, _bytes(await ws.recv()))
+            msg = pipe.decode(_bytes(await ws.recv()))
             if isinstance(msg, list) and msg[0] == "rsp":
                 return msg[1]
 
@@ -961,7 +948,7 @@ async def check_consistency(args, states: dict[int, set[int]]) -> dict[str, Any]
         table = tables.get_table(app.ChatMessage)
         assert table
         ids = await master.range(
-            table, "id", 0, MAX_ID, args.limit, True, RowFormat.ID_LIST
+            table, "created_at_ms", 0, MAX_ID, args.limit, True, RowFormat.ID_LIST
         )
         want = {int(i) for i in ids}
         diffs = [(len(want - have), len(have - want)) for have in states.values()]
@@ -1444,9 +1431,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--port", type=int, default=23466)
     ap.add_argument("--workers", type=int, default=1, help="服务器 WORKER_NUM")
     ap.add_argument("--conns", type=int, default=2000)
-    ap.add_argument(
-        "--limit", type=int, default=0, help="item 默认 100，chat 默认 1024"
-    )
+    ap.add_argument("--limit", type=int, default=0, help="item 默认 100，chat 默认 200")
     ap.add_argument("--items", type=int, default=30, help="item：每人初始物品数")
     ap.add_argument("--items-min", type=int, default=20)
     ap.add_argument("--items-max", type=int, default=40)
@@ -1521,7 +1506,7 @@ def parse_args() -> argparse.Namespace:
     args.cprofile_steps = set(cpus(args.cprofile_steps))
     args.replicas = [u for u in args.replica.split(",") if u]
     if not args.limit:
-        args.limit = 100 if args.scenario == "item" else 1024
+        args.limit = 100 if args.scenario == "item" else 200
     if not args.rates:
         args.rates = "500,1000,2000" if args.scenario == "item" else "0.5,1,2,5"
     if not args.writers:

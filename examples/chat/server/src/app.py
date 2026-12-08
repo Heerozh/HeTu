@@ -7,7 +7,8 @@ import hetu
 
 @hetu.define_component(namespace="Chat", permission=hetu.Permission.EVERYBODY)
 class OnlineUser(hetu.BaseComponent):
-    owner: np.int64 = hetu.property_field(0, unique=True)
+    # 客户端按 owner 区间列出所有在线成员
+    owner: np.int64 = hetu.property_field(0, unique=True, client_query="range")
     name: str = hetu.property_field("", unique=True, dtype="U32")
     online: bool = hetu.property_field(False)
     last_seen_ms: np.int64 = hetu.property_field(0)
@@ -19,7 +20,8 @@ class ChatMessage(hetu.BaseComponent):
     name: str = hetu.property_field("", dtype="U32")
     text: str = hetu.property_field("", dtype="U256")
     kind: str = hetu.property_field("chat", dtype="U16")
-    created_at_ms: np.int64 = hetu.property_field(0, index=True)
+    # 客户端按时间取最新的消息
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
 
 
 def _now_ms() -> int:

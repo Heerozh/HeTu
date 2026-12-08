@@ -53,6 +53,8 @@ A simple chat room. Server code:
 class ChatMessage(hetu.BaseComponent):
     owner: np.int64 = hetu.property_field(0, index=True)
     text: str = hetu.property_field("", dtype="U256")
+    # client_query: clients may range-query by it (by default only id point queries)
+    created_at_ms: np.int64 = hetu.property_field(0, index=True, client_query="range")
 
 
 # Define a System: clients call it via RPC; it can run game logic or write to the database
@@ -64,6 +66,7 @@ async def user_chat(ctx: hetu.SystemContext, text: str):
     row = ChatMessage.new_row()
     row.owner = ctx.caller
     row.text = text
+    row.created_at_ms = int(time.time() * 1000)
     await ctx.repo[ChatMessage].insert(row)
 ```
 
@@ -82,9 +85,9 @@ _composerSend.clicked += () => {
 // Chat list: subscribe to server pushes and update the UI automatically
 _messageList.itemsSource = _messages;
 
-// Latest 1024 messages (desc: a larger snowflake id is newer)
+// Latest 200 messages (desc: newest created_at_ms first)
 var messageSub = await HeTuClient.Instance.WatchRange<ChatMessage>(
-    "id", 0, long.MaxValue, 1024, desc: true);
+    "created_at_ms", 0, long.MaxValue, 200, desc: true);
 messageSub.AddTo(gameObject); // Bind to the lifetime: unsubscribes when the GameObject is destroyed
 messageSub.ObserveAdd()  // Listen for new messages; the initial rows are emitted first (newest to oldest)
     .Subscribe(msg =>
@@ -150,12 +153,11 @@ Run with `-n 1 -p 1`: single-threaded, synchronous and blocking, so it mainly me
 
 ### About Python performance
 
-Python's speed is not a problem. CPUs now cost far less than developers, and Python
-does better on fast iteration, data analysis and the AI ecosystem.
+Python's speed is not a problem. With an async, distributed architecture, throughput
+and RTT depend on the Redis backend, not on the language.
 
-The Python community is very active, almost like a human-powered JIT. With an async,
-distributed architecture, throughput and RTT depend on the Redis backend, not on the
-language.
+In the AI era, Python's strengths count for even more: fast iteration, data analysis
+and a native AI ecosystem.
 
 ### Native computation
 
@@ -203,12 +205,10 @@ uv now manages your project, much like npm. Add HeTu to your project's dependenc
 uv add hetudb
 ```
 
-You also need a Redis deployment with persistence enabled. That is not covered here.
-
 Start HeTu:
 
 ```bash
-uv run hetu start --app-file=./app.py --db=redis://127.0.0.1:6379/0 --namespace=ssw --instance=server_name
+uv run hetu start --app-file=./app.py --namespace=ssw --instance=server_name
 ```
 
 See `hetu start --help` for other options. For example, you can start with
@@ -217,61 +217,17 @@ hetu/CONFIG_TEMPLATE.yml.
 
 ## 🎉 Production Deployment
 
-In production, we recommend deploying with Docker or installing directly with pip.
-
 ### Docker deployment
 
-Install Docker first, then create a `Dockerfile` in your project directory:
+Official docker image: https://hub.docker.com/r/heerozh/hetu
 
-```Dockerfile
-FROM heerozh/hetu:latest
-
-WORKDIR /app
-
-COPY . .
-RUN pip install .
-
-ENTRYPOINT ["hetu", "start", "--config=./config.yml"]
-```
-
-The image is published on [Docker Hub](https://hub.docker.com/r/heerozh/hetu). In
-mainland China, use `registry.cn-shanghai.aliyuncs.com/heerozh/hetu:latest` instead
-(inside Aliyun's internal network, use
-`registry-vpc.cn-shanghai.aliyuncs.com/heerozh/hetu:latest`).
-
-#### Launch
-
-Your project must use the src layout, or `RUN pip install .` will fail.
-
-Then run:
-
-```bash
-# Build your app image
-docker build -t app_image_name .
-# Start your app
-docker run -it --rm -p 2466:2466 --name server_name app_image_name
-```
+Copy your project into `/app` mount point.
 
 Docker lets you use HeTu's ability to start and stop instances freely. You can keep one
 always-on server on a yearly plan and run everything else on discounted spot
 (preemptible) instances. A reverse proxy then load-balances the connections.
 
-### Native pip deployment
-
-Containers usually cost about 20% in performance, so you may prefer a pip-based
-deployment for always-on servers.
-
-```bash
-# Go to your project directory
-cd your_app_directory
-
-# Start HeTu. In production, use `python -O` to strip asserts for better performance
-uv run python -O -m hetu start --config=./config.yml
-```
-
-uv installs the required Python version automatically. In mainland China, you can speed
-up downloads with a PyPI mirror such as
-`UV_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple`.
+Containers usually cost about 20% in performance, so you may prefer `uv run python -O -m hetu start --config=./config.yml` for always-on servers.
 
 ### Redis deployment
 
@@ -334,8 +290,6 @@ Head over to [GitHub Discussions](https://github.com/Heerozh/HeTu/discussions).
 ## ⚖️ Code Style
 
 Code is checked with basedPyright and PyCharm and formatted with Ruff.
-
-Docstrings must be bilingual (Chinese and English).
 
 # ©️ Copyright & Thanks
 

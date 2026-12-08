@@ -72,7 +72,7 @@ async def try_subscribe(backend: Backend, table) -> tuple[int, dict[str, int]]:
         try:
             async with asyncio.timeout(8):
                 sub_id, _rows = await broker.subscribe_range(
-                    table, ctx(), "id", 0, MAX_ID, 10, True
+                    table, ctx(), "created_at_ms", 0, MAX_ID, 10, True
                 )
             ok += bool(sub_id)
         except Exception as e:  # noqa: BLE001
@@ -103,6 +103,8 @@ async def main(args) -> None:
             row.owner = 1
             row.text = f"m{i}"
             row.ts = time.time()
+            # 订阅按 created_at_ms 取最新的行，不写的话全是 0，只靠同值按 id 排才"新的在前"
+            row.created_at_ms = int(row.ts * 1000)
             await s.using(app.ChatMessage).insert(row)
         return int(row.id)
 
@@ -129,7 +131,9 @@ async def main(args) -> None:
     tasks = []
     for i in range(N):
         b = SubscriptionBroker(backend)
-        sid, _rows = await b.subscribe_range(table, ctx(), "id", 0, MAX_ID, 10, True)
+        sid, _rows = await b.subscribe_range(
+            table, ctx(), "created_at_ms", 0, MAX_ID, 10, True
+        )
         assert sid
         brokers.append(b)
         tasks.append(asyncio.create_task(consume(i, b)))

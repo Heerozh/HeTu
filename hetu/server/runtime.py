@@ -41,6 +41,9 @@ from ..system import SystemClusters
 from ..system import lock as system_lock
 from ..system.future import future_call_task
 from . import pipeline
+from .admission import AnonymousConnectionLimiter, ShortConnectionLimiter
+from .config import rate_limits, stats_interval
+from .stats import stats_task
 
 logger = logging.getLogger("HeTu.root")
 
@@ -123,10 +126,7 @@ def prepare_worker(config: Mapping[str, Any]) -> None:
     SystemClusters().build_clusters(config["NAMESPACE"])
     SystemClusters().build_endpoints()
 
-    # 传递配置
-    connection.MAX_ANONYMOUS_CONNECTION_BY_IP = config.get(
-        "MAX_ANONYMOUS_CONNECTION_BY_IP", 0
-    )
+    # 传递配置。MAX_ANONYMOUS_CONNECTION_BY_IP 不在这里：匿名连接数在每个 runtime 的 anonymous_connections 里计
     connection.ENDPOINT_CALL_IDLE_TIMEOUT = config.get(
         "ENDPOINT_CALL_IDLE_TIMEOUT", 60 * 2
     )
@@ -320,10 +320,22 @@ class WorkerRuntime:
         self.tasks = TaskRegistry()
         # 后台任务：FutureCalls。续约、水位预留两个循环由 SnowflakeLease 自己管
         self.background = TaskRegistry()
-        # Connection 行已落库的连接协程、拆连接的清理任务，结束后自动移除，关服时要等它们
+        # 连接协程、拆连接的清理任务，结束后自动移除，关服时要等它们
         # 都结束（见 wait_connections_closed）
         self.live_connections: set[asyncio.Task] = set()
         self.cleanup_tasks: set[asyncio.Task] = set()
+        # 按 IP 限短连接（SHORT_CONNECTION_LIMITS_BY_IP）：适配层升级 WebSocket 之前查，serve_connection 断开时
+        # 记账。只在本 worker 的内存里，每次开服新建一个
+        self.short_connections = ShortConnectionLimiter.from_config(config)
+        # 同一 IP 的匿名连接数（MAX_ANONYMOUS_CONNECTION_BY_IP）：适配层升级 WebSocket 之前占名额，登录成功或连接
+        # 结束时还。也只在本 worker 的内存里，每次开服新建一个（设计稿 2026-11-29-lazy-connection-row §3.5）
+        self.anonymous_connections = AnonymousConnectionLimiter.from_config(config)
+        # 收发频率上限（CLIENT_SEND_LIMITS / SERVER_SEND_LIMITS）建 runtime 时就校验一次，配错直接起不来（不经
+        # hetu start 的启动路径也一样），不会开了服之后每条连接都抛异常。连接照旧每次从配置里读一份新的列表
+        rate_limits(config, "CLIENT_SEND_LIMITS")
+        rate_limits(config, "SERVER_SEND_LIMITS")
+        # 周期统计的间隔同上，开服之前校验
+        self.stats_interval = stats_interval(config)
         # 进程该以什么码退出：单进程模式丢租约时由适配层置为 LEASE_LOST_EXIT_CODE
         self.exit_code = 0
         # 节点发现（DISCOVERY 打开时）：广播地址 (ip, 端口)、本 worker 在注册表里的登记、已经注销过了
@@ -533,8 +545,15 @@ class WorkerRuntime:
         return unique
 
     def start_background(self) -> None:
-        """开始监听之后调用：开始执行到期的未来调用（FutureCalls），由 stop() 在释放租约之前停掉"""
+        """
+        开始监听之后调用：开始执行到期的未来调用（FutureCalls）；配了 STATS_INTERVAL 的再起周期统计。
+        都由 stop() 在释放租约之前停掉
+        """
         self.background.spawn(future_call_task(self), name="hetu:future_calls")
+        if self.stats_interval > 0:
+            self.background.spawn(
+                stats_task(self, self.stats_interval), name="hetu:stats"
+            )
 
     def start_registration(self) -> None:
         """

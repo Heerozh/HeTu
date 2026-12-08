@@ -22,7 +22,7 @@ CommitSeqDiverged(
 )
 ```
 
-<small>Source: [`hetu/data/backend/base.py:128`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L128)</small>
+<small>Source: [`hetu/data/backend/base.py:131`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L131)</small>
 
 
 **Bases:** `Exception`
@@ -81,7 +81,7 @@ The commit_seq sequence no longer matches what the consumer recorded.
 RaceCondition
 ```
 
-<small>Source: [`hetu/data/backend/base.py:79`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L79)</small>
+<small>Source: [`hetu/data/backend/base.py:82`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L82)</small>
 
 
 **Bases:** `Exception`
@@ -130,7 +130,7 @@ RaceCondition
 UniqueViolation
 ```
 
-<small>Source: [`hetu/data/backend/base.py:172`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L172)</small>
+<small>Source: [`hetu/data/backend/base.py:175`](https://github.com/Heerozh/HeTu/blob/main/hetu/data/backend/base.py#L175)</small>
 
 
 **Bases:** `IndexError`

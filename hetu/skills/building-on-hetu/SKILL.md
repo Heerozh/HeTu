@@ -22,13 +22,14 @@ Everything an app touches is exported at the top level:
 | Symbol                                                                               | Role                                                     |
 |--------------------------------------------------------------------------------------|----------------------------------------------------------|
 | `@define_component(namespace=, permission=, backend=, volatile=)`                    | Declare a typed table                                    |
-| `property_field(default, dtype=, index=, unique=, point_sub=, hidden=, groupby=, commit_seq=)` | Declare a column                               |
+| `property_field(default, dtype=, index=, unique=, point_sub=, hidden=, groupby=, commit_seq=, client_query=)` | Declare a column                 |
 | `BaseComponent`                                                                      | Base class for a component; `.new_row()`, `.new_rows(n)` |
 | `@define_system(namespace=, components=, permission=, depends=, retry=, call_lock=)` | Declare a transactional RPC                              |
 | `@define_endpoint(namespace=, permission=)`                                          | Declare a raw (non-transactional) RPC                    |
 | `SystemContext` / `EndpointContext`                                                  | The `ctx` passed into your function                      |
 | `Permission`                                                                         | `EVERYBODY` / `USER` / `OWNER` / `RLS` / `GM` / `ADMIN`  |
 | `elevate(ctx, user_id, ...)`                                                         | Promote a connection to authenticated                    |
+| `poke(ctx, *user_ids)`                                                               | Make those users' live connections run your `on_poke`    |
 | `ResponseToClient(data)`                                                             | Wrap a return value to send back to the client           |
 
 ## Minimal shape
@@ -40,7 +41,8 @@ import numpy as np
 
 @hetu.define_component(namespace="Game", permission=hetu.Permission.EVERYBODY)
 class Player(hetu.BaseComponent):
-    owner: np.int64 = hetu.property_field(0, unique=True)
+    # clients may only look up their own row by owner
+    owner: np.int64 = hetu.property_field(0, unique=True, client_query="caller")
     name: str = hetu.property_field("", dtype="U32")  # strings are fixed-width!
 
 
@@ -133,6 +135,10 @@ working examples — read them first.
   and `ResponseToClient` data is not filtered, so check the caller yourself
   (e.g. channel membership before returning chat history).
   `elevate(ctx, user_id)` is how a login System authenticates a connection.
+  `ctx.user_data` (which `RLS` reads on every push) only changes in that
+  connection's own calls: when someone else changes a user's membership, commit,
+  then `await hetu.poke(ctx, user_id)` so each of their connections runs your
+  `on_poke` System (as itself) to refresh it.
   `GM` (System/Endpoint-only) lets logged-in connections whose `ctx.group`
   starts with `"gm"` (and admins) call it; GMs otherwise read data like players.
   `ADMIN` is root-level for back-office tools only: never put a game-client
@@ -142,6 +148,16 @@ working examples — read them first.
   every subscription push (admins included; writes touching only hidden columns
   push nothing), and clients may not subscribe by it. Systems still read/write
   it, and `ResponseToClient` data is not filtered.
+- **Client queries are closed by default** — clients may only point-query `id`,
+  plus the judgment column and unique indexes of `eq`-checked `OWNER` / `RLS`
+  components (`owner` of `OWNER` only for the caller's own value). Open other
+  indexes with `property_field(..., client_query="point" | "range" | "caller")`;
+  `id` never allows ranges, so "latest N" needs an indexed timestamp column with
+  `client_query="range"`. Disallowed queries return null to the client and log a
+  server warning. Not part of the schema (no `hetu upgrade`); the field must
+  already be indexed. On `OWNER` / `RLS` components, opening `range` on another
+  index means filter-after-read (other users' rows still use up `limit`); sort
+  your own rows with a composite index grouped by the judgment column instead.
 - **Subscriptions** — clients `select` one row (by unique key) or `range` over an
   indexed column; the server pushes deltas via Redis pub/sub, permission-filtered.
   No polling.
@@ -275,11 +291,16 @@ client uses `HeTuClient.Instance` (one raw socket) or, preferred,
 `HeTuSessionClient.Instance` (auto-reconnect + subscription replay):
 `CallSystem(name, args...)` (or `CallSystemAwaitPush`, which returns only after
 the subscription pushes the call caused have arrived), `WatchRow<T>(index, value)`,
-`WatchRange<T>(index, lo, hi, limit)`. Subscriptions hold a server resource and
+`WatchRange<T>(index, lo, hi, limit)` (`limit` is 1..`MAX_RANGE_LIMIT`, 200 by
+default; outside that the server closes the connection). Subscriptions hold a server resource and
 **must be disposed** (`sub.AddTo(gameObject)`). See `unity-client.md`.
 `ADMIN`-permission Components are **skipped** by codegen (no C# class emitted) —
 they're server-only. A GM tool that needs one can still subscribe **untyped**
 via the `DictComponent` overload and casting yourself; no generated type required.
+
+Load-test bots, tool scripts and tests in Python use `hetu_client` instead
+(`ClientSDK/python`, docs `python-client.md`, skill [[hetu-python-client]]): same
+protocol and call / watch semantics, many connections per process, no auto-reconnect.
 
 ## CLI
 
@@ -292,7 +313,7 @@ via the `DictComponent` overload and casting yourself; no generated type require
 
 - **Docs**: https://github.com/Heerozh/HeTu/tree/main/docs/en —
   `getting-started.md`, `tutorial/chat-room.md`, `concepts.md`,
-  `unity-client.md`, `advanced.md`, `operations.md` (or the site
+  `unity-client.md`, `python-client.md`, `advanced.md`, `operations.md` (or the site
   https://hetudb.vercel.app/).
 - **`hetu/llms.txt`** — a link index shipped inside the installed package.
 - **Engine source** — open it to read an API instead of guessing. Locate with
@@ -304,5 +325,5 @@ via the `DictComponent` overload and casting yourself; no generated type require
   in-process runtime behind `hetu call` / `shell` and `Sandbox`), `headless.py`
   (table client for non-server processes), `CONFIG_TEMPLATE.yml` (every config key).
 - **Advanced** (`advanced.md`): scheduled `FutureCalls`, `call_lock` idempotency,
-  the `on_disconnect` hook, per-connection limits, NumPy patterns over `range()`
-  results, custom pipeline layers.
+  the `on_disconnect` / `on_poke` hooks (`hetu.poke`), per-connection limits, NumPy
+  patterns over `range()` results, custom pipeline layers.

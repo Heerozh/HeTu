@@ -3,7 +3,7 @@ title: "高级功能"
 description: "用于垂直分片的`System`副本、定时FutureCall、生命周期钩子、原始`Endpoints`、自定义管道层、范围查询的NumPy模式，以及项目进入实战阶段后你会用到的其他引擎内部机制。"
 type: docs
 weight: 38
-prev: unity-client
+prev: python-client
 next: operations
 ---
 
@@ -12,7 +12,7 @@ next: operations
 - **[`System` 副本](#system-副本通过标签后缀实现垂直分片)** —— 针对多个独立的表复用同一个 `System` 主体，这样中心 `Component` 就不会把所有依赖的 `System` 拉入同一个集群。
 - **[未来调用](#未来调用定时和循环system调用)** —— 持久化的定时和循环服务器端任务。
 - **[`call_lock`](#call_lock与幂等system执行)** —— 使 `System` 在重试时具备幂等性。
-- **[生命周期钩子](#the-on_disconnect-hook)** —— `on_disconnect` 在套接字关闭时运行。
+- **[生命周期钩子](#the-on_disconnect-hook)** —— `on_disconnect` 在套接字关闭时运行；[`on_poke`](#on_poke-钩子) 让别人改了用户的身份之后，他的连接刷新自己的 `user_data`。
 - **[原始 `Endpoints`](#原始endpoints多system或非数据库rpc)** —— 无事务的 RPC 处理器，用于非数据库工作或独立调用多个 `System`。
 - **[每连接状态](#每连接状态user_data-group-和-limits)** —— `ctx.user_data`、通过 `ctx.group` 授予管理员 / GM 权限，以及速率限制覆盖。
 - **[提前 `session_commit` / `session_discard`](#提前-session_commit--session_discard)** —— 在 `System` 主体返回之前提交（或放弃）事务。
@@ -104,6 +104,7 @@ async def schedule_my_bonus(ctx: hetu.SystemContext, delay_seconds: float):
 - **触发粒度约为 1 秒。** 每个工作器运行一个 `future_call_task` 后台协程：每轮扫一遍所有未来调用表（主表和各个副本），执行已到期的，都没到期就睡到最早的下一条、最多 1 秒，所以新建的调用最迟约 1 秒后被发现；不要将其用于亚秒级精度。调用只会晚、不会早于 `at` 执行：目标 `System` 里读到的 `ctx.timestamp` 不小于 `at`，在里面校验“到点没有”（如读条结束）是安全的。
 - **事务持续冲突的调用不会占住调度。** 每个工作器逐条执行未来调用。目标 `System` 遇到 `RaceCondition` 时原地重试约 2 秒，还冲突就放弃这一轮、继续执行下一条，并打一条限频的警告说明冲突原因；这条最迟约 5 秒后重投（`timeout` 更短的按 `timeout`），所以一次性调用仍然保证成功。一直冲突的调用就一直跑不成，要缩小它读写的范围，比如不依赖区间的 `range` 传 `phantom_check=False`。`timeout=0` 的调用放弃就丢了，所以没有这个限制：它会重试到 `System` 的 `retry=` 上限，这期间占着这个工作器的循环，后面到期的调用都要等。
 - **执行 `ctx` 没有用户身份。** 调度器作为内部流量运行——`ctx.caller` 是 `0`，`ctx.address` 是 `localhost`。如果工作需要用户 ID，请在 `args` 中显式传递。
+- **目标 `System` 里能用 `ctx.systems`**：`ctx.systems.call(...)` 嵌套调用别的 `System`，`hetu.poke` 戳人。嵌套的那次调用不受上面约 2 秒的限制，按它自己的 `retry=` 重试，冲突多时会更久地占住这个工作器的循环。
 - **权限警告。** 如果目标 `System` 的 `permission=USER`（或任何非 `ADMIN`/`None` 的值），`create_future_call` 会发出警告，因为同一个 `System` 现在也可能由客户端直接调用。最佳实践是未来调用目标使用 `permission=None`。
 
 ### 为什么 `create_future_call` 要使用 `:scheduler` 后缀
@@ -185,9 +186,55 @@ async def on_disconnect(ctx: hetu.SystemContext):
 
 - **`permission=None`** 以保证安全。任何其他值也会生成一个同名的客户端可调用 `Endpoint`，恶意客户端可以随意触发你的“断开连接”行为。引擎本身在套接字关闭调用此钩子时会忽略权限。
 - **`ctx.caller`** 是用户 ID（如果连接已提升）或 `0`（如果它在登录前已断开连接）。请相应地进行防护。
-- **被顶号的连接以 `ctx.caller == 0` 运行钩子。** 同一账号在别的连接登录（`elevate(..., kick_logged_in=True)`）时，旧连接会被断开，它的 `on_disconnect` 按匿名连接运行：账号已经在新连接上，新连接的登录逻辑可能已经跑过（比如把用户标成在线），旧连接不能再把它标成离线。极少数情况下，旧连接恰好在账号于别处登录的同一时刻自己断开，它的钩子仍可能以用户身份运行；如果这对你很重要，就在登录时把 `ctx.connection_id` 记进用户行，钩子里比对一致后再改。
+- **被顶号的连接以 `ctx.caller == 0` 运行钩子。** 同一账号在别的连接登录（`elevate(..., kick_logged_in=True)`）时，旧连接会被断开，它的 `on_disconnect` 按匿名连接运行：账号已经在新连接上，新连接的登录逻辑可能已经跑过（比如把用户标成在线），旧连接不能再把它标成离线。极少数情况下，旧连接恰好在账号于别处登录的同一时刻自己断开，而服务器读的副本还没同步到这次顶号（落后超过复制延迟预算，见[运维](operations.md)），它的钩子仍可能以用户身份运行；如果这对你很重要，就在登录时把 `ctx.connection_id` 记进用户行，钩子里比对一致后再改。
 - 钩子在正常事务中运行，因此失败会在 `RaceCondition` 时重试。不要在此处阻塞外部服务——连接已经不存在了。
-- 触发 `on_disconnect` 是尽力而为的：如果工作器进程被杀死（`SIGKILL`、机器断电），钩子会被跳过。对于保证清理，请将此钩子与周期性 Future Call 配对，以回收过期的 `last_active` 连接。
+- 触发 `on_disconnect` 是尽力而为的：如果工作器进程被杀死（`SIGKILL`、机器断电），钩子会被跳过。对于保证清理，请将此钩子与周期性 Future Call 配对，清理你自己的数据（比如长时间没有活动、却还标着在线的玩家）。不要按 `last_active` 删 `Connection` 行：没有调用的连接不会刷新它，而行被删掉的连接再也判不出被顶号。
+
+## `on_poke` 钩子
+
+`ctx.user_data` 只能在这条连接自己的调用里改。别人改了他的身份（被踢出军团、被开除势力）时，他连接上的还是旧值：RLS 订阅每次推送都按 `ctx.user_data` 现判可见性，客户端不主动刷新（比如改版客户端）的话，就会一直收到旧组之后写入的行，直到重连。
+
+这时在改身份的 `System` 里提交之后调用 `await hetu.poke(ctx, *user_ids)`：这些用户在本实例当前在线的每条连接（不管在哪个工作器）都会以自己的身份（`ctx.caller`、`ctx.user_data`、`ctx.group` 都是那条连接的）跑一次名为 `on_poke` 的 `System`，在里面按库里的现状刷新 `user_data`：
+
+```python
+@hetu.define_system(
+    namespace="MyGame",
+    components=(Member,),
+    permission=hetu.Permission.USER,
+)
+async def kick_member(ctx: hetu.SystemContext, user_id: int):
+    row = await ctx.repo[Member].get(owner=user_id)
+    ...  # 检查 ctx.caller 是不是军团长
+    row.legion = 0
+    await ctx.repo[Member].update(row)
+    await ctx.session_commit()  # 先提交
+    await hetu.poke(ctx, user_id)  # 再戳
+
+
+@hetu.define_system(
+    namespace="MyGame",
+    components=(Member,),
+    permission=None,  # 不可由客户端调用
+)
+async def on_poke(ctx: hetu.SystemContext):
+    row = await ctx.repo[Member].get(owner=ctx.caller)
+    ctx.user_data["legion"] = int(row.legion) if row else 0
+```
+
+注意：
+
+- **在事务外调用 `hetu.poke`**：先 `await ctx.session_commit()`，在事务里调用会抛 `RuntimeError`。所以事务回滚、冲突重试时走不到它，不会戳。`Endpoint`、未来调用、`hetu call` 里也都能戳。
+- **`on_poke` 没有参数**：按库里的现状刷新。没定义 `on_poke` 时 `hetu.poke` 什么都不做；用户不在线时什么都不发生；`0` 跳过。
+- **大约一个复制延迟预算之后才跑**（默认 0.1 秒，和订阅推送同一量级）：`on_poke` 读的是副本，要等它同步到戳之前提交的数据。连着戳几次可能合并成一次，但最后一次戳之后至少跑一次。
+- **戳是尽力而为的，有小概率丢失**：副本落后超过预算时，`on_poke` 可能读到旧值，这次戳等于没生效；提交之后、戳之前工作器进程崩溃，或者写信号行一直冲突（副本落后太多，重试约 1.5 秒仍失败，只记一条警告），这次戳也就丢了。下一次戳、或者用户重新登录时会纠正。要求严格的判断请在 `System` 里读库。
+- **登录之后也会跑一次**（`elevate` 之后，同样约一个预算之后）：订阅生效之前来的戳收不到通知，这一次兜住它。所以把 `on_poke` 写成幂等的"按现状刷新"，别在里面做只该发生一次的事。
+- **不给客户端发任何帧**，不占发送频率上限；返回值被丢弃。`on_poke` 抛错只记日志，不断开连接。已确认被顶号的连接不跑；断开连接时还在跑的 `on_poke` 会先被取消，然后才跑 `on_disconnect`。
+- **`on_poke` 有自己的 `ctx`**，和这条连接上的调用可以同时进行，互不等待：`ctx.caller`、`ctx.group`、`ctx.connection_id` 照抄连接的，`ctx.user_data` 就是连接的那个 `dict`。就地改它（`ctx.user_data["legion"] = ...`）立即生效，之后推送的行就按新值判 RLS；改 `ctx.group` 要等 `on_poke` 跑完才写回连接。**`user_data` 一律就地改，不要整个换掉**，`on_poke` 里不要，这条连接的别的调用里也不要：两边同时进行，整个换掉的话，另一边对旧 `dict` 的修改会丢。
+- **凡是改变归属的地方都戳一下当事人，包括他自己的那次调用**（比如加入军团之后戳自己）：`on_poke` 可能和这条连接上的调用交错改 `user_data`，最后一次戳之后它至少再跑一次，结果才是对的。
+- **已经推给客户端的行不会撤回**：可见性变了之后不再写入的旧行，客户端手里那份还在，需要的话让客户端自己清。
+- **`permission=None`**，理由同 `on_disconnect`。
+- `Sandbox.call` 每次都是新连接，收不到戳；单测 `on_poke` 用 `call_system("on_poke", caller=..., user_data=...)`。
+- 戳的信号存在 `core` 命名空间的易失表 `UserPoke` 里（每个被戳过的用户一行），`hetu upgrade` 时清空。
 
 ## 原始 `Endpoints`（多 `System` 或非数据库 RPC）
 
@@ -228,10 +275,10 @@ async def my_system(ctx: hetu.SystemContext, ...):
 
 每个字段的用途：
 
-- **`ctx.user_data: dict[str, Any]`** —— 每个连接的任意状态。用于缓存用户的主要 `OnlineUser` 行、当前区域等。*不*持久化；套接字关闭时消失。它也是 `rls_compare` 第三个元组元素的默认来源（当 `ctx` 本身未找到命名属性时）；两处都找不到时，该组件的行对这个连接一律不可见。
+- **`ctx.user_data: dict[str, Any]`** —— 每个连接的任意状态。用于缓存用户的主要 `OnlineUser` 行、当前区域等。*不*持久化；套接字关闭时消失。它也是 `rls_compare` 第三个元组元素的默认来源（当 `ctx` 本身未找到命名属性时）；两处都找不到时，该组件的行对这个连接一律不可见。别人改了用户的身份（比如把他踢出军团）时，用 `hetu.poke` 让他的连接刷新，见 [`on_poke` 钩子](#on_poke-钩子)。
 - **`ctx.group: str`** —— 连接的组标签。默认是 `"guest"`；引擎将以 `"admin"` 开头的任何值视为管理员（跳过 RLS 行过滤器，并允许 `Permission.ADMIN` 门控的调用）。从受信任的登录 `System` 设置 `ctx.group = "admin"` 是在 HeTu 中授予管理员权限的方式——没有单独基于令牌的管理员端点。admin 是 root 级权限，只给后台管理工具的连接，不要给游戏客户端的连接（GM 账号也不行），游戏里的管理权限一律用 GM。以 `"gm"` 开头的值视为 GM：已登录的 GM 连接能调用 `Permission.GM` 门控的 `System`/`Endpoint`，除此之外和普通玩家一样（订阅照样按 RLS 过滤，订不了 `ADMIN` `组件`）。GM 账号在登录 `System` 里 `elevate` 之后设 `ctx.group = "gm"`。
-- **`ctx.client_limits` / `ctx.server_limits`** —— `[max_count, window_seconds]` 对的列表。一旦超出任何一对，引擎就会断开连接。`elevate()` 会自动将这些限制乘以 10 倍，因此登录后的用户获得匿名连接所没有的余量。如果需要为机器人账户等自定义预算，可以在自己的逻辑中覆盖每个连接的设置。
-- **`ctx.max_row_sub` / `ctx.max_index_sub` / `ctx.max_table_sub`** —— 活动 `Get`、`Range` 和 `Table`（整表）订阅数量的上限。`elevate()` 会将其乘以 50 倍。根据需要收紧或放宽。整表订阅的单表行数上限是全局配置 `MAX_TABLE_SUBSCRIPTION_ROWS`，不在 `ctx` 上。
+- **`ctx.client_limits` / `ctx.server_limits`** —— 收、发消息的频率上限，`[n, t]` 的列表，每一项是一个令牌桶：一口气最多连发 n 条，之后每秒补回 n/t 条。任何一项不够了，引擎就以 `4002` 断开连接。`elevate()` 会把每一项的 n 乘以 10（连发上限和补回速度都乘 10），因此登录后的用户获得匿名连接所没有的余量。如果需要为机器人账户等自定义预算，可以在自己的逻辑中改本连接的设置（每个连接各有一份，改了不影响别的连接）：连接中途换掉档位时，已经用掉、还没补回来的量照记；格式不对的项（比如 t 为 0）不生效，服务器记一条错误。
+- **`ctx.max_row_sub` / `ctx.max_index_sub` / `ctx.max_table_sub`** —— 活动 `Get`、`Range` 和 `Table`（整表）订阅数量的上限。`elevate()` 会将其乘以 50 倍。根据需要收紧或放宽。整表订阅的单表行数上限是全局配置 `MAX_TABLE_SUBSCRIPTION_ROWS`，不在 `ctx` 上。`Range` 订阅单次的行数上限也是全局配置：`MAX_RANGE_LIMIT`（默认 200，`limit` 超过它或小于 1 按非法操作断开连接），所以每个连接 `Range` 订阅的行数最多是 `max_index_sub × MAX_RANGE_LIMIT`。
 - **`ctx.race_count`** —— 当前事务的重试次数。用于退避非幂等副作用：`if ctx.race_count == 0: send_email(...)` 仅在第一次尝试时发送电子邮件。
 
 `ctx.timestamp` 在每次 `System`/`Endpoint` 调用开始时设置为 `time()`，因此可以安全地用作“现在”，无需重新读取时钟。
@@ -358,8 +405,11 @@ async def add_item(ctx: hetu.SystemContext, tpl: int, n: int):
 @hetu.define_component(namespace="ssw", permission=hetu.Permission.OWNER)
 class ChangeLog(hetu.BaseComponent):
     owner: np.int64 = hetu.property_field(0)
-    # 每个 owner 各自从 1 连续编号；不写 groupby 就是整张表一个序列
-    seq: np.int64 = hetu.property_field(0, commit_seq=True, groupby="owner")
+    # 每个 owner 各自从 1 连续编号；不写 groupby 就是整张表一个序列。client_query 让客户端能按它
+    # 订阅区间（客户端消费，见下文），只在服务端消费的话不用写
+    seq: np.int64 = hetu.property_field(
+        0, commit_seq=True, groupby="owner", client_query="range"
+    )
     kind: np.int16 = hetu.property_field(0)
 ```
 
@@ -434,7 +484,8 @@ async def consume(ctx: hetu.SystemContext, owner: int):
 - **易失表**：每次维护后号从 1 重来，消费方的游标要跟着清。
 - **库外消费方**（游标存在库外，比如用 headless 读命令表、把日志同步到外部系统）：不在事务里，用
   `servant_seq_read`，写法见下一小节。
-- **客户端消费**：订阅 `WatchRange("seq", cursor + 1, inf, limit, group: …)`，见[Unity 客户端 SDK](unity-client.md)。
+- **客户端消费**：订阅 `WatchRange("seq", cursor + 1, inf, limit, group: …)`，`seq` 要声明 `client_query="range"`，
+  见[Unity 客户端 SDK](unity-client.md)。
 
 ### 库外消费方：`servant_seq_read`
 
@@ -695,7 +746,7 @@ class GameLog(hetu.BaseComponent): ...
 
 `namespace="core"` 是唯一的例外：在启动时，集群构建器通过合成一个引用它的空全局 `System` 自动固定每个核心 `Component`。然后无论用户代码做什么，该 `Component` 都会出现在每个命名空间的表管理器中。
 
-为什么引擎需要这样：HeTu 自己的基础设施表——`Connection`（每个 websocket 的存在记录）和 `WorkerLease`（SnowflakeID 工作器 ID 池）——是通过 `tbl_mgr.get_table(Connection)` 从引擎内部直接访问的。它们从未被用户定义的 `Systems` 引用。如果没有 `core`，这些表就不会被创建，引擎也就无法跟踪连接或分配工作器 ID。
+为什么引擎需要这样：HeTu 自己的基础设施表——`Connection`（每个已登录连接的记录，登录时插入）和 `WorkerLease`（SnowflakeID 工作器 ID 池）——是通过 `tbl_mgr.get_table(Connection)` 从引擎内部直接访问的。它们从未被用户定义的 `Systems` 引用。如果没有 `core`，这些表就不会被创建，引擎也就无法跟踪连接或分配工作器 ID。
 
 对于应用程序代码，这主要是一个实现细节。合法的用户端使用场景很窄：你想让某个 `Component` 存在于数据库中，但只能通过直接后端调用（`direct_set`/`direct_get`）进行读写。如果某个常规 `System` 会触及它，那就给它一个普通的命名空间——它会被自动加载。
 
@@ -739,6 +790,8 @@ PACKET_LAYERS:
 - 是否需要握手指定（`is_handshake_required()`）决定它是否在 websocket 打开期间有机会协商参数。大多数层（压缩、分帧）返回 `False`。默认的 `crypto` 层返回 `True` 以执行 ECDH 密钥交换。
 
 Unity SDK 附带了匹配的默认值。如果你添加了自定义层，你需要一个匹配的客户端实现——线路上没有自动发现机制。
+客户端在连接之前配置：默认连接用 `HeTuClient.Instance.SetupPipeline(...)`；`new HeTuSessionClient(name)` 出来的
+会话自带一条连接，用 `session.SetupPipeline(...)`（只能在会话不在运行时调用）。层对不上时服务器会以 4002 断开握手。
 
 ## 自定义 HTTP 端点
 
@@ -781,10 +834,11 @@ def setup(app: web.Application):
 
 ## 可操作性可见性：重放与慢日志
 
-HeTu 暴露了两个容易被忽略的专用日志记录器：
+HeTu 暴露了三个容易被忽略的专用日志记录器：
 
 - **`HeTu.replay`** —— 每个连接事件（握手、RPC 调用、非法请求、websocket 关闭）都会以 `INFO` 级别发送到此日志记录器。默认配置将其写入循环的 `replay.log`。逐行重放该日志可以重现服务器看到的精确顺序——对于诊断“我无法重现”的 bug 非常宝贵。将级别设置为 `ERROR` 可完全禁用（引擎会快速路径处理字符串格式化开销）。
 - **`HeTu.root` 慢日志** —— 引擎会测量每个 `System` 调用的挂钟时间和 `RaceCondition` 重试次数。当单个调用超过约 1 秒或 5 次重试时，它会记录一条警告，其中包含该工作器上最慢/争用最激烈的 `Systems` 的前 20 个表。每个工作器随机选择一个 60–600 秒的抑制间隔，以避免所有副本同时打印相同的警告。
+- **`HeTu.stats` 周期统计** —— 配置 `STATS_INTERVAL`（秒，缺省 0 = 关）大于 0 时，每个工作器每隔这么久打一行 `📊 [Stats] ` + 紧凑 JSON。窗口量是距上一行的增量：`cpu`（本进程用掉的 CPU 秒）、`lag`（事件循环延迟 `[平均, 最大]` 毫秒）、`hub`（订阅处理的 tick 数与挂钟秒数）、`push` / `reply`（发出的推送 / 其余帧的 `[帧, 字节]`，字节是压缩加密之后的）、`pool`（Redis 连接池满了排队的 `[次, 秒, 最长秒, 超时]`）、`sys`（每个 `System` 的 `[次, 秒, 最长秒, 冲突, 失败]`，客户端调用、嵌套调用、未来调用都算，重试算在同一次里）、`future`（本工作器取出的未来调用 `[条, 晚的秒数之和, 最晚秒]`，晚 = 取出时刻 − 到期时刻）。瞬时量：`t`（打这一行的 epoch 秒）、`conn`（连接数）、`subs`（`[订阅对象, 成员]`，共享的订阅算一个对象）、`due`（已到期 1 秒以上、还没被取走的未来调用条数；各工作器读的是同一张表，汇总时取最大）。可以交给日志平台按工作器画曲线，或在压测时按行解析；要单独调级别、写到别的文件，就配 `HeTu.stats` 这个日志记录器。
 
 两者都在 `config.yml` 的 `LOGGING:` 部分（标准 `dictConfig`）中配置。你会在 `hetu/CONFIG_TEMPLATE.yml` 中通过处理器名称看到它们。
 

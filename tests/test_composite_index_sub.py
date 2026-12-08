@@ -322,7 +322,8 @@ async def test_group_subscription_owner_permission(
     class Bag(BaseComponent):
         owner: np.int64 = property_field(0, index=True)
         zone: np.int32 = property_field(0)
-        level: np.int32 = property_field(0, groupby="zone")
+        # OWNER 表上按别的分组查，结果先查后筛：要开放
+        level: np.int32 = property_field(0, groupby="zone", client_query="range")
 
     backend = broker._backend
     ref = create_ref(Bag, backend)
@@ -355,7 +356,7 @@ def def_team_score():
     class TeamScore(BaseComponent):
         team: np.int32 = property_field(0)
         zone: np.int32 = property_field(0)
-        score: np.float32 = property_field(0.0, groupby="zone")
+        score: np.float32 = property_field(0.0, groupby="zone", client_query="range")
         qty: np.int32 = property_field(0)
 
     return TeamScore

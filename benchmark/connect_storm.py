@@ -199,10 +199,8 @@ def wait_file(path: Path, timeout: float):
 
 async def client_main(args):
     import websockets
-    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    from hetu_client import ClientPipeline, default_layers
     from websockets.exceptions import InvalidStatus
-
-    from hetu.server import pipeline
 
     port = args.caddy_port if args.caddy else args.port
     url = f"ws://127.0.0.1:{port}/hetu/bench"
@@ -227,27 +225,19 @@ async def client_main(args):
             max_size=None,
         )
         try:
-            pipe = pipeline.MessagePipeline()
-            pipe.add_layer(pipeline.JSONBinaryLayer())
-            pipe.add_layer(pipeline.ZlibLayer())
-            crypto = pipeline.CryptoLayer()
-            pipe.add_layer(crypto)
-            key = X25519PrivateKey.generate()
-            msg = [b""] * pipe.num_handshake_layers
-            msg[-1] = key.public_key().public_bytes_raw()
-            await ws.send(pipe.encode(None, msg))
-            reply = cast(list[bytes], pipe.decode(None, cast(bytes, await ws.recv())))
-            ctx, _ = pipe.handshake(reply)
-            ctx[-1] = crypto.client_handshake(key.private_bytes_raw(), reply[-1])
+            # 握手：jsonb + zlib + crypto，用 Python 客户端 SDK 的层（hetu_client 的层带连接状态，一条连接一份）
+            pipe = ClientPipeline(default_layers())
+            await ws.send(pipe.hello())
+            pipe.handshake(cast(bytes, await ws.recv()))
         except BaseException:
             await ws.close()
             raise
-        return ws, pipe, ctx
+        return ws, pipe
 
     async def call(conn):
-        ws, pipe, ctx = conn
-        await ws.send(pipe.encode(ctx, ["rpc", "hello_world"]))
-        reply = cast(list, pipe.decode(ctx, cast(bytes, await ws.recv())))
+        ws, pipe = conn
+        await ws.send(pipe.encode(["rpc", "hello_world"]))
+        reply = cast(list, pipe.decode(cast(bytes, await ws.recv())))
         assert reply[1] == ["世界收到"], reply
 
     def describe(e: Exception) -> tuple[str, bool]:
@@ -341,7 +331,7 @@ async def client_main(args):
         {"lat": lats, "errors": steady_errors, "trickle_errors": trickle_errors},
     )
     await await_file(out / "close.json")
-    for ws, _pipe, _ctx in conns + extra:
+    for ws, _pipe in conns + extra:
         await ws.close()
 
 

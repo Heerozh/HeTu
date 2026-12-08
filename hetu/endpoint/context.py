@@ -6,6 +6,7 @@
 """
 
 from dataclasses import dataclass, field
+from enum import IntEnum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -16,6 +17,23 @@ if TYPE_CHECKING:
 
 # rls_check 用的"未找到"哨兵；不能用 np.nan 当哨兵，因为 np.isnan 对字符串/None 会抛 TypeError
 _UNSET = "__UNSET__"
+
+
+class ConnectionRow(IntEnum):
+    """
+    本连接的 Connection 行落没落库（`Context.connection_row_`）。行在登录时才插入（设计稿
+    docs/superpowers/specs/2026-11-29-lazy-connection-row-design.md §3.4），拆连接时据此决定删不删、删不掉时告不告警：
+    `ctx.caller` 判断不了，它在提交成功之后才设，被顶号的连接跑断线 System 之前又会被置回 0。
+
+    Whether this connection's Connection row may exist.
+    """
+
+    NONE = 0
+    """没有：没登录过，或者登录在暂存写入之前就失败了（参数错、被拒）"""
+    MAYBE = 1
+    """可能已落库：elevate 暂存了写入、发了提交，结果不确定（提交途中被取消、提交抛了异常）"""
+    LOGGED_IN = 2
+    """登录成功过：提交成功了，行一定落过库"""
 
 
 @dataclass
@@ -54,10 +72,10 @@ class Context:
     """每连接的 guard 私有状态（如 rate_limit 的窗口计数）；纯内存、不跨连接。"""
 
     client_limits: list[list[int]] = field(default_factory=list)
-    """客户端消息发送限制（次数）。"""
+    """客户端发消息的频率上限，每项 ``[n, t]`` 是一个令牌桶（见 `configure`）。"""
 
     server_limits: list[list[int]] = field(default_factory=list)
-    """服务端消息发送限制（次数）。"""
+    """服务端发消息的频率上限，每项 ``[n, t]`` 是一个令牌桶（见 `configure`）。"""
 
     max_row_sub: int = 0
     """行订阅数量限制。"""
@@ -67,6 +85,21 @@ class Context:
 
     max_table_sub: int = 0
     """整表订阅数量限制。"""
+
+    # 以下是引擎内部用的，不进构造参数（init=False），也不进 repr、比较
+    connected_at_: float = field(default=0.0, init=False, repr=False, compare=False)
+    """内部：连接建立的时刻（`EndpointExecutor.initialize` 记下），登录时插入的 Connection 行的 created 用。"""
+
+    connection_row_: ConnectionRow = field(
+        default=ConnectionRow.NONE, init=False, repr=False, compare=False
+    )
+    """内部：本连接的 Connection 行落没落库（`ConnectionRow`），elevate 写、拆连接时读。"""
+
+    stale_row_versions_: set[int] = field(
+        default_factory=set, init=False, repr=False, compare=False
+    )
+    """内部：本连接重新登录时改写掉的本行旧版本（`_version`）。副本上读到这些版本，说明它还没同步到那次改写，
+    判被顶号时当作没看到。"""
 
     def __str__(self):
         return f"[{self.connection_id}|{self.address}|{self.caller}]"
@@ -101,12 +134,12 @@ class Context:
         Parameters
         ----------
         client_limits: list[list[int]]
-            客户端向服务端发送消息的频率限制。每项格式为
-            ``[最大消息数, 统计时间(秒)]``；空列表表示不限制。
-            一般对应配置项 `CLIENT_SEND_LIMITS`。
+            客户端向服务端发送消息的频率限制。每项 ``[n, t]`` 是一个令牌桶：
+            最多连发 n 条，每秒补回 n/t 条；几项都要满足，空列表表示不限制。
+            超了按 flood 攻击断开连接。一般对应配置项 `CLIENT_SEND_LIMITS`。
         server_limits: list[list[int]]
-            服务端向客户端发送消息的频率限制。每项格式同上；
-            一般对应配置项 `SERVER_SEND_LIMITS`。
+            服务端向客户端发送消息的频率限制。每项格式同上，超了按订阅攻击
+            断开连接；一般对应配置项 `SERVER_SEND_LIMITS`。
         max_row_sub: int
             当前连接允许的最大行订阅数量。一般对应配置项
             `MAX_ROW_SUBSCRIPTION`。
@@ -119,9 +152,9 @@ class Context:
 
         Notes
         -----
-        本方法只负责保存传入值，不做校验、排序或拷贝。
-        `client_limits` 和 `server_limits` 应按统计时间从小到大排列，
-        因为后续限流检查会使用最后一项的时间窗口作为计数重置基准。
+        本方法只负责保存传入值，不做校验或拷贝。连接运行中换掉
+        `client_limits` / `server_limits`（比如 `elevate` 登录后把每项的 n 乘 10）
+        时，已经用掉、还没补回来的量照记。
         """
         self.client_limits = client_limits
         self.server_limits = server_limits

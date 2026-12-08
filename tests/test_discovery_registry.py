@@ -80,6 +80,12 @@ def test_entry_round_trip():
         pytest.param(b"not json", None, id="not-json"),
         pytest.param(b'{"v": 1, "addr": "10.0.3.17"}', None, id="missing-fields"),
         pytest.param(b'{"node": "x"}', None, id="no-version"),
+        # 字符串里有不是 UTF-8 的字节：msgspec 0.23 之前抛的是 UnicodeDecodeError
+        pytest.param(
+            encode_entry(make_entry()).replace(b'"game"', b'"g\xffme"'),
+            None,
+            id="not-utf8",
+        ),
         # 嵌套很深（哪怕在不认识的字段里）：msgspec 抛的是 RecursionError
         pytest.param(
             b'{"v": 1, "x": ' + b"[" * 100_000 + b"]" * 100_000 + b"}",

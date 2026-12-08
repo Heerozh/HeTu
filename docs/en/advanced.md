@@ -3,7 +3,7 @@ title: "Advanced"
 description: "`System` copies for vertical sharding, scheduled FutureCalls, lifecycle hooks, raw `Endpoints`, custom pipeline layers, NumPy patterns for range queries, and other engine internals you'll reach for once a project gets real."
 type: docs
 weight: 38
-prev: unity-client
+prev: python-client
 next: operations
 ---
 
@@ -20,7 +20,8 @@ once a project leaves the prototype stage:
 - **[`call_lock`](#call_lock-and-idempotent-system-execution)** — make a
   `System` idempotent under retries.
 - **[Lifecycle hooks](#the-on_disconnect-hook)** — `on_disconnect` runs on
-  socket close.
+  socket close; [`on_poke`](#the-on_poke-hook) lets a connection refresh its
+  `user_data` after someone else changes the user's membership.
 - **[Raw `Endpoints`](#raw-endpoints-multi-system-or-non-database-rpcs)** —
   RPC handlers without a transaction, for non-database work or to call
   multiple `Systems` independently.
@@ -192,6 +193,10 @@ Things to know about the API:
 - **The execution `ctx` has no user identity.** The scheduler runs as
   internal traffic — `ctx.caller` is `0`, `ctx.address` is `localhost`. If
   the work needs a user id, pass it explicitly in `args`.
+- **The target `System` can use `ctx.systems`**: `ctx.systems.call(...)` to
+  call another `System`, `hetu.poke` to poke users. A nested call is not
+  bound by the 2-second limit above: it retries up to its own `retry=`
+  limit, so heavy conflicts there hold this `worker`'s loop longer.
 - **Permission warnings.** If the target `System` has `permission=USER` (or
   any non-`ADMIN`/`None` value), `create_future_call` will warn you, since
   the same `System` could now also be invoked directly by clients. Best
@@ -328,16 +333,115 @@ Notes:
   lives on the new connection, whose login logic may already have run
   (e.g. marked the user online), so the old connection must not mark it
   offline. In the rare case where the old connection drops on its own at
-  the same moment the account logs in elsewhere, its hook may still run as
-  the user; if that matters, store `ctx.connection_id` on the user row at
-  login and only change the row in the hook when it still matches.
+  the same moment the account logs in elsewhere, and the replica the server
+  reads has not caught up with the kick yet (lag above the replication
+  budget, see [Operations](operations.md)), its hook may still run as the
+  user; if that matters, store `ctx.connection_id` on the user row at login
+  and only change the row in the hook when it still matches.
 - The hook runs in a normal transaction, so failures retry on
   `RaceCondition`. Do not block on external services here — the
   connection is already gone.
 - Triggering `on_disconnect` is best-effort: if the worker process is
   killed (`SIGKILL`, machine power-loss), the hook is skipped. For
   guaranteed cleanup, pair this hook with a periodic Future Call that
-  reaps stale `last_active` connections.
+  cleans up your own data (e.g. players still marked online with no
+  recent activity). Do not delete `Connection` rows by `last_active`:
+  connections that make no calls do not refresh it, and a connection
+  whose row is deleted can no longer be detected as kicked.
+
+## The `on_poke` hook
+
+`ctx.user_data` can only be changed by the connection's own calls. When
+someone else changes a user's membership (kicked from a guild, expelled from
+a faction), their connection still holds the old value: RLS subscriptions
+judge visibility against `ctx.user_data` on every push, so a client that
+never refreshes it (a modified client, say) keeps receiving rows written to
+the old group until it reconnects.
+
+Fix that by calling `await hetu.poke(ctx, *user_ids)` after the commit in the
+`System` that changes the membership. Every live connection of those users
+on this instance (on any worker) then runs the `System` named `on_poke`
+once, as itself (its own `ctx.caller`, `ctx.user_data` and `ctx.group`),
+where you refresh `user_data` from the database:
+
+```python
+@hetu.define_system(
+    namespace="MyGame",
+    components=(Member,),
+    permission=hetu.Permission.USER,
+)
+async def kick_member(ctx: hetu.SystemContext, user_id: int):
+    row = await ctx.repo[Member].get(owner=user_id)
+    ...  # check that ctx.caller leads the guild
+    row.legion = 0
+    await ctx.repo[Member].update(row)
+    await ctx.session_commit()  # commit first
+    await hetu.poke(ctx, user_id)  # then poke
+
+
+@hetu.define_system(
+    namespace="MyGame",
+    components=(Member,),
+    permission=None,  # not callable by clients
+)
+async def on_poke(ctx: hetu.SystemContext):
+    row = await ctx.repo[Member].get(owner=ctx.caller)
+    ctx.user_data["legion"] = int(row.legion) if row else 0
+```
+
+Notes:
+
+- **Call `hetu.poke` outside the transaction**: `await ctx.session_commit()`
+  first; inside a transaction it raises `RuntimeError`, so a rolled back or
+  retried `System` never pokes. You can also poke from an `Endpoint`, a
+  future call or `hetu call`.
+- **`on_poke` takes no arguments**: refresh from the current state of the
+  database. Without an `on_poke` `System`, `hetu.poke` does nothing; offline
+  users are ignored, and so is `0`.
+- **It runs about one replication budget later** (0.1 s by default, the
+  same order as subscription pushes): `on_poke` reads replicas, which must
+  catch up with what was committed before the poke. Several pokes in a row
+  may be merged into one run, but it always runs at least once after the
+  last poke.
+- **Pokes are best effort and may be lost now and then**: with replica lag
+  above the budget, `on_poke` may read old values and the poke has no
+  effect; if the worker process dies between the commit and the poke, or
+  the signal write keeps conflicting (replicas far behind; it gives up after
+  about 1.5 s of retries and only logs a warning), the poke is lost. The
+  next poke, or the user logging in again, corrects it. Make decisions that
+  must be strict by reading the database in a `System`.
+- **It also runs once after login** (after `elevate`, about one budget
+  later): pokes that arrive before the connection's subscription takes
+  effect are not notified, and this run covers them. Write `on_poke` as an
+  idempotent "refresh from current state"; do no one-off work in it.
+- **No frame is sent to the client** and the send rate limit is not
+  touched; the return value is discarded. An exception in `on_poke` is only
+  logged, the connection stays open. A connection known to be kicked does
+  not run it; when a connection closes, an `on_poke` still running is
+  cancelled before `on_disconnect` runs.
+- **`on_poke` gets its own `ctx`**, so it runs alongside the connection's
+  calls without either waiting for the other: `ctx.caller`, `ctx.group` and
+  `ctx.connection_id` are copied from the connection, and `ctx.user_data` is
+  the connection's very `dict`. Changing it in place
+  (`ctx.user_data["legion"] = ...`) takes effect immediately, so later pushes
+  are judged by the new value; a change to `ctx.group` is copied back to the
+  connection when `on_poke` finishes. **Always change `user_data` in place,
+  never replace the whole dict**, neither in `on_poke` nor in the
+  connection's other calls: both run at the same time, and replacing it
+  loses whatever the other side changed in the old `dict`.
+- **Poke the affected user wherever their membership changes, including in
+  their own call** (poke yourself after joining a guild): `on_poke` may
+  interleave with the connection's own calls on `user_data`, and it runs at
+  least once more after the last poke, which makes the end result right.
+- **Rows already pushed are not withdrawn**: old rows that are no longer
+  visible and never written again stay on the client; have the client clear
+  them if needed.
+- **`permission=None`**, for the same reason as `on_disconnect`.
+- `Sandbox.call` opens a new connection per call and never receives pokes;
+  unit-test `on_poke` with
+  `call_system("on_poke", caller=..., user_data=...)`.
+- The poke signal lives in the volatile `core` table `UserPoke` (one row per
+  user ever poked), which `hetu upgrade` clears.
 
 ## Raw `Endpoints` (multi-`System` or non-database RPCs)
 
@@ -394,7 +498,10 @@ What each field is for:
   *Not* persisted; gone when the socket closes. It is also the default
   source for `rls_compare`'s third tuple element when the named
   attribute isn't found on `ctx` itself; if it's found in neither, no
-  row of that component is visible to the connection.
+  row of that component is visible to the connection. When someone else
+  changes the user's membership (say, kicks them from a guild), use
+  `hetu.poke` to make their connections refresh it; see
+  [the `on_poke` hook](#the-on_poke-hook).
 - **`ctx.group: str`** — the connection's group label. The default is
   `"guest"`; the engine treats any value starting with `"admin"` as an
   administrator (skipping RLS row filters and allowing
@@ -407,17 +514,24 @@ What each field is for:
   `Systems`/`Endpoints`, and otherwise reads data like an ordinary player
   (RLS still filters its subscriptions, no `ADMIN` `Components`). Set
   `ctx.group = "gm"` in the login `System` after `elevate`.
-- **`ctx.client_limits` / `ctx.server_limits`** — list of `[max_count,
-  window_seconds]` pairs. The engine tears the connection down once any
-  pair is exceeded. `elevate()` automatically multiplies these limits by
-  10×, so post-login users get the headroom that anonymous connections
-  don't. Override per-connection in your own logic if you need a custom
-  budget for, say, a bot account.
+- **`ctx.client_limits` / `ctx.server_limits`** — receive / send rate
+  limits: a list of `[n, t]` tiers, each a token bucket — at most n messages
+  in one burst, then n/t more per second. The engine disconnects with `4002`
+  as soon as any tier runs out. `elevate()` multiplies each n by 10× (both
+  the burst and the refill rate), so post-login users get the headroom that
+  anonymous connections don't. Override per-connection in your own logic if
+  you need a custom budget for, say, a bot account (every connection has its
+  own copy, so this doesn't affect other connections): when the tiers change
+  mid-connection, what was already used is carried over, and a malformed tier
+  (such as `t` = 0) is ignored and logged as an error on the server.
 - **`ctx.max_row_sub` / `ctx.max_index_sub` / `ctx.max_table_sub`** — caps on
   the number of active `Get`, `Range` and `Table` (whole-table) subscriptions.
   `elevate()` multiplies by 50×. Tighten or widen as needed. The per-table row
   cap for table subscriptions is the global `MAX_TABLE_SUBSCRIPTION_ROWS`
-  setting, not a `ctx` field.
+  setting, not a `ctx` field. So is the per-subscription row cap for `Range`:
+  `MAX_RANGE_LIMIT` (200 by default; a `limit` above it or below 1 closes the
+  connection as an illegal request), so a connection's `Range` subscriptions
+  cover at most `max_index_sub × MAX_RANGE_LIMIT` rows.
 - **`ctx.race_count`** — current retry count for this transaction. Useful
   for backing off non-idempotent side-effects: `if ctx.race_count == 0:
   send_email(...)` runs the email only on the first attempt.
@@ -583,8 +697,12 @@ sequence column the number is handed out at commit:
 @hetu.define_component(namespace="ssw", permission=hetu.Permission.OWNER)
 class ChangeLog(hetu.BaseComponent):
     owner: np.int64 = hetu.property_field(0)
-    # numbered from 1 per owner; without groupby the whole table is one sequence
-    seq: np.int64 = hetu.property_field(0, commit_seq=True, groupby="owner")
+    # numbered from 1 per owner; without groupby the whole table is one sequence.
+    # client_query lets clients subscribe to ranges of it (client-side consumers,
+    # see below); not needed if only the server consumes it
+    seq: np.int64 = hetu.property_field(
+        0, commit_seq=True, groupby="owner", client_query="range"
+    )
     kind: np.int16 = hetu.property_field(0)
 ```
 
@@ -694,8 +812,8 @@ async def consume(ctx: hetu.SystemContext, owner: int):
   system): they are not in a transaction; use `servant_seq_read`, see the next
   subsection.
 - **Client-side consumers**: subscribe with
-  `WatchRange("seq", cursor + 1, inf, limit, group: …)`, see
-  [Unity Client SDK](unity-client.md).
+  `WatchRange("seq", cursor + 1, inf, limit, group: …)`; `seq` must declare
+  `client_query="range"`. See [Unity Client SDK](unity-client.md).
 
 ### Consumers outside the database: `servant_seq_read`
 
@@ -1071,7 +1189,7 @@ that references it. The `Component` then shows up in every namespace's
 table manager regardless of what user code does.
 
 Why the engine needs this: HeTu's own infrastructure tables —
-`Connection` (the per-websocket presence record) and `WorkerLease` (the
+`Connection` (one record per logged-in connection, inserted at login) and `WorkerLease` (the
 SnowflakeID worker-id pool) — are accessed directly through
 `tbl_mgr.get_table(Connection)` from inside the engine. They are never
 referenced by user-defined `Systems`. Without `core`, those tables
@@ -1136,7 +1254,12 @@ Three rules to keep in mind:
 
 The Unity SDK ships with the matching defaults. If you add a custom
 layer, you'll need a matching client implementation — there's no
-auto-discovery on the wire.
+auto-discovery on the wire. Configure it on the client before connecting:
+`HeTuClient.Instance.SetupPipeline(...)` for the default connection, and
+`session.SetupPipeline(...)` for a session created with
+`new HeTuSessionClient(name)`, which owns its own connection (only while the
+session isn't running). Mismatched layers make the server close the
+handshake with 4002.
 
 ## Custom HTTP endpoints
 
@@ -1208,7 +1331,7 @@ Three things to know:
 
 ## Operational visibility: replay and slow logs
 
-HeTu exposes two specialized loggers that are easy to overlook:
+HeTu exposes three specialized loggers that are easy to overlook:
 
 - **`HeTu.replay`** — every connection event (handshake, RPC call,
   illegal request, websocket close) is emitted on this logger at `INFO`
@@ -1223,6 +1346,25 @@ HeTu exposes two specialized loggers that are easy to overlook:
   of the slowest / most-contended `Systems` for the worker. Each worker
   picks a random 60–600s suppression interval to avoid every replica
   printing the same warning at once.
+- **`HeTu.stats` periodic stats** — when `STATS_INTERVAL` (seconds,
+  default 0 = off) is above 0, every worker logs one line of
+  `📊 [Stats] ` + compact JSON at that interval. Window values are the
+  increase since the previous line: `cpu` (CPU seconds used by the
+  process), `lag` (event-loop lag `[mean, max]` in ms), `hub`
+  (subscription ticks and their wall-clock seconds), `push` / `reply`
+  (`[frames, bytes]` of pushes / all other frames sent, bytes after
+  compression and encryption), `pool` (Redis pool waits
+  `[count, seconds, max seconds, timeouts]`), `sys` (per `System`
+  `[calls, seconds, max seconds, races, failures]`, counting client
+  calls, nested calls and future calls; retries belong to the same call)
+  and `future` (future calls popped by this worker
+  `[count, lateness sum, max lateness]`, lateness = pop time − due time).
+  Snapshot values: `t` (epoch seconds of the line), `conn` (connections), `subs` (`[subscription objects,
+  members]`, a shared subscription is one object) and `due` (future calls
+  overdue by more than 1 second and not yet taken; every worker reads the
+  same tables, so take the max when aggregating). Feed it to a log
+  platform to chart each worker, or parse it during load tests; configure
+  the `HeTu.stats` logger to change its level or send it to its own file.
 
 Both are configured in the `LOGGING:` section of `config.yml` (standard
 `dictConfig`). You'll see them mentioned by handler name in

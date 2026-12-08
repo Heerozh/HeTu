@@ -834,6 +834,56 @@ async def test_manager_volatile_drop_column_without_force(
     assert row is not None and "v" not in row.dtype.names
 
 
+async def test_manager_volatile_drop_index_without_force(
+    mod_auto_backend, new_component_env, new_clusters_env, tmp_path
+):
+    """易失组件去掉某一列的索引、列留着：同删列，不带 force 也迁移成功，表按新定义重建（旧的行、索引 key 按表
+    前缀一起删掉）。Connection.address 去掉索引就是这样升级的（设计稿 2026-11-29-lazy-connection-row §3.7）"""
+    from hetu.data import (
+        BaseComponent,
+        ComponentDefines,
+        define_component,
+        property_field,
+    )
+    from hetu.manager import ComponentTableManager
+    from hetu.system import SystemClusters, define_system
+
+    app_file = str(tmp_path / "app.py")
+    backend = mod_auto_backend()
+
+    def define(indexed: bool):
+        ComponentDefines().clear_()
+        SystemClusters()._clear()
+
+        @define_component(namespace="pytest", force=True, volatile=True)
+        class MgrVolatileIdx(BaseComponent):
+            owner: np.int64 = property_field(0, unique=True)
+            address: str = property_field("", dtype="<U64", index=indexed)
+
+        @define_system(namespace="pytest", components=(MgrVolatileIdx,))
+        async def mgr_use_volatile_idx(ctx):
+            pass
+
+        SystemClusters().build_clusters("pytest")
+        tm = ComponentTableManager("pytest", "mgr_volatile_idx", {"default": backend})
+        return MgrVolatileIdx, tm
+
+    comp, tm = define(indexed=True)
+    assert tm.create_or_migrate_all(app_file) is True
+    await _insert_owner(tm, comp, 1)
+
+    comp, tm = define(indexed=False)
+    assert _status(tm, comp) == "schema_mismatch"
+    assert tm.create_or_migrate_all(app_file) is True
+    assert _status(tm, comp) == "ok"
+    await backend.wait_for_synced()
+    assert await _get_owner(tm, comp, 1) is None  # 易失组件按新定义重建，旧数据清掉
+    await _insert_owner(tm, comp, 2)
+    await backend.wait_for_synced()
+    row = await _get_owner(tm, comp, 2)
+    assert row is not None and "address" in row.dtype.names
+
+
 # ---------------------------------------------------------------------------
 # 重建索引：`hetu upgrade` 默认每次都按行数据重建持久组件的索引，修掉索引残留
 # ---------------------------------------------------------------------------
