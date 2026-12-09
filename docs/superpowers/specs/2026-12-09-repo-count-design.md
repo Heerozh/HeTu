@@ -1,7 +1,7 @@
 # SessionRepository.count：只数不读 — 设计稿
 
 - 日期：2026-12-09
-- 状态：已与用户确认，待实现。确认的两项：
+- 状态：已与用户确认；§11 的五步都已实现（实施记录见 §13），待推送、开 PR。确认的两项：
   - `phantom_check`、`_group` 只收关键字（§3.1）；
   - `hetu count` 命令行、`Table.servant_count` 这次不做（§8）。
 - 基线：dev `36572fd0`，分支 `feat/repo-count`
@@ -349,3 +349,35 @@ PR 指向 dev。
 
 - 第 1 步改的是 range 也会走的提交路径（去重键、`_drop_covered`、CNT 期望值）。count 观察与 range 观察分开处理，range 观察的行为不变，由现有的防幻读测试守住。
 - 从 range 抽出参数解析后，报错消息里的方法名改为参数传入。现有测试有断言中文消息的，要确认照常通过。
+
+## 13. 实施记录
+
+基于 dev `36572fd0`，按 §11 分五个提交：
+
+| 步骤 | 提交 | 内容 |
+|---|---|---|
+| 1 | `bd4f19cf` | `RangeObservation.count`；CNT 期望值、去重键、`_drop_covered`、`_implied_by_unique` 按它分支 |
+| 2 | `39911359` | `range_count_`、两个 `zlexcount_` 原语、三份 master 读守门清单 |
+| 3 | `0ea97b4a` | `SessionRepository.count`，以及从 range 抽出的 `_range_query` |
+| 4 | `da5e6d33` | `LocalApp.count`（Sandbox 和 `hetu shell` 里的 `app.count`） |
+| 5 | `caf8aac7` | 文档（en / zh）、随包 skill |
+
+和本稿的出入：
+
+- `RangeObservation` 多了一个只读属性 `expected_rows`：count 观察是 `count`，range 观察是 `len(ids)`。CNT 的期望值用它。
+- `_implied_by_unique` 除了靠 `point` 为 None，还显式排除 count 观察。以后有人给 count 观察填了 `point`，也不会被当成读空。
+- range 的那条 kwargs 报错改成带 `{method}` 的消息，msgid 变了。`.po` 按约定在发版时由 CI 同步。
+- `hetu shell` 没有把 `count` 预置成裸名字，和 range 一样用 `app.count`，banner 和帮助文字不变。
+
+验证：
+
+- 测试：
+  - 新文件 `tests/test_backend_count.py`，13 个用例；
+  - `tests/test_backend_client.py` 加了 `test_count_observation_checks`、`test_range_count_matches_range`；
+  - `tests/test_master_read_budget.py`、`tests/test_testing_sandbox.py` 各加一处。
+- 变异检查：对 10 处关键实现各做一个变异，每个都有测试失败。变异的地方是 CNT 期望值、去重键、`_drop_covered`、`_implied_by_unique`、`mark_absent`、钳到 0、moved / placed 两项修正、观察登记、报错里的方法名。
+- 全套测试：四个后端（redis、valkey、redis_cluster、sqlite）`pytest -n 8 tests/`，4290 passed、6 skipped，没有失败。
+- `gen_api_docs.py` 能跑通，`count` 出现在 `docs/api/system.md` 和 `docs/api/local.md`。按约定没有提交 docs/api。
+- 本分支改过的文件 ruff 无报错。仓库里另有两处原有的 ruff 报错，CI 不跑 ruff，没有动：
+  - `hetu/data/backend/sqlite/commit.py` 的 SIM102；
+  - `tests/test_testing_sandbox.py` 的 RET501。
