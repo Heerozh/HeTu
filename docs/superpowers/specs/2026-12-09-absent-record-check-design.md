@@ -1,7 +1,7 @@
 # get 靠读空记录返回的 None 在提交时校验 — 设计稿
 
 - 日期：2026-12-09
-- 状态：方案已与用户确认（补登记观察；count 恢复登记；get 的位置参数写法一起改），已实现，实施记录见 §10。PR 指向 dev。
+- 状态：方案已与用户确认（补登记观察；count 恢复登记；get 的位置参数写法一起改），已实现，实施记录见 §10；PR #267（指向 dev），一路独立审查之后的修改见 §11。
 - 基线：dev `5e04d12b`（#266 合并之后），分支 `fix/get-absent-check`
 - 影响范围：
   - `hetu/data/backend/idmap.py`：读空记录带上那次读空的区间观察；
@@ -54,12 +54,12 @@ dev `5e04d12b` 上的复现（SQLite、Redis 一致）：
 
 `IdentityMap._absent` 从 `{表: set[(列, 值)]}` 改成 `{表: {(列, 值): RangeObservation | None}}`，值是登记这条读空记录的那次读空的区间观察：
 
-- `_range_read`（range、get 读库都走它）在 unique 点查读空时登记读空记录，带上这次读的观察。range 关掉 phantom_check 时不登记这条观察，但读空记录里存着它；
+- `_range_read`（range、get 读库都走它）在 unique 点查读空时登记读空记录，带上这次读的观察的快照。range 关掉 phantom_check 时不登记这条观察，但读空记录里存着它的快照；
 - get 在"库里读到的都是本事务改走了的行"时补登的读空记录（`repo.py:490-493`），带上 get 自己登记的那条观察；
 - count 带上它的 count 观察（`count=0`），见 §3.3；
 - 按 id 读空（`mark_absent_id`）不带：id 的校验是 `absent_ids_to_check` 的 NX。
 
-同一个值登记多次时，留第一个不为 None 的观察。后来的观察要么已经登记过，要么和第一个等价（同一个点、读空），留哪个都一样。
+读空记录存的是快照（`RangeObservation.absent_snapshot`，审查后改，见 §11）：拷一份，不受之后截断读原地收窄的影响；count 的数目观察换成等价的空区间观察（数到 0 和读空是一回事）。同一个点的快照彼此等价、去重键也相同，同一个值登记多次时留第一个不为 None 的。
 
 新增 `IdentityMap.absent_observation(表, 列, 值)`，返回存着的观察。`observed_absent`、`get_absent_unique_fields`、`_implied_by_unique` 只看键，不受影响。
 
@@ -67,9 +67,9 @@ dev `5e04d12b` 上的复现（SQLite、Redis 一致）：
 
 get 的读空记录分支（`repo.py:464-470`）返回 None 之前，用 `add_range_observation` 把 `absent_observation` 拿到的观察登记上：
 
-- **正常路径不多一条校验。** `add_range_observation` 按（索引、边界、ids、members、missing、rows_only、count）去重。读空记录来自 get 自己、或 phantom_check 开着的 range / count 时，这条观察早已登记，再登记是空操作。连续 get、get 之后 upsert（SystemLock 就是这样）提交时的 CNT 条数都不变。只有原来漏掉的情况多一条 CNT。
+- **正常路径不多一条校验。** `add_range_observation` 按（索引、边界、ids、members、missing、rows_only、count）去重。读空记录来自 get 自己、或 phantom_check 开着的 range / count 时，这条观察早已登记，再登记是空操作。连续 get、get 之后 upsert（SystemLock 就是这样）提交时的 CNT 条数都不变。只有原来漏掉的情况多一条 CNT。同一个点 count 自己登记的数目观察和读空快照去重键不同，提交时两条 CNT 内容相同，`_range_checks` 只发一条（审查后加，见 §11）。
 - **不多读库。** get 走读空记录仍然不打远程，docstring 里"再次 get 同一值不再查询数据库"的约定不变。
-- **校验的内容**：CNT 检查这个点上（复合索引带组前缀）库里仍然没有行。本事务之后又写了这个值时，`_implied_by_unique` 照常免掉它（unique 检查带竞态标记，等价）。count 观察不参与 `_implied_by_unique`，这种情况会多一条冗余的 CNT，结果不变。
+- **校验的内容**：CNT 检查这个点上（复合索引带组前缀）库里仍然没有行。本事务之后又写了这个值时，`_implied_by_unique` 照常免掉它（unique 检查带竞态标记，等价）。count 来源的读空记录存的也是空区间快照，同样能免掉（审查后改）。
 - 只读事务不提交，照旧什么都不校验。
 
 ### 3.3 count 恢复登记读空记录
@@ -95,12 +95,12 @@ get 的读空记录分支（`repo.py:464-470`）返回 None 之前，用 `add_ra
 - 否则是位置参数写法，两个都要给，只给一个报 `ValueError`；
 - 位置参数写法里多给的 kwargs 是复合索引的分组值，和 `_group` 不能都给（报 `ValueError`，消息与 kwargs 写法相同）；单列索引上多给的，由 `resolve_group_` 报"不是复合索引"。
 
-仓库和文档里没有受影响的调用：`LocalApp.get`、`hetu get` 和引擎内部都只用 kwargs 写法。
+仓库和文档里没有受影响的调用：`LocalApp.get`、`hetu get` 只用 kwargs 写法；引擎内部的 `UpsertContext` 用位置参数写法，两个参数都给，不受影响（审查后更正）。
 
 ## 5. 对用户的语义变化
 
 1. range / count(phantom_check=False) 在 unique 列点查读空之后，同一事务里 get 这个值返回的 None，提交时会校验：这个值已经存在就判 `RaceCondition`。原来静默提交。
-2. count(phantom_check=False) 数到 0 之后，本事务插入这个值、撞上库里已有的行：判 `RaceCondition`（#266 里是 `UniqueViolation`，#266 之前就是竞态）。
+2. count(phantom_check=False) 数到 0 之后，本事务插入这个值、撞上库里已有的行：判 `RaceCondition`（#266 里是 `UniqueViolation`，#266 审查前的版本是竞态）。
 3. get 的位置参数写法：可以把分组值写成 kwarg；只给 `index_name` 或只给 `query_value` 开始报错。
 
 ## 6. 文档、docstring、注释
@@ -138,7 +138,7 @@ PR 指向 dev。
 
 ## 9. 风险
 
-- **提交多一条 CNT**（master CPU）：只在原来漏掉的情况才有，正常路径靠去重不变。
+- **提交多一条 CNT**（master CPU）：只在原来漏掉的情况才有。正常路径靠登记时去重、提交时按内容去重，条数不变；count 之后 upsert 同值由 unique 检查代替，不发（审查后补上，见 §11）。
 - **原来能提交的事务现在会判竞态重试**：这些事务原本就建立在过期的"不存在"上，重试是对的。读写频繁的值上可能多一些重试，但 get 本来就承诺了校验。
 - **get 的位置参数写法收紧**：仓库里没有受影响的调用。用户代码里的 `get("索引", 字段=值)` 会开始报错，报错信息要写明怎么改。
 
@@ -164,3 +164,45 @@ PR 指向 dev。
 - 改过的源文件 ruff、basedpyright 无报错；改过的测试文件里原有的 ruff 报错（`test_backend_idmap.py` 6 条、`test_backend_session_basic.py` 2 条）和 basedpyright 报错（`test_composite_index.py` 49 条、`test_backend_session_basic.py` 3 条、`test_backend_idmap.py` 1 条）都是改动之前就有的，新加的用例里没有。
 - 中英 advanced 的 `check_translation` 通过。
 - `gen_api_docs.py` 能跑通，get 的新说明出现在 `docs/api/system.md`。按约定没有提交 docs/api。
+
+## 11. 审查后的修改（一路独立审查）
+
+审查结论：没有高危问题。确认了 1 条中等、5 条低危问题，还有几处文档不准和几个测试缺口。逐条核实后分三个提交：
+
+| 提交 | 内容 |
+|---|---|
+| `ed20f4fd` | 读空记录存快照；内容相同的 CNT 只发一条；读空观察的报错带 observed absent |
+| `246e0e82` | 没带观察的读空记录不信、照常读库；upsert 的查询值是 None 时直接报错 |
+| `3a0ed58c` | 文档：读空记录的来源补上 count |
+
+改了：
+
+- **截断读把读空记录里的观察收窄了**（中，审查 M1）。
+  - 读空记录原来存的是 `_range_read` 的观察对象本身。本事务自己在这个值上的行占满 range 的 limit 时，这个对象随后被 `shrink_observation_` 原地截断到那一行为止（`bounds` 收窄，`ids` 原地删）。
+  - 那一行删掉或改走之后，get 靠读空记录返回的 None 只校验到截断点：id 排在截断点之后的并发插入漏掉，事务带着过期的 None 提交。
+  - phantom_check=True 在 dev 上就漏（range 自己登记的就是截断后的那条），本稿原来的修法只补了 phantom_check=False 的一半。
+  - 现在读空记录存 `RangeObservation.absent_snapshot` 拷出来的快照（§3.1）。phantom_check=True 时，range 自己登记的截断观察被完整快照包含，`_drop_covered` 去掉它，CNT 仍然只有一条。
+- **同一个点的 count 观察和 range 观察去重键不同，提交时多发 CNT**（低，审查 L1）。
+  - 实测比 dev 多一条内容逐字节相同的 CNT：count(phantom_check=False) → range → get；range(phantom_check=False) → count → get；gather(count, get) 之后再 get。count(phantom_check=False) 数到 0 → upsert 同值时多一条 CNT（dev 上没有 CNT，多一次副本读）。
+  - 快照把 count 的数目观察换成等价的空区间观察，同一个点的读空观察去重键都相同，也能由 `_implied_by_unique` 免掉：count 之后 upsert 同值既不发 CNT，也不读库。
+  - `_range_checks` 按（key、lo、hi、期望行数）去重，内容相同的 CNT 只发一条。dev 上原有的同类重复（同一个区间 count 和 range 都开着 phantom_check）也一并去掉。
+- **读空观察校验失败时，报错和区间读一样**（低，审查 L2）。重试日志的注释让人凭 "Range changed Item.xxx" 判断要不要给那次 range 关掉 phantom_check，而 get 补登记的观察失败时报的也是这个。快照带 `absent` 标记，报错变成 "Range changed Item.name observed absent"，前缀不变。
+- **`mark_absent` 的 obs 有默认值**（低，审查 L3）：以后有人漏传，get 会直接返回不校验的 None。现在没带观察的读空记录 get 不信，照常读库。
+- **`upsert(name=None)` 的报错看不懂**（低，审查 L5）：原来要到里面调 get 时才报，报的是 get 位置参数写法的错。现在 upsert 先检查，新 msgid。
+- **文档**：读空记录的来源补上 count（`RaceCondition`、insert 的 docstring、`_index.md` 中英，审查 D4）；本稿 §3.1、§3.2、§4、§5、§9 里被推翻或不准的说法原地改了（审查 D2、D3、D5）。
+- **测试**：
+  - 截断的点查：phantom_check 开 / 关 × 删掉 / 改走；
+  - 提交时实际发出的 CNT 条数：连续 get、range(phantom_check=False) 后 get、count 和 range 交替、count 后 upsert、截断的点查（发的是整个点）；
+  - count(phantom_check=False) 之后 get 不读库、只登记一次；没带观察的读空记录会读库；
+  - 复合索引、id 点查加上 count 来源；upsert 传 None。
+
+没改：
+
+- **count(phantom_check=False) 之后 get 不再读库**（审查 L4）：直接用 count 那次读的 None，副本可能落后。写事务提交时判竞态重试；只读 System 拿到的是不校验的过期 None。这和 range(phantom_check=False) 一样，符合"只读不校验"的约定。
+- **asyncio.gather 交错、副本落后的用例**（审查 T6、T7）：审查实测结果正确，提交侧和并发插入等价，不另加用例。
+
+验证：
+
+- 变异检查加到 15 个，每个都有测试失败。新增的 6 个：range 存观察本身、提交时 CNT 不去重、count 存数目观察、去掉 observed absent、没带观察的读空记录照样信、upsert 不检查 None。
+- 全套测试：四个后端 `pytest -n 8 tests/`，4375 passed、6 skipped，没有失败；前两个提交各自导出成树，单独跑过相关测试，都通过。
+- 改过的源文件 ruff、basedpyright 无报错；中英 `_index.md`、advanced 的 `check_translation` 通过。
