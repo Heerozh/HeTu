@@ -266,6 +266,11 @@ class SQLiteBackendClient(RedisModelClient, alias="sqlite"):
             SQLiteStore.zrange_bylex, idx_key, b_left, b_right, desc, 0, limit
         )
 
+    @override
+    def zlexcount_(self, idx_key: str, lo: bytes, hi: bytes) -> Awaitable[int]:
+        """见基类。count(*) 扫区间，不是 O(log N)：开发用的后端，不考虑性能"""
+        return self.run_(SQLiteStore.zlexcount, idx_key, lo, hi)
+
     # ============ 写 ============
 
     @override

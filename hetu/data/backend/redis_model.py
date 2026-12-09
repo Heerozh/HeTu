@@ -616,6 +616,13 @@ class RedisModelClient(BackendClient):
         """
         raise NotImplementedError
 
+    def zlexcount_(self, idx_key: str, lo: bytes, hi: bytes) -> Awaitable[int]:
+        """
+        内部方法：`ZLEXCOUNT idx_key lo hi`（lo 是下界、hi 是上界），返回区间里 member 个数的
+        awaitable。子类实现，同 `zrange_bylex_` 不写成 async
+        """
+        raise NotImplementedError
+
     async def _zrange_members(
         self,
         table_ref: TableReference,
@@ -1053,6 +1060,28 @@ class RedisModelClient(BackendClient):
         return self.range_observation_(
             index_name, key, members, b_left, b_right, limit, desc
         )
+
+    @override
+    async def range_count_(
+        self,
+        table_ref: TableReference,
+        index_name: str,
+        left: int | float | str | bytes | bool,
+        right: int | float | str | bytes | bool | None,
+        *,
+        group: Mapping[str, Any] | None = None,
+    ) -> tuple[int, RangeObservation]:
+        """见基类。ZLEXCOUNT 查的 zset 与两端同 range：复合索引是 group 那一组的 key"""
+        key, lo, hi, empty = self.zrange_args_(
+            table_ref, index_name, left, right, False, group
+        )
+        # 两端交叉或相等就是空区间（传反的已在 range_normalize_ 里报错），不用去查
+        count = 0 if empty else await self.zlexcount_(key, lo, hi)
+        # 两端都是 "[" 开头的闭区间：原样是 CNT 的两端，去掉 "[" 是排序键的闭区间
+        obs = RangeObservation(
+            index_name, [], (lo, hi), [], (lo[1:], hi[1:]), key=key, count=count
+        )
+        return count, obs
 
     @override
     def index_sort_keys_(

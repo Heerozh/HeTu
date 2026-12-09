@@ -37,6 +37,7 @@ READ_METHODS = (
     "range",
     "range_read_",
     "range_index_",
+    "range_count_",
     "seq_head",
     "seq_head_many",
     "seq_read",

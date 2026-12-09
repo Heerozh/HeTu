@@ -624,6 +624,65 @@ async def test_count_observation_checks(item_ref, mod_auto_backend):
     assert idmap.range_observations_to_check()[item_ref] == [point_count]
 
 
+async def test_range_count_matches_range(filled_item_ref, mod_auto_backend):
+    """
+    后端的 range_count_：数到的数与同一区间 range 读到的行数相同（闭 / 开区间、±inf、点查、
+    字符串前缀、整数越界钳位、空区间）；观察的两端、query、key 与 range_read_ 相同，count
+    是数到的数，ids / members 为空；空区间不访问数据库
+    """
+    from unittest.mock import patch
+
+    backend: Backend = mod_auto_backend()
+    client = backend.master
+    ref = filled_item_ref
+    # 25 行：time 110..134（unique）、name Itm10..Itm34（unique）、owner 都是 10、used 都是 0
+    queries = [
+        ("time", 110, 134),
+        ("time", 115, 120),
+        ("time", "(115", "(120"),
+        ("time", 120, None),
+        ("time", -np.inf, np.inf),
+        ("time", 130, np.inf),
+        ("time", 0, 2**70),  # 越界钳到 int64 的极值
+        ("time", "(120", "(121"),  # 两端开，中间没有整数：空区间
+        ("time", "(120", "(120"),  # 两端开、同值：空区间
+        ("owner", 10, None),
+        ("owner", 11, 11),
+        ("model", 0.5, 1.0),
+        ("model", -np.inf, np.inf),
+        ("name", "[Itm2", "(Itm3"),
+        ("used", 0, 1000),  # int8 列，钳到 127
+    ]
+    for index, left, right in queries:
+        ids = await client.range(ref, index, left, right, -1, False, RowFormat.ID_LIST)
+        count, obs = await client.range_count_(ref, index, left, right)
+        assert count == len(ids), (index, left, right)
+        _read_ids, read_obs = await client.range_read_(
+            ref, index, left, right, -1, False
+        )
+        assert (obs.bounds, obs.query, obs.key) == (
+            read_obs.bounds,
+            read_obs.query,
+            read_obs.key,
+        ), (index, left, right)
+        assert (obs.count, obs.ids, obs.members) == (count, [], [])
+    assert (await client.range_count_(ref, "time", 110, 134))[0] == 25
+    assert (await client.range_count_(ref, "name", "[Itm2", "(Itm3"))[0] == 10
+
+    # 空区间不访问数据库
+    with patch.object(client, "zlexcount_", side_effect=AssertionError("查库了")):
+        count, obs = await client.range_count_(ref, "time", "(120", "(120")
+    assert count == 0 and obs.count == 0
+
+    # 参数不合法和 range 一样报错
+    with pytest.raises(ValueError):
+        await client.range_count_(ref, "time", 120, 110)  # 下界大于上界
+    with pytest.raises(ValueError):
+        await client.range_count_(ref, "name", 1, 2)  # 字符串列给数字边界
+    with pytest.raises(ValueError):
+        await client.range_count_(ref, "qty", 1, 2)  # 没有这个索引
+
+
 async def test_commit_script_check_codes(item_ref, mod_auto_backend):
     """
     提交脚本（Redis 的 commit_v2.lua / SQLite 的 Python 版）按 check 携带的 code 回显

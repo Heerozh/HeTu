@@ -22,7 +22,8 @@ READ_METHODS = (
     "seq_head_many",
     "seq_read",
 )
-RANGE_METHODS = ("range", "range_read_")  # 事务里的 range 走 range_read_
+# 事务里的 range 走 range_read_，count 走 range_count_
+RANGE_METHODS = ("range", "range_read_", "range_count_")
 
 
 def count_reads(
