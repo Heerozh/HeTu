@@ -1,9 +1,10 @@
 # SessionRepository.count：只数不读 — 设计稿
 
 - 日期：2026-12-09
-- 状态：已与用户确认；§11 的五步都已实现（实施记录见 §13），待推送、开 PR。确认的两项：
+- 状态：已实现，PR #266（指向 dev）。实施记录见 §13；一路独立审查之后的修改见 §14。与用户确认的几项：
   - `phantom_check`、`_group` 只收关键字（§3.1）；
-  - `hetu count` 命令行、`Table.servant_count` 这次不做（§8）。
+  - `hetu count` 命令行、`Table.servant_count` 这次不做（§8）；
+  - 审查后：位置参数写法里多给的 kwargs 当分组值，range 一起改；range 原有的读空记录问题另开 PR（§14）。
 - 基线：dev `36572fd0`，分支 `feat/repo-count`
 - 影响范围：
   - `hetu/data/backend/repo.py`：`SessionRepository.count`，并从 `range` 抽出参数解析；
@@ -68,7 +69,8 @@ async def count(
 
 - 两种写法：
   - kwargs：恰好一个 `字段=(下界, 上界)`，其余 kwarg 是复合索引的分组值；
-  - 位置参数：`index_name, _left, _right`，分组值用 `_group` 给。
+  - 位置参数：`index_name, _left, _right`，分组值用 `_group` 给，或者直接写成 kwarg，如
+    `count("level", 1, 10, zone=3)`（审查后改，见 §14）。
 - 区间：
   - 默认闭区间，字符串边界可以加 `(` / `[` 前缀；
   - 数值字段可以传 ±inf；
@@ -133,7 +135,7 @@ return result
 ```
 
 - 一次 count 只访问一个节点、一次往返。
-- unique 列点查（如 `name=("x", "x")`）在库里数到 0 时，登记"观察到不存在"（`mark_absent`），不管 `phantom_check` 开没开。做法和 `_range_read` 一样（`hetu/data/backend/repo.py:760`）。这样之后撞上 unique 约束时判竞态，而不是 `UniqueViolation`。
+- unique 列点查（如 `name=("x", "x")`）在库里数到 0、且 `phantom_check` 开着时，登记"观察到不存在"（`mark_absent`），做法和 `_range_read` 一样。这样之后撞上 unique 约束时判竞态，而不是 `UniqueViolation`。`phantom_check=False` 时不登记（审查后改，原稿是不管开没开都登记，原因见 §14）。
 - 观察的 `point` 留空（None），不参与 `_implied_by_unique`（§6.2）。
 - docstring 中英双语。要写明：
   - 提交时只校验数目；
@@ -319,7 +321,7 @@ en 和 zh 在同一个提交里手工改，提交前对每对文件跑 `scripts.
 - 本事务的行落在区间里，count 之后提交：不冲突（守住"CNT 存原始数"）。
 - 守住 `_drop_covered`：同一区间先 range 读空；别的事务插入一行；再 count，读到 1；别的事务再删掉这行；本事务提交：RaceCondition。
 - 守住去重键：同一区间 count 两次读到不同的数，提交前数又改回：RaceCondition。
-- unique 列点查 count 为 0；别的事务插入同值；本事务用 `phantom_check=False` 也插入同值：RaceCondition，而不是 UniqueViolation（同 range）。
+- unique 列点查 count 为 0（`phantom_check` 开着）；别的事务插入同值；本事务再 get 这个值得到 None、再插入同值：RaceCondition，而不是 UniqueViolation。`phantom_check=False` 时什么都不登记，之后 get 照常读库（审查后改，见 §14）。
 - 只读事务退出时不访问 master。
 - 结果不小于 0：本事务读进区间里唯一的一行；别的事务删掉它；本事务再删、再 count：返回 0；提交时 RaceCondition。
 
@@ -381,3 +383,59 @@ PR 指向 dev。
 - 本分支改过的文件 ruff 无报错。仓库里另有两处原有的 ruff 报错，CI 不跑 ruff，没有动：
   - `hetu/data/backend/sqlite/commit.py` 的 SIM102；
   - `tests/test_testing_sandbox.py` 的 RET501。
+
+## 14. 审查后的修改（一路独立审查）
+
+审查结论：没有高危问题。确认了 3 条低危问题，其中 2 条是 range 原有的；另有 4 处文档不准，以及几个测试缺口。逐条核实后分四个提交：
+
+| 提交 | 内容 |
+|---|---|
+| `6413cfeb` | fix(range)：位置参数写法里多给的 kwargs 当分组值 |
+| `ad4b3268` | fix(count)：只在 phantom_check 时登记"观察到不存在" |
+| `da0cbcd4` | test(count)：补审查指出的测试缺口 |
+| `66d805db` | docs(count)：NaN 的位置、只读 System 的自算、phantom_check=False 的旧数（中英） |
+
+改了：
+
+- **count 只在 `phantom_check=True` 时登记"观察到不存在"**（审查第 1 条 count 这一侧）。
+  - 原来不看 phantom_check：`count(phantom_check=False)` 在 unique 值上数到 0 后，同一事务里 get 这个值会直接返回 None，提交时也没有任何校验。别的事务这期间插入了这个值，本事务照样提交。
+  - 现在 `phantom_check=False` 时什么都不登记，docstring 和文档里"什么都不登记、不校验"的说法才成立。
+- **位置参数写法里多给的 kwargs 当分组值**（审查第 3 条）。这是 range 原有的问题，与用户确认后在共用的 `_range_query` 里一起改：
+  - 复合索引上 `range("level", 1, 10, zone=3)` / `count(...)` 现在能用了；
+  - 单列索引上多给的 kwargs 报 ValueError，原来是静默丢掉、数的是整个区间；
+  - 分组值写成 kwarg 又给了 `_group`，报 ValueError。
+
+  range 的行为随之改变：原来被静默忽略的写法会报错。仓库里没有这样的调用。
+- **文档**：
+  - NaN 的位置写准：排在最小的那些正数之间，约 1.1e-308 处，原来写的"0 的紧上方"不准；
+  - 只读 System 一条补上：自己那一行和 count 来自不同副本时，会把自己算进"比我高"里，名次至少低一位；
+  - phantom_check=False 一条补上：数出来的可能是旧的；
+  - SKILL.md 的 CRUD 列表加上 count。
+- **测试**：
+  - count 读空后，两种 phantom_check 下后续 get 的行为；
+  - 副本滞后、少数一行时，提交由 CNT 判竞态（用 patch 模拟）；
+  - 浮点 NaN 的位置；
+  - 提交序号列上没有号的行换组；
+  - 只读事务确实登记了观察；
+  - Sandbox 透传 phantom_check；
+  - 位置参数多给 kwargs 时的报错，以及复合索引上的写法。
+
+没改：
+
+- **range 原有的同一个问题**：`range(phantom_check=False)` 读空后，get 会返回过期的 None。与用户确认另开 PR 修。
+  - 思路：get 走读空记录返回 None 时，只信有提交校验撑着的记录，其余去读库；phantom_check=False 的读空记录仍用来把 unique 冲突判成竞态。
+  - `get(index, value, **kwargs)` 的位置参数写法同样会丢掉多给的 kwargs，到时一并看。
+- **审查第 2 条**：本事务盲插一个库里已有的 id 时，count 比 range 多 1。count 只能假定 insert 的行不在库里；range 读到同 id 的库里行会把它拿掉。
+  - 这样的事务提交时主键冲突，注定失败。
+  - 只有在 phantom_check=False、且提交前那一行恰好被别人删掉时，错的数才会随提交成功。
+  - 要修就得读库，不值得，也不写进用户文档。
+- **空区间也登记观察**，提交时白做一次 ZLEXCOUNT：和 range 一致，开销可以忽略。
+- **索引里残留了行已不在的 member** 时，count 照数，CNT 也照样通过（range 会报 InconsistentRangeRead）。这是数据已经损坏的场景，count 不读行，发现不了。
+- **Redis Cluster 下 count 走副本**：redis-py 的 READ_COMMANDS 里有 ZLEXCOUNT，和 ZRANGE 走同一条路由。测试集群没有副本，测不到，只能靠读源码确认。
+
+验证：
+
+- 全套测试：四个后端 `pytest -n 8 tests/`，4298 passed、6 skipped，没有失败。
+- 变异检查加到 12 个（新增：不看 phantom_check 都登记读空、位置参数写法照旧丢掉 kwargs），每个都有测试失败。
+- 前两个提交各自导出成树，在 SQLite 上单独跑 `test_backend_count.py`、`test_testing_sandbox.py`，都通过。
+- 中英 advanced 的 `check_translation` 通过。
