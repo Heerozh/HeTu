@@ -8,7 +8,7 @@
 import logging
 from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from operator import itemgetter
 from typing import TYPE_CHECKING, cast
@@ -73,11 +73,35 @@ class RangeObservation:
     # count 的观察 ids、members 为空，不能当成"区间里的全部内容"：不参与 _covers 的包含判断
     # （它只保证数目，不保证是哪些行），point 也留空、不参与 _implied_by_unique
     count: int | None = None
+    # 读空记录存的观察（见 absent_snapshot）：get 靠读空记录返回 None 时补登记它，提交时校验
+    # 失败的报错带上 "observed absent"，和区间读的冲突分开
+    absent: bool = False
 
     @property
     def expected_rows(self) -> int:
         """commit 时观察区间里应有的行数：count 读是数到的数，range 读是读到的行数"""
         return len(self.ids) if self.count is None else self.count
+
+    def absent_snapshot(self, point: object) -> RangeObservation:
+        """
+        unique 点查在库里读空时，读空记录存的观察：这个点上库里没有行。point 是读空记录的键
+        （`unique_key_of_query_`）。
+
+        拷一份而不是存这个对象本身：range 合并本事务的行时，截断读会把它原地收窄
+        （`shrink_observation_`），收窄后的只校验到本事务那一行为止，读空记录说的却是整个点。
+        count 的观察（只数了数）换成等价的空区间观察：数到 0 和读空是一回事，这样同一个点的
+        读空观察去重键都相同，也能由 `_implied_by_unique` 免掉
+        """
+        return replace(
+            self,
+            ids=[],
+            members=[],
+            missing=[],
+            point=point,
+            rows_only=False,
+            count=None,
+            absent=True,
+        )
 
 
 @dataclass(slots=True)
@@ -294,8 +318,8 @@ class IdentityMap:
         #   过期快照做的决策，应判为 RaceCondition 而非 UniqueViolation（见
         #   get_absent_unique_fields）；
         # - get 再读同一个值直接返回 None。这个 None 提交时要校验：按 id 读的见 _absent_ids；
-        #   unique 列的靠那次读空的区间观察（CNT），range / count 关掉 phantom_check 时没登记
-        #   它，get 靠读空记录返回 None 时补登记（见 absent_observation）
+        #   unique 列的靠那次读空的观察（CNT），这里存着它的快照（RangeObservation.
+        #   absent_snapshot），get 靠读空记录返回 None 时补登记（见 absent_observation）
         self._absent: dict[
             TableReference, dict[tuple[str, object], RangeObservation | None]
         ] = {}
@@ -582,10 +606,10 @@ class IdentityMap:
         value 带着分组值，见 `unique_key_of_query_`）读到了不存在。get / get_by_id 读空、
         range / count 的 unique 点查读空时调用。
 
-        obs 是那次读空的区间观察（unique 列读空有，按 id 读空没有）。调用方可能没登记它
-        （range / count 关掉了 phantom_check），get 靠这条记录返回 None 时要补登记，见
-        `absent_observation`。同一个值登记多次时留第一个不为 None 的观察：后来的要么已经
-        登记过，要么和它等价（同一个点、读空）
+        obs 是那次读空的观察的快照（`RangeObservation.absent_snapshot`；unique 列读空有，按 id
+        读空没有）。调用方可能没登记那次的观察（range / count 关掉了 phantom_check），get 靠
+        这条记录返回 None 时要补登记，见 `absent_observation`。同一个值登记多次时留第一个不为
+        None 的：同一个点的读空快照彼此等价（整个点、期望 0 行，去重键也相同），留哪个都一样
         """
         absent = self._absent.setdefault(table_ref, {})
         key = (index_name, self._norm_value(value))
@@ -600,8 +624,9 @@ class IdentityMap:
         （没有观察）时为 None。
 
         get 靠读空记录返回 None 时用 `add_range_observation` 把它登记上：那次读要是 range /
-        count 关掉了 phantom_check，观察就没登记过，提交时没有任何检查兜着这个 None。已经
-        登记过的会去重，不会多一条 CNT
+        count 关掉了 phantom_check，观察就没登记过，提交时没有任何检查兜着这个 None。和已经
+        登记的读空观察去重键相同的不重复登记；和 count 自己登记的数目观察去重键不同，提交时
+        两条 CNT 内容相同，只发一条（见 `RedisModelClient._range_checks`）
         """
         absent = self._absent.get(table_ref)
         if not absent:

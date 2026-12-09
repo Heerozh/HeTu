@@ -1178,21 +1178,23 @@ class RedisModelClient(BackendClient):
                             comp_cls.name_, obs.index_name, row_id
                         )
         checks: list[list[str | bytes | int]] = []
+        # 内容相同的 CNT 只发一条：同一个区间的 count 观察和 range 观察（去重键不同，比如同一个
+        # 点先后被 count、range 读空，get 又补登记了读空记录里的那条）查的是同一件事
+        sent: set[tuple[str, bytes, bytes, int]] = set()
         for ref, observations in idmap.range_observations_to_check().items():
             for obs in self._drop_covered(observations):
                 lo, hi = obs.bounds
                 assert obs.key, "range 观察缺 key（应由 range_observation_ 生成）"
-                checks.append(
-                    [
-                        "CNT",
-                        # 读的那个 zset：复合索引是这一组的 key
-                        obs.key,
-                        lo,
-                        hi,
-                        obs.expected_rows,
-                        f"{ref.comp_cls.name_}.{obs.index_name}",
-                    ]
-                )
+                if (signature := (obs.key, lo, hi, obs.expected_rows)) in sent:
+                    continue
+                sent.add(signature)
+                label = f"{ref.comp_cls.name_}.{obs.index_name}"
+                if obs.absent:
+                    # get 靠读空记录返回的 None 被推翻了：和区间读的冲突分开，看日志的人不会
+                    # 据此去关 range 的 phantom_check（见 SystemCaller 的重试日志）
+                    label += " observed absent"
+                # 读的那个 zset：复合索引是这一组的 key
+                checks.append(["CNT", obs.key, lo, hi, obs.expected_rows, label])
         return checks
 
     @staticmethod

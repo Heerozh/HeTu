@@ -857,24 +857,32 @@ async def test_group_move_after_empty_read_is_race(slot_ref, mod_auto_backend, r
             await repo.insert(_slot(comp, owner=7, slot=1))
 
 
-async def test_group_absent_from_range_then_get_is_checked(slot_ref, mod_auto_backend):
+@pytest.mark.parametrize("reader", ["range", "count"])
+async def test_group_absent_from_point_read_then_get_is_checked(
+    slot_ref, mod_auto_backend, reader
+):
     """
-    组内 unique 点查的读空记录是 range(phantom_check=False) 登记的，之后 get 靠它返回 None：
-    提交时照样校验这一组的这个值，被别的事务插入了判竞态（单列的见
+    组内 unique 点查的读空记录是 range / count(phantom_check=False) 登记的，之后 get 靠它返回
+    None：提交时照样校验这一组的这个值，被别的事务插入了判竞态（单列的见
     test_backend_session_basic.py）
     """
     backend: Backend = mod_auto_backend()
     comp = slot_ref.comp_cls
-    with pytest.raises(RaceCondition, match=r"Range changed Slot\.slot"):
+    owner = {"range": 1717, "count": 1727}[reader]
+    match = r"Range changed Slot\.slot observed absent"
+    with pytest.raises(RaceCondition, match=match):
         async with backend.session("pytest", 1) as session:
             session.only_master = True
             repo = session.using(comp)
-            rows = await repo.range(slot=(1, 1), owner=1717, phantom_check=False)
-            assert len(rows) == 0
+            query = {"slot": (1, 1), "owner": owner, "phantom_check": False}
+            if reader == "range":
+                assert len(await repo.range(**query)) == 0
+            else:
+                assert await repo.count(**query) == 0
             async with backend.session("pytest", 1) as other:
-                await other.using(comp).insert(_slot(comp, owner=1717, slot=1))
-            assert await repo.get(slot=1, owner=1717) is None
-            await repo.insert(_slot(comp, owner=1719))
+                await other.using(comp).insert(_slot(comp, owner=owner, slot=1))
+            assert await repo.get(slot=1, owner=owner) is None
+            await repo.insert(_slot(comp, owner=owner + 2))
 
 
 async def test_move_unique_value_within_group(slot_ref, mod_auto_backend):

@@ -520,7 +520,8 @@ class SessionRepository:
             # 等值查询unique列读空：登记negative observation，供commit判定竞态。数据库读空时
             # _range_read 已登记过；读到的都是本事务改走了的行时要在这里登记，带上刚登记的观察
             if is_unique:
-                idmap.mark_absent(self.ref, index_name, absent_key, obs)
+                snapshot = obs.absent_snapshot(absent_key)
+                idmap.mark_absent(self.ref, index_name, absent_key, snapshot)
             return None
         else:
             return await self._get_by_id(int(query_value))
@@ -828,8 +829,9 @@ class SessionRepository:
                 comp_cls.dtype_map_[index_name], left, right
             )
             if point is not None:
+                absent_key = unique_key_of_query_(point, group_values)
                 idmap.mark_absent(
-                    ref, index_name, unique_key_of_query_(point, group_values), obs
+                    ref, index_name, absent_key, obs.absent_snapshot(absent_key)
                 )
         # 本事务的改动：库里的数 - 删掉、改走的行里原值在区间里的 + insert、改进来的行里当前值
         # 在区间里的。读库之后再算，读库期间同一事务别的协程的写入也算上（同它们先执行）
@@ -952,11 +954,13 @@ class SessionRepository:
         )
         # unique 列读空时与 get 一样登记 negative observation，让"先 range 确认不存在再写"
         # 的写法撞车时判竞态而非 UniqueViolation。区间查询不登记：区间里的值数不过来，由提交时
-        # 的区间校验管。复合索引的键带着分组值。带上这次读的观察：range 关掉 phantom_check
-        # 时不登记它，之后 get 靠这条读空记录返回 None 时补登记
+        # 的区间校验管。复合索引的键带着分组值。带上这次读的观察的快照：range 关掉
+        # phantom_check 时不登记它，之后 get 靠这条读空记录返回 None 时补登记。存快照是因为
+        # 下面合并本事务的行时，截断读会把 obs 原地收窄（见 absent_snapshot）
         if not row_ids and point is not None and index_name in comp_cls.uniques_:
+            absent_key = unique_key_of_query_(point, group_values)
             idmap.mark_absent(
-                ref, index_name, unique_key_of_query_(point, group_values), obs
+                ref, index_name, absent_key, obs.absent_snapshot(absent_key)
             )
 
         ids = row_ids

@@ -226,7 +226,8 @@ class SystemCaller:
                 # delay增加会降低冲突率，但也会增加rtt波动。除1:-94%, 2:-91%, 5: -87%, 10: -85%
                 delay = random.random() / 5
                 # 带上冲突原因（如 "Range changed Item.owner"），方便从日志里找出冲突多的
-                # 区间，判断要不要给那次 range 关掉 phantom_check
+                # 区间，判断要不要给那次 range 关掉 phantom_check。后面带 "observed absent" 的
+                # 是 get 靠读空记录返回的 None 被推翻了，和 range 的 phantom_check 无关
                 replay.info(f"[RaceCondition][{sys_name}]{delay:.3f}s retry: {e}")
                 logger.debug(
                     _(
