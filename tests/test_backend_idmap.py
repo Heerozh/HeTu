@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from hetu.common.snowflake_id import SnowflakeID
-from hetu.data.backend.idmap import IdentityMap, RowState
+from hetu.data.backend.idmap import IdentityMap, RangeObservation, RowState
 from hetu.data.backend.table import TableReference
 from hetu.data.component import BaseComponent
 
@@ -282,6 +282,36 @@ def test_absent_ids_to_check(mod_item_model):
     row.id, row.time = 20, 1
     id_map.add_insert(item_ref, row)
     assert id_map.absent_ids_to_check() == {item_ref: [10, 30]}
+
+
+def test_absent_observation(mod_item_model):
+    """读空记录带着那次读空的区间观察（get 靠读空记录返回 None 时补登记它）：同一个值留第一个
+    不为 None 的观察；值按 np 标量与 python 值归一；按 id 读空没有观察（由 NX 校验）"""
+    Item = mod_item_model
+    item_ref = TableReference(Item, "TestServer", 1)
+    id_map = IdentityMap()
+    assert id_map.absent_observation(item_ref, "name", "x") is None  # 没有读空记录
+
+    def point_obs(index_name: str, value: object) -> RangeObservation:
+        return RangeObservation(index_name, [], (value, value), [], (b"", b""), value)
+
+    first, later = point_obs("name", "x"), point_obs("name", "x")
+    id_map.mark_absent(item_ref, "name", "x")  # 先登记的没带观察：之后带观察的补上
+    assert id_map.observed_absent(item_ref, "name", "x")
+    assert id_map.absent_observation(item_ref, "name", "x") is None
+    id_map.mark_absent(item_ref, "name", "x", first)
+    id_map.mark_absent(item_ref, "name", "x", later)
+    id_map.mark_absent(item_ref, "name", "x")
+    assert id_map.absent_observation(item_ref, "name", "x") is first
+    assert id_map.absent_observation(item_ref, "name", "y") is None
+
+    obs = point_obs("time", 5)
+    id_map.mark_absent(item_ref, "time", np.int64(5), obs)
+    assert id_map.absent_observation(item_ref, "time", 5) is obs
+
+    id_map.mark_absent_id(item_ref, 7)
+    assert id_map.observed_absent(item_ref, "id", 7)
+    assert id_map.absent_observation(item_ref, "id", 7) is None
 
 
 def test_exceptions(mod_item_model):

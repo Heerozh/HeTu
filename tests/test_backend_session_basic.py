@@ -629,6 +629,75 @@ async def test_id_absent_from_range_point_then_get_is_checked(
             await repo.insert(_new_item(comp, -98, "u98", 98))
 
 
+@pytest.mark.parametrize("reader", ["range"])
+async def test_unique_absent_from_point_read_then_get_is_checked(
+    item_ref, mod_auto_backend, reader
+):
+    """unique 列版的上一条：读空记录是 range / count 的点查（phantom_check=False，不校验）登记
+    的，之后 get 靠这条记录返回 None。这次 get 的 None 照样在 commit 时校验：读空之后被别的
+    事务插入，判 RaceCondition（原来照常提交，事务建立在过期的"不存在"上）；没人插入时照常提交
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    base = {"range": 120, "count": 140}[reader]  # 同一模块里各参数用各自的值，不互相撞
+
+    async def read_empty(repo, name: str):
+        if reader == "range":
+            assert len(await repo.range(name=(name, name), phantom_check=False)) == 0
+        else:
+            assert await repo.count(name=(name, name), phantom_check=False) == 0
+
+    async with backend.session("pytest", 1) as s:
+        s.only_master = True
+        repo = s.using(comp)
+        await read_empty(repo, f"u{base + 1}")
+        assert await repo.get(name=f"u{base + 1}") is None
+        await repo.insert(_new_item(comp, -(base + 2), f"u{base + 2}", base + 2))
+
+    with pytest.raises(RaceCondition, match=r"Range changed Item\.name"):
+        async with backend.session("pytest", 1) as s:
+            s.only_master = True
+            repo = s.using(comp)
+            await read_empty(repo, f"u{base + 3}")
+            async with backend.session("pytest", 1) as s2:  # 读空之后被插入
+                taken = _new_item(comp, -(base + 3), f"u{base + 3}", base + 3)
+                await s2.using(comp).insert(taken)
+            assert await repo.get(name=f"u{base + 3}") is None
+            await repo.insert(_new_item(comp, -(base + 4), f"u{base + 4}", base + 4))
+
+
+async def test_unique_absent_check_registered_once(item_ref, mod_auto_backend):
+    """get 靠读空记录返回 None 时补登记的观察只有一条，也不多读库：连续 get；range
+    (phantom_check=False) 读空之后 get 两次；range(phantom_check=True) 读空之后 get"""
+    from unittest.mock import patch
+
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    master = backend.master
+    async with backend.session("pytest", 1) as s:
+        s.only_master = True
+        repo = s.using(comp)
+
+        def observations() -> int:
+            return len(s.idmap.range_observations().get(repo.ref, []))
+
+        with patch.object(master, "range_read_", wraps=master.range_read_) as m_range:
+            for _ in range(3):
+                assert await repo.get(name="u161") is None
+            assert (observations(), m_range.call_count) == (1, 1)
+
+            rows = await repo.range(name=("u162", "u162"), phantom_check=False)
+            assert len(rows) == 0
+            assert (observations(), m_range.call_count) == (1, 2)  # 关了：不登记
+            for _ in range(2):
+                assert await repo.get(name="u162") is None
+            assert (observations(), m_range.call_count) == (2, 2)  # 补登记一条，不读库
+
+            assert len(await repo.range(name=("u163", "u163"))) == 0
+            assert await repo.get(name="u163") is None
+            assert (observations(), m_range.call_count) == (3, 3)
+
+
 async def test_id_absent_read_check_in_payload(item_ref, mod_auto_backend):
     """每个按 id 读空过的 id 一条 NX（竞态类）；本事务 insert 了的 id 只有 insert 自己那条；
     只读事务不提交；range 的 id 点查读空不加（由 phantom_check 管）"""

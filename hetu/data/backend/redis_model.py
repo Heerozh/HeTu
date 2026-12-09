@@ -1587,7 +1587,8 @@ class RedisModelClient(BackendClient):
                 _version_must_match(clean_id_prefix + str(row_id), old_version)
         # 按 id 读空过的行（get(id=) / get_by_id）：确认仍然不存在。读空之后被别的事务插入了，
         # 或者读空读到的是落后的副本，判竞态。本事务 insert 了的 id 不在这里（insert 的主键检查
-        # 就是这一条）；按 unique 列读空的由区间观察的 CNT 校验
+        # 就是这一条）；按 unique 列读空的由那次读空的区间观察的 CNT 校验（get 靠读空记录返回
+        # None 时补登记它，见 IdentityMap.absent_observation）
         for ref, absent_ids in idmap.absent_ids_to_check().items():
             absent_id_prefix = self.cluster_prefix(ref) + ":id:"
             comp_name = ref.comp_cls.name_

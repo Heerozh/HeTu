@@ -375,7 +375,8 @@ class SessionRepository:
         推荐通过"id"主键查询，这样无须查询索引，如果缓存命中，不会去数据库查询；否则会执行1-2次查询。
         主键或 unique 列读空会登记"本事务观察到该值不存在"：同一事务内再次 `get` 同一值直接返回
         None（不再查询数据库），commit 时若该值已被并发写入（或读空读到的是落后的副本）则判为
-        `RaceCondition` 重试。
+        `RaceCondition` 重试。`range`、`count` 的等值点查读空也会登记这条记录（不论
+        `phantom_check`），`get` 靠它返回的 None 同样在 commit 时校验。
         结果按本事务眼里的数据：本事务新 insert 的行能查到，删掉的、已改走这个值的行不算匹配。
         例外是提交序号列（`commit_seq`）：本事务 insert 的行还没有号（是 0），按这一列查不到它们，
         按 id、按别的索引能查到。
@@ -467,6 +468,13 @@ class SessionRepository:
             is_unique = index_name in comp_cls.uniques_
             absent_key = unique_key_of_query_(value, group_values)
             if is_unique and idmap.observed_absent(self.ref, index_name, absent_key):
+                # 这条读空记录可能是 range / count 关掉 phantom_check 时登记的，那次读没有登记
+                # 观察。这里靠它返回 None，commit 时要和自己读空一样校验这个值上仍然没有行：
+                # 把那次读空的观察登记上（已登记过的去重，正常路径不多一条 CNT）。同按 id 读
+                # 的 _cached_by_id 补 mark_absent_id
+                obs = idmap.absent_observation(self.ref, index_name, absent_key)
+                if obs is not None:
+                    idmap.add_range_observation(self.ref, obs)
                 return None
 
             # cache未命中，去数据库查询。本事务删掉的、改走了这个值的行由 _range_read 拿掉（多读
@@ -488,9 +496,9 @@ class SessionRepository:
             if rows.shape[0] > 0:
                 return rows[0]
             # 等值查询unique列读空：登记negative observation，供commit判定竞态。数据库读空时
-            # _range_read 已登记过；读到的都是本事务改走了的行时要在这里登记
+            # _range_read 已登记过；读到的都是本事务改走了的行时要在这里登记，带上刚登记的观察
             if is_unique:
-                idmap.mark_absent(self.ref, index_name, absent_key)
+                idmap.mark_absent(self.ref, index_name, absent_key, obs)
             return None
         else:
             return await self._get_by_id(int(query_value))
@@ -626,7 +634,8 @@ class SessionRepository:
         phantom_check: bool
             提交时是否校验区间，默认 True。读写频繁的区间（如"读最新 N 条消息再插一条"），
             且逻辑不依赖"区间里没有别的行"时可关掉，大幅提升性能。关掉后返回的行仍然
-            参与版本校验，只是不管区间里新增的行。
+            参与版本校验，只是不管区间里新增的行。unique 列点查读空之后，同一事务里 `get`
+            这个值返回的 None 照样在提交时校验（`get` 的约定）。
 
         Returns
         -------
@@ -918,10 +927,11 @@ class SessionRepository:
         )
         # unique 列读空时与 get 一样登记 negative observation，让"先 range 确认不存在再写"
         # 的写法撞车时判竞态而非 UniqueViolation。区间查询不登记：区间里的值数不过来，由提交时
-        # 的区间校验管。复合索引的键带着分组值
+        # 的区间校验管。复合索引的键带着分组值。带上这次读的观察：range 关掉 phantom_check
+        # 时不登记它，之后 get 靠这条读空记录返回 None 时补登记
         if not row_ids and point is not None and index_name in comp_cls.uniques_:
             idmap.mark_absent(
-                ref, index_name, unique_key_of_query_(point, group_values)
+                ref, index_name, unique_key_of_query_(point, group_values), obs
             )
 
         ids = row_ids

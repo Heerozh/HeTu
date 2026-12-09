@@ -90,6 +90,8 @@ class RaceCondition(Exception):
       陈旧读（stale read）；纯读的行同样参与乐观锁校验；
     - 提交时，本事务按 id 读空过（`get(id=)` / `get_by_id`）的行已经存在：读空之后被别的
       事务插入，或者读空读到的是落后的副本；
+    - 提交时，本事务按 unique 列 `get` 读空过的值已经有行了，原因同上。`get` 靠本事务之前
+      `range` / `count` 点查读空的记录直接返回 None 的也算（不论那次的 `phantom_check`）；
     - 提交 `insert` / `update` 时，主键或 unique 值已被其他事务占用，**且本事务此前曾
       `get` / `get_by_id`（或等值 `range`）观察到该值不存在**（negative observation，
       见 `IdentityMap.mark_absent`）：基于过期快照的乐观并发失败，重试后 `get` 会命中
