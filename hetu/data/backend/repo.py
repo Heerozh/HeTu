@@ -388,11 +388,12 @@ class SessionRepository:
         Parameters
         ----------
         index_name: str | None
-            辅助参数，如果不便使用kwargs参数时使用。
+            辅助参数，如果不便使用kwargs参数时使用，要和 `query_value` 一起给。
         query_value: IndexScalar | None
-            辅助参数，如果不便使用kwargs参数时使用。
+            辅助参数，如果不便使用kwargs参数时使用，要和 `index_name` 一起给。
         _group: Mapping[str, Any] | None
             辅助参数，复合索引（groupby）的分组值 {分组列: 值}，配合 `index_name` 使用。
+            位置参数写法也可以把分组值直接写成 kwarg，如 `get("slot", 1, owner=7)`。
         kwargs: IndexScalar
             查询字段和值，例如 `id=1234567890`。只能查询一个有索引的字段；复合索引要同时给出
             全部分组列，例如 `get(name="abc", zone=3)`（组内查询）。值按字面比较：字符串开头的
@@ -411,8 +412,29 @@ class SessionRepository:
             如果未查询到匹配数据，则返回 None。如果查询到数据，则返回查询到的第一行数据。
             返回 np.record (c-struct) 格式。
         """
-        if index_name is None or query_value is None:
+        if index_name is None and query_value is None:
             index_name, query_value, _group = self._point_kwargs(kwargs, _group)
+        else:
+            # 位置参数写法，同 range、count：两个都要给（原来只给 index_name 时会悄悄改用
+            # kwargs 里的字段）；多给的 kwarg 是复合索引的分组值，不能静默丢掉（单列索引上
+            # 给了，由之后的 resolve_group_ 报错）
+            comp_name = self.ref.comp_cls.name_
+            if index_name is None or query_value is None:
+                raise ValueError(
+                    _(
+                        "{comp_name} 的 get：位置参数写法要同时给出 index_name 和 "
+                        "query_value，否则都不给、改用 字段=值 的 kwargs 写法"
+                    ).format(comp_name=comp_name)
+                )
+            if kwargs:
+                if _group is not None:
+                    raise ValueError(
+                        _(
+                            "{comp_name} 的查询：kwargs 写法里分组值直接写成 字段=值，"
+                            "不要再给 _group"
+                        ).format(comp_name=comp_name)
+                    )
+                _group = kwargs
 
         comp_cls = self.ref.comp_cls
 
