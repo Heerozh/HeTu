@@ -452,19 +452,32 @@ async def test_count_twice_disagree_is_race(item_ref, mod_auto_backend):
             await repo.insert(_item(comp, owner=99))
 
 
-async def test_count_unique_point_absent_is_race(item_ref, mod_auto_backend):
+async def test_count_unique_point_absent(item_ref, mod_auto_backend):
     """
-    unique 列点查数到 0，之后别的事务插入了这个值，本事务再插入同值：判竞态（重试后能数到它），
-    不是 UniqueViolation。同 range，phantom_check=False 时也一样
+    unique 列点查数到 0：
+    - phantom_check 时登记"观察到不存在"：之后 get 这个值直接返回 None（这次 count 的 CNT 在
+      提交时校验它）；别的事务插入了这个值、本事务再插入同值，判竞态（重试后能数到它），不是
+      UniqueViolation；
+    - phantom_check=False 时什么都不登记：get 照常读库，不会返回过期的 None（range 的
+      phantom_check=False 会，见设计稿 §14）
     """
     backend: Backend = mod_auto_backend()
     comp = item_ref.comp_cls
     with pytest.raises(RaceCondition):
         async with backend.session("pytest", 1) as s1:
+            s1.only_master = True  # 要读到别的事务刚提交的
             repo = s1.using(comp)
-            assert await repo.count(name=("dup", "dup"), phantom_check=False) == 0
+            assert await repo.count(name=("dup", "dup")) == 0
             await _other_insert(backend, comp, name="dup")
+            assert await repo.get(name="dup") is None
             await repo.insert(_item(comp, name="dup"))
+
+    async with backend.session("pytest", 1) as s1:
+        s1.only_master = True
+        repo = s1.using(comp)
+        assert await repo.count(name=("dup2", "dup2"), phantom_check=False) == 0
+        await _other_insert(backend, comp, name="dup2")
+        assert await repo.get(name="dup2") is not None
 
 
 async def test_count_never_below_zero(item_ref, mod_auto_backend):

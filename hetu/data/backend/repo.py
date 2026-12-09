@@ -738,12 +738,15 @@ class SessionRepository:
             Positional form: upper bound; omitted counts the rows equal to `_left`.
         phantom_check: bool
             只收关键字。提交时是否校验数目，默认 True。"分数比我高的"这类读写频繁的区间（有人
-            越过我的分数就会变），名次只用来展示、记日志时可以关掉，免得白白重试。关掉后不做
-            任何校验：副本滞后时，结果可能和本事务读到的行对不上，但不会小于 0。
+            越过我的分数就会变），名次只用来展示、记日志时可以关掉，免得白白重试。关掉后什么都
+            不登记、提交时也不校验：结果是碰上的副本当时的数（加上本事务的改动），副本滞后时可能
+            是旧的；本事务删改过区间里的行时，还可能和本事务读到的行对不上，但不会小于 0。
             Keyword-only. Whether the commit checks the number of rows (default
             True). Turn it off for busy ranges whose count is only displayed or
-            logged; nothing is checked then, and a lagging replica may skew the
-            result (it is never below 0).
+            logged. Nothing is registered or checked then: the result is what the
+            replica it read held at that moment (plus this transaction's changes),
+            so it may be stale, and if this transaction deleted or changed rows in
+            the range it may not match the rows it read (it is never below 0).
         _group: Mapping[str, Any] | None
             只收关键字。复合索引（groupby）的分组值 {分组列: 值}，配合 `index_name` 使用；
             也可以直接写成 kwarg，如 `count("level", 1, 10, zone=3)`。
@@ -782,9 +785,11 @@ class SessionRepository:
             ref, index_name, left, right, group=group
         )
         idmap = self._session.idmap
-        if db_count == 0 and index_name in comp_cls.uniques_:
-            # unique 列点查读空：同 _range_read 登记 negative observation，不看 phantom_check。
-            # 之后插入这个值撞车时判竞态，而不是 UniqueViolation。复合索引的键带着分组值
+        if phantom_check and db_count == 0 and index_name in comp_cls.uniques_:
+            # unique 列点查读空：登记 negative observation，之后 get 这个值直接返回 None，插入这个
+            # 值撞车时判竞态而不是 UniqueViolation。只在 phantom_check 时登记：get 直接信它，要有
+            # 这次的 CNT 在提交时撑着，不然别的事务插入了这个值，get 也照样返回过期的 None
+            # （range 的 phantom_check=False 原来就会这样，另行修复）。复合索引的键带着分组值
             point = BackendClient.point_query_value_(
                 comp_cls.dtype_map_[index_name], left, right
             )
