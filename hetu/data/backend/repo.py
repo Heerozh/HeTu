@@ -497,7 +497,9 @@ class SessionRepository:
                 obs = idmap.absent_observation(self.ref, index_name, absent_key)
                 if obs is not None:
                     idmap.add_range_observation(self.ref, obs)
-                return None
+                    return None
+                # 没带观察的读空记录（非 id 列登记时都带着，不该出现）：没有东西能在提交时校验
+                # 这个 None，不信它，下面照常读库
 
             # cache未命中，去数据库查询。本事务删掉的、改走了这个值的行由 _range_read 拿掉（多读
             # 几行补上），读空时也就读全了这个值，校验的是整个值上没有别的行
@@ -1225,6 +1227,13 @@ class SessionRepository:
             拿这个值查不到它）。
         """
         index_name, query_value, group = self._point_kwargs(kwargs, unique_only=True)
+        if query_value is None:
+            # 不然要到 UpsertContext 里调 get 时才报错，报的是 get 位置参数写法的错，看不懂
+            raise ValueError(
+                _("{comp_name} 的 upsert：{index_name} 的值不能是 None").format(
+                    comp_name=self.ref.comp_cls.name_, index_name=index_name
+                )
+            )
 
         # 检查index_name存在且为unique索引。用 raise 不用 assert：-O 下 assert 会被去掉，非 unique
         # 的锚（比如提交序号列）就会被放过去

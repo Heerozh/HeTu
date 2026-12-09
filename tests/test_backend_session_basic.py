@@ -681,6 +681,16 @@ async def test_unique_absent_cnt_in_payload(item_ref, mod_auto_backend, case):
         assert on_name[0][3] == b"[" + name.encode() + b"\x00\xff"  # 到这个值的末尾
 
 
+async def test_upsert_none_value(item_ref, mod_auto_backend):
+    """upsert 的查询值是 None：直接报 upsert 的错（原来要到里面调 get 时才报，报的是 get 的）"""
+    backend: Backend = mod_auto_backend()
+    async with backend.session("pytest", 1) as session:
+        repo = session.using(item_ref.comp_cls)
+        with pytest.raises(ValueError, match="upsert：name 的值不能是 None"):
+            async with repo.upsert(name=None) as row:  # type: ignore[arg-type]
+                row.time = 1
+
+
 @pytest.mark.parametrize("reader", ["get_id", "get_by_id"])
 async def test_id_absent_read_checked_at_commit(item_ref, mod_auto_backend, reader):
     """按 id 读空、之后只写别的行：commit 时确认这个 id 仍然不存在。没人插入时照常提交；读空
@@ -822,6 +832,11 @@ async def test_unique_absent_check_registered_once(item_ref, mod_auto_backend):
             for _ in range(2):
                 assert await repo.get(name="u164") is None
             assert (observations(), m_range.call_count) == (4, 3)  # 同 range，不读库
+
+            # 没带观察的读空记录（非 id 列登记时都带着，不该有）：get 不信它，照常读库
+            s.idmap.mark_absent(repo.ref, "name", "u165")
+            assert await repo.get(name="u165") is None
+            assert (observations(), m_range.call_count) == (5, 4)
 
 
 async def test_id_absent_read_check_in_payload(item_ref, mod_auto_backend):
