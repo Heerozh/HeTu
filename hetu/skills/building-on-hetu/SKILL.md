@@ -113,8 +113,9 @@ working examples — read them first.
   touches in `components=`; Systems sharing a Component land in the same
   **co-location cluster** (the unit of isolation and sharding — avoid "hub"
   tables touched by everything). CRUD through `ctx.repo[Component]`: `get`,
-  `range`, `upsert`, `insert`, `update`, `delete`. Compose other Systems in the
-  **same** transaction via `depends=` + `ctx.depend["name"](ctx, ...)`.
+  `range`, `count`, `upsert`, `insert`, `update`, `delete`. Compose other
+  Systems in the **same** transaction via `depends=` +
+  `ctx.depend["name"](ctx, ...)`.
 - **System copies / component duplicates (`:tag` sharding)** — the escape hatch
   for a hub Component that drags everything into one cluster. Append a `:tag` in
   `depends=` (`depends=("remove:ItemOrder",)`, invoked via

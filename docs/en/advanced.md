@@ -748,20 +748,25 @@ Things to watch:
   holds the same *number* of rows and raises `RaceCondition` otherwise; which
   rows they are doesn't matter, so one row leaving and another entering is not
   a conflict.
-- **Read-only `Systems` check nothing.** They don't commit: each `count` reads
-  whichever replica it lands on, at that moment, and the counts of several
-  groups are not from the same instant (a player switching factions in between
-  may be counted twice or missed). That's fine for display; to act on a rank
-  (say, hand out rewards), count in a `System` that writes, so the commit
-  checks it.
+- **Read-only `Systems` check nothing.** They don't commit: each read goes to
+  whichever replica it lands on, at that moment. The counts of several groups
+  are not from the same instant (a player switching factions in between may be
+  counted twice or missed), and my own row and the counts may come from
+  different replicas: if my score just went up and the count's replica already
+  has the new score while my row was read from an older one, I count myself
+  among those above me and come out at least one place too low. That's fine
+  for display; to act on a rank (say, hand out rewards), count in a `System`
+  that writes, so the commit checks it.
 - **"Higher than me" is a busy range.** Anyone passing my score changes it.
   When a `System` that writes only shows or logs the rank, pass
-  `phantom_check=False` to avoid pointless retries. Nothing is checked then,
-  and if that `System` deleted or changed rows in the range, a lagging replica
-  can skew the count (it never goes below 0).
-- **Float scores and NaN.** NaN sorts just above 0 in the index, so
-  `count(score=("(0", np.inf))` includes NaN rows. Keep NaN out of float
-  scores.
+  `phantom_check=False` to avoid pointless retries. Nothing is registered or
+  checked then: the count is what the replica it read held at that moment, so
+  it may be stale, and if that `System` deleted or changed rows in the range,
+  a lagging replica can also make it miss those changes (it never goes below
+  0).
+- **Float scores and NaN.** NaN sorts among the tiniest positive numbers in
+  the index (around 1.1e-308), so `count(score=("(0", np.inf))` includes NaN
+  rows. Keep NaN out of float scores.
 
 ## Binlog-style syncing: commit sequence columns
 
