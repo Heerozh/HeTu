@@ -1068,7 +1068,8 @@ class SessionRepository:
 
         只在本地 IdentityMap 检查 unique：同一事务内已有同值行 → 立即抛 `UniqueViolation`。
         与数据库既有数据的主键 / unique 冲突不在此检查（0 往返），由 `commit()` 原子判定：
-        本事务曾 `get` 观察该值不存在 → `RaceCondition`（自动重试），否则 → `UniqueViolation`。
+        本事务曾 `get`（或等值 `range` / `count`）观察该值不存在 → `RaceCondition`（自动重试），
+        否则 → `UniqueViolation`。
         要提前确认可调用 `is_unique_conflicts`。
 
         本事务删掉的库里的行，不能再用同一个 id insert（`upsert` 锚定这个 id 新建也一样），

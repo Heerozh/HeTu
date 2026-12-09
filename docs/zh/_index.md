@@ -104,7 +104,7 @@ sub.ObserveAdd().Subscribe(msg => Render(msg));
           `limit`）只保护读到的前 `limit` 行，用 `range` 判断"有没有"时要读全（`limit=-1`）。读写频繁的区间、
           且逻辑不依赖"区间里没有别的行"时，传 `phantom_check=False` 关掉区间校验，避免无谓的重试。
         - `count()`（数区间里有几行，不读行）同样在提交时校验，但只校验行数：有行进出、行数没变不算冲突。
-        - unique 冲突在提交时检查：本事务曾 `get`（或等值 `range`）观察其不存在的（如 `upsert` 的锚定字段）
+        - unique 冲突在提交时检查：本事务曾 `get`（或等值 `range` / `count`）观察其不存在的（如 `upsert` 的锚定字段）
           判为竞态、自动重试；否则以 `UniqueViolation` 失败、不重试。要在事务内对"已存在"分支处理、或靠扫描
           推导 unique 值再写入，先 `get` 该值再写。
     - 任何外部或持久化的副作用——更新 `ctx` 全局变量、写入文件、发送网络调用——必须在事务提交
