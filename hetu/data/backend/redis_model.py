@@ -1122,6 +1122,9 @@ class RedisModelClient(BackendClient):
         主键冲突交给 NX 判定（否则盲插已存在的 id 会从 UniqueViolation 变成无限重试）。
         unique 列点查已由 VER / UNIQ 保证不变的，不发 CNT（见 range_observations_to_check）；
         同一查询读了几次的，被另一条包含的也不发（见 _drop_covered）。
+
+        count 读的观察只有 CNT：期望值是它数到的数（`RangeObservation.count`），没有读到的行
+        要核对，只校验数目。
         """
         if located := idmap.inconsistent_range():
             raise InconsistentRangeRead(*located)
@@ -1157,7 +1160,7 @@ class RedisModelClient(BackendClient):
                         obs.key,
                         lo,
                         hi,
-                        len(obs.ids),
+                        obs.expected_rows,
                         f"{ref.comp_cls.name_}.{obs.index_name}",
                     ]
                 )
@@ -1185,13 +1188,22 @@ class RedisModelClient(BackendClient):
         同一查询读了几次（比如本事务写入前后各读一次，截断读收到的位置不同）：被另一条包含的
         观察不用单独发 CNT。只在同一索引、同一查询的观察之间比，几次读之间库里的行变了的
         （有并发写入）对不上，都留着。
+
+        count 读的观察不参与比较，各发一条：包含判断按 members 比，count 的观察没有
+        members。拿它当被包含的一方，range 读空、count 数到 n > 0（两次读之间有并发写入）时
+        会把它丢掉，提交前数目又变回去就漏判了；它也不能当包含的一方，它只保证数目、不保证
+        是哪些行。
         """
         if len(observations) < 2:
             return observations
         groups: dict[tuple, list[RangeObservation]] = {}
+        counted: list[RangeObservation] = []
         for obs in observations:
-            groups.setdefault((obs.index_name, obs.query), []).append(obs)
-        if len(groups) == len(observations):
+            if obs.count is not None:
+                counted.append(obs)
+            else:
+                groups.setdefault((obs.index_name, obs.query), []).append(obs)
+        if len(groups) + len(counted) == len(observations):
             return observations
         kept_all: list[RangeObservation] = []
         for group in groups.values():
@@ -1202,7 +1214,7 @@ class RedisModelClient(BackendClient):
                 kept = [other for other in kept if not cls._covers(obs, other)]
                 kept.append(obs)
             kept_all.extend(kept)
-        return kept_all
+        return kept_all + counted
 
     def build_commit_payload_(
         self, idmap: IdentityMap

@@ -40,6 +40,9 @@ class RangeObservation:
     由后端的 `range_read_` 生成，`bounds` 只有生成它的那个后端看得懂。
 
     截断读（返回数 == limit）只观察到最后一个返回行为止，区间后面新增的行不在观察里。
+
+    `count` 读（后端的 `range_count_`）也用它：只数了行数、没读行，`count` 是数到的数，
+    `ids` / `members` 为空，commit 时只校验数目（见 `count` 字段）。
     """
 
     index_name: str
@@ -65,6 +68,16 @@ class RangeObservation:
     # 读的那个 zset（复合索引每组一个，见 RedisModelClient.index_zset_key_），commit 时的区间
     # 校验查它。由后端的 range_read_ 填上
     key: str = ""
+    # count 读的观察：数据库里数到的行数（本事务的改动修正之前），commit 时区间里还是这么多行
+    # 就算没变。range 读的观察为 None，行数是 len(ids)。
+    # count 的观察 ids、members 为空，不能当成"区间里的全部内容"：不参与 _covers 的包含判断
+    # （它只保证数目，不保证是哪些行），point 也留空、不参与 _implied_by_unique
+    count: int | None = None
+
+    @property
+    def expected_rows(self) -> int:
+        """commit 时观察区间里应有的行数：count 读是数到的数，range 读是读到的行数"""
+        return len(self.ids) if self.count is None else self.count
 
 
 @dataclass(slots=True)
@@ -645,7 +658,10 @@ class IdentityMap:
     def add_range_observation(
         self, table_ref: TableReference, obs: RangeObservation
     ) -> None:
-        """登记一次 range 读的观察，commit 时由后端校验。完全相同的观察只留一条。"""
+        """
+        登记一次 range / count 读的观察，commit 时由后端校验。完全相同的观察只留一条：count
+        的观察没有 ids、members，数到的数不同就是不同的观察
+        """
         assert self.is_same_txn_group(table_ref), (
             f"{table_ref} has different transaction context"
         )
@@ -656,6 +672,7 @@ class IdentityMap:
             tuple(obs.members),
             tuple(obs.missing),
             obs.rows_only,
+            obs.count,
         )
         seen = self._range_keys.setdefault(table_ref, set())
         if key not in seen:
@@ -867,7 +884,12 @@ class IdentityMap:
     ) -> bool:
         """见 range_observations_to_check。writes 是按列缓存的 _unique_writes 结果"""
         index_name = obs.index_name
-        if obs.point is None or index_name not in table_ref.comp_cls.uniques_:
+        # count 的观察没有 ids，下面按 len(ids) 判"命中一行 / 读空"对它不成立
+        if (
+            obs.point is None
+            or obs.count is not None
+            or index_name not in table_ref.comp_cls.uniques_
+        ):
             return False
         if len(obs.ids) == 1:
             return self.db_row(table_ref, obs.ids[0]) is not None
