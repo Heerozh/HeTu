@@ -495,6 +495,69 @@ class SessionRepository:
         else:
             return await self._get_by_id(int(query_value))
 
+    def _range_query(
+        self,
+        method: str,
+        index_name: str | None,
+        _left: IndexScalar | None,
+        _right: IndexScalar | None,
+        _group: Mapping[str, Any] | None,
+        kwargs: Mapping[str, tuple[IndexScalar, IndexScalar] | IndexScalar],
+    ) -> tuple[str, PyScalar, PyScalar | None, Mapping[str, Any] | None, tuple]:
+        """
+        range、count 的区间参数 → (索引名, 下界, 上界, 分组值, 规范化后的分组值)。两种写法：
+        kwargs 里恰好一个 字段=(下界, 上界)、其余是复合索引的分组值；或者 index_name、_left、
+        _right 加 _group。索引不存在、分组值不合法抛 ValueError。边界只把 np 标量转成 python
+        值，由后端规范化、校验。method 是报错消息里的方法名
+        """
+        if index_name is None and _left is None:
+            # 恰好一个 字段=(下界, 上界)，其余 kwarg 是复合索引的分组值
+            ranged = [name for name, value in kwargs.items() if _is_bounds(value)]
+            if len(ranged) != 1:
+                raise ValueError(
+                    _(
+                        "{method} 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合"
+                        "索引的分组值，收到：{keys}"
+                    ).format(method=method, keys=sorted(kwargs))
+                )
+            index_name = ranged[0]
+            _left, _right = cast(tuple[IndexScalar, IndexScalar], kwargs[index_name])
+            group_kwargs = {
+                name: value for name, value in kwargs.items() if name != index_name
+            }
+            if group_kwargs and _group is not None:
+                raise ValueError(
+                    _(
+                        "{comp_name} 的查询：kwargs 写法里分组值直接写成 字段=值，不要再给 "
+                        "_group"
+                    ).format(comp_name=self.ref.comp_cls.name_)
+                )
+            _group = group_kwargs or _group
+        else:
+            assert index_name, _("不使用kwargs形式时，index_name不能为空")
+            assert _left is not None, _("不使用kwargs形式时，left不能为空")
+
+        # assert np.isscalar(left), (
+        #     f"left必须为标量类型(数字，字符串等), 你的:{type(left)}, {left}"
+        # )
+        # assert np.isscalar(right), (
+        #     f"right必须为标量类型(数字，字符串等), 你的:{type(right)}, {right}"
+        # )
+
+        comp_cls = self.ref.comp_cls
+
+        # 判断index_name存在
+        if index_name not in comp_cls.indexes_:
+            raise ValueError(
+                _("{comp_name} 组件没有叫 {index_name} 的索引").format(
+                    comp_name=comp_cls.name_, index_name=index_name
+                )
+            )
+        # 复合索引要正好给出全部分组列，单列索引不能给（不合法抛 ValueError）
+        group_values = resolve_group_(comp_cls, index_name, _group)
+        left, right = _to_py(_left), None if _right is None else _to_py(_right)
+        return index_name, left, right, _group, group_values
+
     async def range(
         self,
         index_name: str | None = None,
@@ -577,51 +640,10 @@ class SessionRepository:
 
         由于python numpy支持SIMD，比直接在数据库复合查询快。
         """
-        if index_name is None and _left is None:
-            # 恰好一个 字段=(下界, 上界)，其余 kwarg 是复合索引的分组值
-            ranged = [name for name, value in kwargs.items() if _is_bounds(value)]
-            if len(ranged) != 1:
-                raise ValueError(
-                    _(
-                        "range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引"
-                        "的分组值，收到：{keys}"
-                    ).format(keys=sorted(kwargs))
-                )
-            index_name = ranged[0]
-            _left, _right = cast(tuple[IndexScalar, IndexScalar], kwargs[index_name])
-            group_kwargs = {
-                name: value for name, value in kwargs.items() if name != index_name
-            }
-            if group_kwargs and _group is not None:
-                raise ValueError(
-                    _(
-                        "{comp_name} 的查询：kwargs 写法里分组值直接写成 字段=值，不要再给 "
-                        "_group"
-                    ).format(comp_name=self.ref.comp_cls.name_)
-                )
-            _group = group_kwargs or _group
-        else:
-            assert index_name, _("不使用kwargs形式时，index_name不能为空")
-            assert _left is not None, _("不使用kwargs形式时，left不能为空")
-
-        # assert np.isscalar(left), (
-        #     f"left必须为标量类型(数字，字符串等), 你的:{type(left)}, {left}"
-        # )
-        # assert np.isscalar(right), (
-        #     f"right必须为标量类型(数字，字符串等), 你的:{type(right)}, {right}"
-        # )
-
+        index_name, left, right, _group, group_values = self._range_query(
+            "range", index_name, _left, _right, _group, kwargs
+        )
         comp_cls = self.ref.comp_cls
-
-        # 判断index_name存在
-        if index_name not in comp_cls.indexes_:
-            raise ValueError(
-                _("{comp_name} 组件没有叫 {index_name} 的索引").format(
-                    comp_name=comp_cls.name_, index_name=index_name
-                )
-            )
-        # 复合索引要正好给出全部分组列，单列索引不能给（不合法抛 ValueError）
-        group_values = resolve_group_(comp_cls, index_name, _group)
         # limit 先校验、换成 int，不然走哪条路（数据库、合并、点查命中）报的错不一样
         if type(limit) is bool or not isinstance(limit, (int, np.integer)):
             raise TypeError(
@@ -629,7 +651,6 @@ class SessionRepository:
             )
         limit = int(limit)
 
-        left, right = _to_py(_left), None if _right is None else _to_py(_right)
         if limit == 0:
             # 一行都不要，不用去数据库；参数照样校验
             self._session.master_or_servant.check_range_(
@@ -655,6 +676,136 @@ class SessionRepository:
         if phantom_check:
             idmap.add_range_observation(self.ref, obs)
         return rows
+
+    async def count(
+        self,
+        index_name: str | None = None,
+        _left: IndexScalar | None = None,  # 参数前加_防止和用户字段冲突
+        _right: IndexScalar | None = None,
+        *,
+        phantom_check: bool = True,
+        _group: Mapping[str, Any] | None = None,
+        **kwargs: tuple[IndexScalar, IndexScalar] | IndexScalar,
+    ) -> int:
+        """
+        数索引区间里有几行，不读行本身：Redis 上是一次 ZLEXCOUNT，O(log N)，不随区间里的行数
+        变慢。区间写法、分组值、参数校验和报错与 `range` 相同。
+
+        典型用途是排行榜上的"我的排名"：名次 = 分数比我高的行数 + 1，同分同名次（"1224"
+        式）::
+
+            me = await ctx.repo[Player].get(id=player_id)
+            rank = await ctx.repo[Player].count(score=(f"({me.score}", np.inf)) + 1
+
+        复合索引要给出全部分组列，只数这一组；跨组的数（比如按阵营分组的索引上的全服名次）
+        把各组的 count 相加。
+
+        结果按本事务眼里的数据（同 `range`）：本事务 insert 的、update 进区间的行算在内，
+        delete 掉的、索引列改走了的行不算。例外同 `range`：提交序号列（`commit_seq`）的索引
+        上，本事务 insert 的行还没有号，数不到。
+
+        `phantom_check` 为 True 时，提交时校验数目：同样的区间现在数出来不是这个数（别的事务
+        插进、删掉、改走了行，或者这次读到的是滞后的副本）判 `RaceCondition`，`System` 会自动
+        重试。只校验数目、不管是哪些行：一行出、一行进不算冲突。只读的 `System` 不提交，什么
+        都不校验：读到的是某个副本当时的数，几次 count（比如各组分开数）也不是同一时刻的。
+
+        Count the rows in an index range without reading them: one ZLEXCOUNT on
+        Redis, O(log N) however many rows the range holds. Ranges, group values,
+        argument checks and errors are those of `range`. A player's rank on a
+        leaderboard is ``count(score=(f"({my_score}", np.inf)) + 1``, ties sharing a
+        rank; on a composite index give every group-by column, and add up the counts
+        of each group to count across groups. The result reflects this transaction's
+        own inserts, updates and deletes, like `range` (rows this transaction inserts
+        into a `commit_seq` index have no number yet and are not counted). With
+        `phantom_check`, the commit checks that the range still holds the same
+        number of rows (only the number, not which rows) and raises `RaceCondition`
+        otherwise; read-only Systems don't commit, so nothing is checked there.
+
+        Parameters
+        ----------
+        index_name: str | None
+            辅助参数，如果不便使用kwargs参数时使用。
+            Positional form: the index to count on.
+        _left: IndexScalar | None
+            辅助参数，区间下界。Positional form: lower bound.
+        _right: IndexScalar | None
+            辅助参数，区间上界；省略时数等于 `_left` 的行。
+            Positional form: upper bound; omitted counts the rows equal to `_left`.
+        phantom_check: bool
+            只收关键字。提交时是否校验数目，默认 True。"分数比我高的"这类读写频繁的区间（有人
+            越过我的分数就会变），名次只用来展示、记日志时可以关掉，免得白白重试。关掉后不做
+            任何校验：副本滞后时，结果可能和本事务读到的行对不上，但不会小于 0。
+            Keyword-only. Whether the commit checks the number of rows (default
+            True). Turn it off for busy ranges whose count is only displayed or
+            logged; nothing is checked then, and a lagging replica may skew the
+            result (it is never below 0).
+        _group: Mapping[str, Any] | None
+            只收关键字。复合索引（groupby）的分组值 {分组列: 值}，配合 `index_name` 使用。
+            Keyword-only. Group-by values of a composite index for the positional
+            form.
+        kwargs: IndexScalar
+            查询字段和区间，同 `range`，例如 `level=(1, 10)`；复合索引同时用等值给出全部
+            分组列，例如 `count(level=(1, 10), zone=3)`。默认闭区间，开区间用字符串开头的
+            `(`，比如 `score=(f"({my_score}", np.inf)` 是"大于 my_score"。
+            The field and its range, as in `range`, plus every group-by column of
+            a composite index; ranges are closed unless a string bound starts with
+            `(`.
+
+        Returns
+        -------
+        int
+            区间里的行数。The number of rows in the range.
+
+        Examples
+        --------
+        按阵营分组的分数（`score = property_field(0, groupby="faction")`）上算全服名次::
+
+            above = await asyncio.gather(*(
+                ctx.repo[Player].count(score=(f"({me.score}", np.inf), faction=f)
+                for f in FACTIONS
+            ))
+            rank = sum(above) + 1
+        """
+        index_name, left, right, group, group_values = self._range_query(
+            "count", index_name, _left, _right, _group, kwargs
+        )
+        ref = self.ref
+        comp_cls = ref.comp_cls
+        client = self._session.master_or_servant
+        db_count, obs = await client.range_count_(
+            ref, index_name, left, right, group=group
+        )
+        idmap = self._session.idmap
+        if db_count == 0 and index_name in comp_cls.uniques_:
+            # unique 列点查读空：同 _range_read 登记 negative observation，不看 phantom_check。
+            # 之后插入这个值撞车时判竞态，而不是 UniqueViolation。复合索引的键带着分组值
+            point = BackendClient.point_query_value_(
+                comp_cls.dtype_map_[index_name], left, right
+            )
+            if point is not None:
+                idmap.mark_absent(
+                    ref, index_name, unique_key_of_query_(point, group_values)
+                )
+        # 本事务的改动：库里的数 - 删掉、改走的行里原值在区间里的 + insert、改进来的行里当前值
+        # 在区间里的。读库之后再算，读库期间同一事务别的协程的写入也算上（同它们先执行）
+        result = db_count
+        local = idmap.local_index(ref, index_name)
+        if local is not None and (local.placed or local.moved):
+            lo, hi = obs.query
+            sort_keys = partial(client.index_sort_keys_, ref, index_name)
+            if local.moved:
+                # 要精确，不能用 _moved_in_range：它行少时故意全算上，只为多读几行索引
+                result -= local.moved_between(lo, hi, sort_keys)
+            if local.placed:
+                result += len(local.placed_between(lo, hi, sort_keys))
+            # 删改的行按缓存里的原值减。缓存里的行读自较新的节点、这次读的副本落后（还没有
+            # 这一行，或者还是不在区间里的旧值）时会少算，极端时是负数，不往外交负数。
+            # phantom_check 时提交能发现：删改的行有 VER，提交时库里还是读到的版本、在原值上，
+            # CNT 再确认库里的数没变，两者都对上，提交那一刻的结果就是返回的数
+            result = max(0, result)
+        if phantom_check:
+            idmap.add_range_observation(ref, obs)
+        return result
 
     def _unique_point_hit(
         self,
