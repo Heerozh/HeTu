@@ -166,7 +166,10 @@ async def test_count_bounds(filled_item_ref, mod_auto_backend):
 
 
 async def test_count_argument_errors_match_range(item_ref, rank_ref, mod_auto_backend):
-    """参数不合法时抛的异常和 range 相同；phantom_check、_group 只收关键字"""
+    """
+    参数不合法时抛的异常和 range 相同；phantom_check、_group 只收关键字；位置参数写法里多给的
+    kwarg 是分组值，不静默丢掉
+    """
     backend: Backend = mod_auto_backend()
     item, rank = item_ref.comp_cls, rank_ref.comp_cls
     cases = [
@@ -193,6 +196,15 @@ async def test_count_argument_errors_match_range(item_ref, rank_ref, mod_auto_ba
             await repo.range(time=5)
         with pytest.raises(TypeError):
             await repo.count("time", 1, 2, False)  # type: ignore
+        # 位置参数写法：多给的 kwarg 是分组值，单列索引上报错（原来被静默丢掉，数的是整个区间）
+        for method in (repo.range, repo.count):
+            with pytest.raises(ValueError, match="不是复合索引"):
+                await method("time", 0, 10, owner=7)
+        # 复合索引：分组值写成 kwarg 又给了 _group
+        repo = session.using(rank)
+        for method in (repo.range, repo.count):
+            with pytest.raises(ValueError, match="不要再给 _group"):
+                await method("score", 0, 10, faction=1, _group={"faction": 1})
 
 
 # ---------------------------------------------------------------- 本事务的改动
@@ -288,6 +300,9 @@ async def test_count_composite_groups(rank_ref, mod_auto_backend):
         assert sum(await above(repo)) + 1 == 4
         assert await repo.count(score=(-np.inf, np.inf), faction=4) == 0  # 没有行的组
         assert await repo.count("score", 0, 100, _group={"faction": 1}) == 3
+        # 位置参数写法也可以把分组值直接写成 kwarg（range 同）
+        assert await repo.count("score", 0, 100, faction=1) == 3
+        assert len(await repo.range("score", 0, 100, limit=-1, faction=1)) == 3
         title = str(rows[0].title)
         assert await repo.count(title=(title, title), faction=1) == 1
         assert await repo.count(title=(title, title), faction=2) == 0

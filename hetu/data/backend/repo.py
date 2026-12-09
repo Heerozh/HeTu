@@ -507,8 +507,9 @@ class SessionRepository:
         """
         range、count 的区间参数 → (索引名, 下界, 上界, 分组值, 规范化后的分组值)。两种写法：
         kwargs 里恰好一个 字段=(下界, 上界)、其余是复合索引的分组值；或者 index_name、_left、
-        _right 加 _group。索引不存在、分组值不合法抛 ValueError。边界只把 np 标量转成 python
-        值，由后端规范化、校验。method 是报错消息里的方法名
+        _right，分组值用 _group 给、或者直接写成 kwarg（两样不能都给）。索引不存在、分组值
+        不合法抛 ValueError。边界只把 np 标量转成 python 值，由后端规范化、校验。method 是
+        报错消息里的方法名
         """
         if index_name is None and _left is None:
             # 恰好一个 字段=(下界, 上界)，其余 kwarg 是复合索引的分组值
@@ -525,17 +526,20 @@ class SessionRepository:
             group_kwargs = {
                 name: value for name, value in kwargs.items() if name != index_name
             }
-            if group_kwargs and _group is not None:
-                raise ValueError(
-                    _(
-                        "{comp_name} 的查询：kwargs 写法里分组值直接写成 字段=值，不要再给 "
-                        "_group"
-                    ).format(comp_name=self.ref.comp_cls.name_)
-                )
-            _group = group_kwargs or _group
         else:
             assert index_name, _("不使用kwargs形式时，index_name不能为空")
             assert _left is not None, _("不使用kwargs形式时，left不能为空")
+            # 位置参数写法里多给的 kwarg 同样是复合索引的分组值（如 range("level", 1, 10,
+            # zone=3)），不能静默丢掉：单列索引上给了，由之后的 resolve_group_ 报错
+            group_kwargs = dict(kwargs)
+        if group_kwargs and _group is not None:
+            raise ValueError(
+                _(
+                    "{comp_name} 的查询：kwargs 写法里分组值直接写成 字段=值，不要再给 "
+                    "_group"
+                ).format(comp_name=self.ref.comp_cls.name_)
+            )
+        _group = group_kwargs or _group
 
         # assert np.isscalar(left), (
         #     f"left必须为标量类型(数字，字符串等), 你的:{type(left)}, {left}"
@@ -598,6 +602,7 @@ class SessionRepository:
             辅助参数，如果不便使用kwargs参数时使用。
         _group: Mapping[str, Any] | None
             辅助参数，复合索引（groupby）的分组值 {分组列: 值}，配合 `index_name` 使用。
+            位置参数写法也可以把分组值直接写成 kwarg，如 `range("level", 1, 10, zone=3)`。
         kwargs: IndexScalar
             查询字段和区间，例如 `level=(1, 10)`。只能查询一个字段，且该字段必须有索引。
             复合索引（groupby）要同时用等值给出全部分组列，例如 `range(level=(1, 10), zone=3)`，
@@ -740,9 +745,10 @@ class SessionRepository:
             logged; nothing is checked then, and a lagging replica may skew the
             result (it is never below 0).
         _group: Mapping[str, Any] | None
-            只收关键字。复合索引（groupby）的分组值 {分组列: 值}，配合 `index_name` 使用。
+            只收关键字。复合索引（groupby）的分组值 {分组列: 值}，配合 `index_name` 使用；
+            也可以直接写成 kwarg，如 `count("level", 1, 10, zone=3)`。
             Keyword-only. Group-by values of a composite index for the positional
-            form.
+            form, which may also be given as keyword arguments.
         kwargs: IndexScalar
             查询字段和区间，同 `range`，例如 `level=(1, 10)`；复合索引同时用等值给出全部
             分组列，例如 `count(level=(1, 10), zone=3)`。默认闭区间，开区间用字符串开头的
