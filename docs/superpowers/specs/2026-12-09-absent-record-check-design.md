@@ -1,7 +1,7 @@
 # get 靠读空记录返回的 None 在提交时校验 — 设计稿
 
 - 日期：2026-12-09
-- 状态：方案已与用户确认（补登记观察；count 恢复登记；get 的位置参数写法一起改），实现中。
+- 状态：方案已与用户确认（补登记观察；count 恢复登记；get 的位置参数写法一起改），已实现，实施记录见 §10。PR 指向 dev。
 - 基线：dev `5e04d12b`（#266 合并之后），分支 `fix/get-absent-check`
 - 影响范围：
   - `hetu/data/backend/idmap.py`：读空记录带上那次读空的区间观察；
@@ -141,3 +141,26 @@ PR 指向 dev。
 - **提交多一条 CNT**（master CPU）：只在原来漏掉的情况才有，正常路径靠去重不变。
 - **原来能提交的事务现在会判竞态重试**：这些事务原本就建立在过期的"不存在"上，重试是对的。读写频繁的值上可能多一些重试，但 get 本来就承诺了校验。
 - **get 的位置参数写法收紧**：仓库里没有受影响的调用。用户代码里的 `get("索引", 字段=值)` 会开始报错，报错信息要写明怎么改。
+
+## 10. 实施记录
+
+在 worktree `.claude/worktrees/get-absent-check` 里做，按 §8 分四个提交：
+
+| 步骤 | 提交 | 内容 |
+|---|---|---|
+| 1 | `39e3229b` | 设计稿 |
+| 2 | `6d973b80` | 读空记录带上观察（`mark_absent(..., obs)`、`absent_observation`），get 走读空记录时补登记；注释、docstring（get、range、RaceCondition）；idmap、session、复合索引的用例 |
+| 3 | `17699577` | count 在 phantom_check=False 时也登记读空记录；docstring、文档（中英）、#266 设计稿的注明；count 的用例 |
+| 4 | `366b875a` | get 的位置参数写法；docstring；用例 |
+
+和本稿的出入：
+
+- get 位置参数只给 `index_name` 或只给 `query_value` 时的报错是新消息，msgid 新增，`.po` 按约定在发版时由 CI 同步；kwargs 和 `_group` 都给时沿用 kwargs 写法的原消息，不新增。
+
+验证：
+
+- 变异检查 9 个，每个都有测试失败：get 不补登记、`_range_read` 不存观察、count 不存观察、count 只在 phantom_check 时登记、`mark_absent` 后来的观察覆盖先来的、get 位置参数照旧丢掉 kwargs、只给一个不报错、照旧按"有一个是 None"分支、kwargs 和 `_group` 都给不报错。
+- 全套测试：四个后端（redis、valkey、redis_cluster、sqlite）`pytest -n 8 tests/`，4323 passed、6 skipped，没有失败。
+- 改过的源文件 ruff、basedpyright 无报错；改过的测试文件里原有的 ruff 报错（`test_backend_idmap.py` 6 条、`test_backend_session_basic.py` 2 条）和 basedpyright 报错（`test_composite_index.py` 49 条、`test_backend_session_basic.py` 3 条、`test_backend_idmap.py` 1 条）都是改动之前就有的，新加的用例里没有。
+- 中英 advanced 的 `check_translation` 通过。
+- `gen_api_docs.py` 能跑通，get 的新说明出现在 `docs/api/system.md`。按约定没有提交 docs/api。
