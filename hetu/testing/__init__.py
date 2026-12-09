@@ -86,14 +86,14 @@ class Sandbox(LocalApp):
       想断言 System 内部逻辑/计算结果。
 
     两者的成功返回都过一遍与生产同款的 msgpack 往返（不可序列化的返回会在此抛错，与生产
-    wire 一致）。`insert`/`upsert` 直接喂初始行（绕过 System，便于 seeding），`get`/`range`
-    直接读回组件表；二者都不做 RLS 检查。它们都是对 `client`（一个
+    wire 一致）。`insert`/`upsert` 直接喂初始行（绕过 System，便于 seeding），`get`/`range`/
+    `count` 直接读回组件表；二者都不做 RLS 检查。它们都是对 `client`（一个
     `hetu.headless.HeadlessClient`）的薄包装：需要多表事务或 `Table` 时直接用
     `sb.client.session(A, B)` / `sb.client.table(A)`。Sandbox 与 headless 的区别只在
     它自己建簇、建表、初始化雪花 id、并能跑 System。
 
     Sandbox 是 `hetu.local.LocalApp` 的子类：`call_system` / `get` / `must_get` / `range` /
-    `insert` / `upsert` 与 `hetu shell` 里同名函数是同一套实现，只多了临时库、建表、`call`
+    `count` / `insert` / `upsert` 与 `hetu shell` 里同名函数是同一套实现，只多了临时库、建表、`call`
     和 `flush`，身份默认值更宽松（没给 caller 就是 0、group 为 "guest"）。
 
     注意 / Notes

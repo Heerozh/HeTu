@@ -3,7 +3,7 @@
 
 `hetu call` / `hetu shell` 用它调试运行中的游戏；`hetu.testing.Sandbox` 是它的子类（临时
 SQLite + 建表），所以单测和线上调试是同一套 API：`call_system` / `get` / `must_get` /
-`range` / `insert` / `upsert`。
+`range` / `count` / `insert` / `upsert`。
 
 写入走与 System 完全相同的 `Session.commit()`，在线客户端的订阅推送与正常调用没有区别。
 **不做权限 / RLS 检查**——能用它的进程手里本来就有数据库地址和口令。
@@ -211,7 +211,8 @@ class LocalApp:
     backends: dict[str, Backend]
     tbl_mgr: ComponentTableManager
     client: HeadlessClient
-    """表直读写客户端：`get`/`range`/`insert`/`upsert` 都经它；多表事务用 `client.session`"""
+    """表直读写客户端：`get`/`range`/`count`/`insert`/`upsert` 都经它；多表事务用
+    `client.session`"""
     address: str
     """作为 `ctx.address`：hetu call / shell 为 "cli"，Sandbox 为 "sandbox\""""
     lease: SnowflakeLease | None
@@ -422,6 +423,29 @@ class LocalApp:
         async with self.client.session(table.comp_cls) as session:
             return await session[table.comp_cls].range(
                 index_name, _left, _right, limit=limit, desc=desc, **kwargs
+            )
+
+    async def count(
+        self,
+        comp: Any,
+        index_name: str | None = None,
+        _left: Any = None,
+        _right: Any = None,
+        **kwargs: Any,
+    ) -> int:
+        """数索引区间里有几行，不读行，语义同 `repo.count`。
+
+        两种写法同 `range`：位置参数 `count(comp, "value", 1.0, 2.0)`，或 kwarg 区间
+        `count(comp, value=(1.0, 2.0))`；复合索引（groupby）要同时给出全部分组列，如
+        `count(comp, level=(1, 10), zone=3)`。`comp` 可传 Component 类或其名字字符串。
+
+        Count the rows in an index range without reading them, like `repo.count`;
+        same positional and keyword forms as `range`.
+        """
+        table = self._resolve_table(comp)
+        async with self.client.session(table.comp_cls) as session:
+            return await session[table.comp_cls].count(
+                index_name, _left, _right, **kwargs
             )
 
     async def insert(self, comp: Any, **fields: Any) -> int:

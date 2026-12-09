@@ -221,6 +221,23 @@ async def test_sandbox_range_kwarg_matches_positional(tmp_path):
         assert set(pos.owner.tolist()) == set(kw.owner.tolist()) == {10, 11}
 
 
+async def test_sandbox_count(tmp_path):
+    db = tmp_path / "t.sqlite3"
+    async with await Sandbox.create("pytest", app, db_path=str(db)) as sb:
+        await sb.insert(app.IndexComp1, owner=10, value=1.0)
+        await sb.insert(app.IndexComp1, owner=11, value=2.0)
+        await sb.insert(app.IndexComp1, owner=12, value=3.0)
+
+        # 位置参数与 kwarg 区间两种写法，同 range；组件可传类或名字
+        assert await sb.count("IndexComp1", "value", 1.0, 2.0) == 2
+        assert await sb.count(app.IndexComp1, value=(1.0, 2.0)) == 2
+        # 开区间：value > 1.0
+        assert await sb.count("IndexComp1", value=("(1.0", float("inf"))) == 2
+        # 点查（_right 省略）
+        assert await sb.count("IndexComp1", "owner", 12) == 1
+        assert await sb.count("IndexComp1", "owner", 13) == 0
+
+
 async def test_sandbox_call_reaches_plain_endpoint(tmp_path):
     # call 走 endpoint 正常路径：能调到纯 @define_endpoint（login），这是 call_system
     # 调不到的（login 不是 System）。login 是 EVERYBODY endpoint，内部 elevate(user_id)
