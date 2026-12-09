@@ -629,7 +629,7 @@ async def test_id_absent_from_range_point_then_get_is_checked(
             await repo.insert(_new_item(comp, -98, "u98", 98))
 
 
-@pytest.mark.parametrize("reader", ["range"])
+@pytest.mark.parametrize("reader", ["range", "count"])
 async def test_unique_absent_from_point_read_then_get_is_checked(
     item_ref, mod_auto_backend, reader
 ):
