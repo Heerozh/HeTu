@@ -6,6 +6,7 @@ docs/superpowers/specs/2026-12-09-repo-count-design.md）。区间写法与报�
 
 import asyncio
 import itertools
+from typing import cast
 from unittest.mock import patch
 
 import numpy as np
@@ -19,6 +20,7 @@ from hetu.data.backend import (
     SessionRepository,
     TableReference,
 )
+from hetu.data.backend.redis_model import RedisModelClient
 
 SnowflakeID().init(1, 0)
 
@@ -323,8 +325,8 @@ async def test_count_composite_groups(rank_ref, mod_auto_backend):
 
 async def test_count_commit_seq_skips_own_inserts(seq_log_ref, mod_auto_backend):
     """
-    提交序号列的索引：本事务 insert 的行还没有号，数不到（同 range）；删掉有号的行照样扣掉；
-    别的索引上照常数到本事务 insert 的行
+    提交序号列的索引：本事务 insert 的行还没有号，数不到（同 range），换了组也数不到；删掉有号
+    的行照样扣掉；别的索引上照常数到本事务 insert 的行
     """
     backend: Backend = mod_auto_backend()
     comp = seq_log_ref.comp_cls
@@ -344,6 +346,14 @@ async def test_count_commit_seq_skips_own_inserts(seq_log_ref, mod_auto_backend)
         assert await repo.count(**query) == 2
         await _same_as_range(repo, query)
         assert await repo.count(owner=(7, 7)) == 3
+        # 还没有号的行换到别的组：两个组的号索引上都数不到它
+        new.owner = 8
+        await repo.update(new)
+        other_group = {"seq": (-np.inf, np.inf), "owner": 8}
+        assert await repo.count(**other_group) == 0
+        assert await repo.count(**query) == 2
+        await _same_as_range(repo, query, other_group)
+        assert await repo.count(owner=(8, 8)) == 1
 
 
 # ---------------------------------------------------------------- 提交时的校验
@@ -392,12 +402,13 @@ async def test_count_phantom_check_off(item_ref, mod_auto_backend):
 
 
 async def test_count_read_only_unaffected(item_ref, mod_auto_backend):
-    """只读事务不提交：count 之后区间变了也不抛"""
+    """只读事务不提交：count 登记了观察，之后区间变了，退出事务也不抛（没有去校验）"""
     backend: Backend = mod_auto_backend()
     comp = item_ref.comp_cls
     async with backend.session("pytest", 1) as s1:
         repo = s1.using(comp)
         assert await repo.count(owner=(7, 7)) == 0
+        assert s1.idmap.range_observations()
         await _other_insert(backend, comp, owner=7)
 
 
@@ -496,3 +507,50 @@ async def test_count_never_below_zero(item_ref, mod_auto_backend):
             await _other_delete(backend, comp, row_id)
             repo.delete(row_id)
             assert await repo.count(owner=(7, 7)) == 0
+
+
+async def test_count_lagging_replica_caught_at_commit(item_ref, mod_auto_backend):
+    """
+    副本滞后：本事务从 master 读到区间里的一行并删掉，count 读到的副本却还没有最新插入的一行，
+    少数了一行。结果少算 1（不是负数，不会被钳），提交时 CNT 对不上，判竞态
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    ids = await _insert(backend, comp, *(_item(comp, owner=7) for _ in range(3)))
+    client_cls = type(cast(RedisModelClient, backend.master))
+    real_zlexcount = client_cls.zlexcount_
+
+    def lagging(self, key, lo, hi):
+        async def read():
+            return await real_zlexcount(self, key, lo, hi) - 1
+
+        return read()
+
+    with pytest.raises(RaceCondition, match="Range changed"):
+        async with backend.session("pytest", 1) as s1:
+            s1.only_master = True
+            repo = s1.using(comp)
+            assert await repo.get(id=ids[0]) is not None
+            repo.delete(ids[0])
+            with patch.object(client_cls, "zlexcount_", lagging):
+                assert await repo.count(owner=(7, 7)) == 1  # 实际是 2
+            await repo.insert(_item(comp, owner=99))
+
+
+async def test_count_float_nan_position(item_ref, mod_auto_backend):
+    """
+    浮点索引里 NaN 排在极小的正数之间（约 1.1e-308 处，文档里写了）：count(> 0) 把它算进去，
+    count(> 1e-30) 不算
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    values = (0.0, np.nan, 1e-30, 1.0)
+    await _insert(backend, comp, *(_item(comp, model=v) for v in values))
+    async with backend.session("pytest", 1) as session:
+        repo = session.using(comp)
+        assert await repo.count(model=("(0", np.inf)) == 3  # NaN、1e-30、1.0
+        assert await repo.count(model=("(1e-30", np.inf)) == 1  # 只有 1.0
+        assert await repo.count(model=(-np.inf, np.inf)) == 4
+        await _same_as_range(
+            repo, {"model": ("(0", np.inf)}, {"model": ("(1e-30", np.inf)}
+        )

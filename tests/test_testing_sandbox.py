@@ -236,6 +236,8 @@ async def test_sandbox_count(tmp_path):
         # 点查（_right 省略）
         assert await sb.count("IndexComp1", "owner", 12) == 1
         assert await sb.count("IndexComp1", "owner", 13) == 0
+        # 只收关键字的 phantom_check 照样透传
+        assert await sb.count("IndexComp1", value=(1.0, 2.0), phantom_check=False) == 2
 
 
 async def test_sandbox_call_reaches_plain_endpoint(tmp_path):
