@@ -1213,6 +1213,23 @@ class BackendClient:
         """
         raise NotImplementedError
 
+    async def range_count_(
+        self,
+        table_ref: TableReference,
+        index_name: str,
+        left: int | float | str | bytes | bool,
+        right: int | float | str | bytes | bool | None,
+        *,
+        group: Mapping[str, Any] | None = None,
+    ) -> tuple[int, RangeObservation]:
+        """
+        内部方法，事务里的 count 用：数索引区间里有几行，不读行，一次往返。区间、group 的规则
+        同 `range`，空区间返回 0、不访问数据库。
+        同时返回这次读取的观察：`count` 是数到的数，`ids` / `members` 为空，`query` 同
+        `range_read_`。commit 据此校验区间里的行数没变（见 `SessionRepository.count`）。
+        """
+        raise NotImplementedError
+
     def index_sort_keys_(
         self, table_ref: TableReference, index_name: str, rows: np.ndarray
     ) -> list[bytes]:

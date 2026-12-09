@@ -54,6 +54,7 @@ async def test_plain_transaction_read_never_touches_master(lb_backend, filled_it
             repo = session.using(comp)
             assert await repo.get(id=row_id)
             assert len(await repo.range("owner", 10, limit=5)) == 5
+            assert await repo.count("owner", 10) == 25
         assert counts()["master"] == 0
         assert counts()["servant"] > 0
 

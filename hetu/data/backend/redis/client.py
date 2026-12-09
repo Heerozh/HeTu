@@ -576,6 +576,16 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         )
 
     @override
+    def zlexcount_(self, idx_key: str, lo: bytes, hi: bytes) -> Awaitable[int]:
+        """
+        直接交出 redis-py 的 awaitable，见基类。ZLEXCOUNT 在 redis-py 的 READ_COMMANDS 里，
+        原生集群下 servant 照样发到副本（同 ZRANGE）
+        """
+        if not self._ios:
+            raise ConnectionError(_("连接已关闭，已调用过close"))
+        return cast(Awaitable[int], self.aio.zlexcount(idx_key, lo, hi))
+
+    @override
     def commit_script_(
         self, keys: list[str], args: list[bytes]
     ) -> Awaitable[bytes | list]:

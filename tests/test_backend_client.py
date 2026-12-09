@@ -559,6 +559,130 @@ async def test_range_observations_to_check(mod_item_model):
     assert not {id(s1), id(s2_insert), id(s2_update), id(got)} & to_check
 
 
+async def test_count_observation_checks(item_ref, mod_auto_backend):
+    """
+    count 读的观察（`RangeObservation.count`）在提交路径上：CNT 的期望值是数到的数；去重键
+    带着数目；不参与 `_drop_covered` 的包含判断（没有 members，只保证数目）；带着 point 也
+    不由 unique 检查推出
+    """
+    from hetu.data.backend.idmap import RangeObservation
+
+    backend: Backend = mod_auto_backend()
+    client = cast(RedisModelClient, backend.master)
+    comp = item_ref.comp_cls
+    idx_key = client.index_key(item_ref, "owner")
+    lo, hi = client.range_normalize_(comp.dtype_map_["owner"], 1, 5, False)
+    query = (lo[1:], hi[1:])
+
+    def counted(n: int) -> RangeObservation:
+        return RangeObservation("owner", [], (lo, hi), [], query, key=idx_key, count=n)
+
+    def ranged(rows: dict[int, int]) -> RangeObservation:
+        """同一查询的 range 读，rows 是 {行 id: owner}，读全了（没截断）"""
+        members = [
+            index_member_(to_sortable_bytes(np.int64(owner)), row_id)
+            for row_id, owner in rows.items()
+        ]
+        return RangeObservation(
+            "owner", list(rows), (lo, hi), members, query, key=idx_key
+        )
+
+    # 同一区间：读空的 range、数到 1 的 count、数到 2 的 count、重复的数到 1：留三条，
+    # CNT 的期望值分别是 0、1、2
+    idmap = IdentityMap()
+    for obs in (ranged({}), counted(1), counted(2), counted(1)):
+        idmap.add_range_observation(item_ref, obs)
+    assert [obs.count for obs in idmap.range_observations()[item_ref]] == [None, 1, 2]
+    cnts = [chk for chk in client._range_checks(idmap) if chk[0] == "CNT"]
+    assert sorted(chk[4] for chk in cnts) == [0, 1, 2]
+    assert {chk[1] for chk in cnts} == {idx_key}
+
+    # 包含判断不碰 count 的观察：读空的 range 与数到 1 的 count 不论先后都留着
+    pair = [ranged({}), counted(1)]
+    assert RedisModelClient._drop_covered(pair) == pair
+    assert RedisModelClient._drop_covered(pair[::-1]) == pair[::-1]
+    # range 之间照旧：同一查询读了两次、内容相同的只留一条，count 的观察另外留着
+    full, again, cnt = ranged({101: 2}), ranged({101: 2}), counted(1)
+    assert RedisModelClient._drop_covered([full, cnt, again]) == [full, cnt]
+
+    # unique 点查读空、本事务写入了这个值：range 的观察由带 RACE 的 UNIQ 推出，不发 CNT；
+    # count 的观察即使带着 point 也照发（它没有 ids，"读空"的判断对它不成立）
+    idmap = IdentityMap()
+    idmap.mark_absent(item_ref, "name", "new")
+    row = comp.new_row()
+    row.name = "new"
+    idmap.add_insert(item_ref, row)
+    name_bounds = (b"[new\x00", b"[new\x00\xff")
+    point_range = RangeObservation(
+        "name", [], name_bounds, [], (b"", b""), "new", key="k"
+    )
+    point_count = RangeObservation(
+        "name", [], name_bounds, [], (b"", b""), "new", key="k", count=0
+    )
+    idmap.add_range_observation(item_ref, point_range)
+    idmap.add_range_observation(item_ref, point_count)
+    assert idmap.range_observations_to_check()[item_ref] == [point_count]
+
+
+async def test_range_count_matches_range(filled_item_ref, mod_auto_backend):
+    """
+    后端的 range_count_：数到的数与同一区间 range 读到的行数相同（闭 / 开区间、±inf、点查、
+    字符串前缀、整数越界钳位、空区间）；观察的两端、query、key 与 range_read_ 相同，count
+    是数到的数，ids / members 为空；空区间不访问数据库
+    """
+    from unittest.mock import patch
+
+    backend: Backend = mod_auto_backend()
+    client = backend.master
+    ref = filled_item_ref
+    # 25 行：time 110..134（unique）、name Itm10..Itm34（unique）、owner 都是 10、used 都是 0
+    queries = [
+        ("time", 110, 134),
+        ("time", 115, 120),
+        ("time", "(115", "(120"),
+        ("time", 120, None),
+        ("time", -np.inf, np.inf),
+        ("time", 130, np.inf),
+        ("time", 0, 2**70),  # 越界钳到 int64 的极值
+        ("time", "(120", "(121"),  # 两端开，中间没有整数：空区间
+        ("time", "(120", "(120"),  # 两端开、同值：空区间
+        ("owner", 10, None),
+        ("owner", 11, 11),
+        ("model", 0.5, 1.0),
+        ("model", -np.inf, np.inf),
+        ("name", "[Itm2", "(Itm3"),
+        ("used", 0, 1000),  # int8 列，钳到 127
+    ]
+    for index, left, right in queries:
+        ids = await client.range(ref, index, left, right, -1, False, RowFormat.ID_LIST)
+        count, obs = await client.range_count_(ref, index, left, right)
+        assert count == len(ids), (index, left, right)
+        _read_ids, read_obs = await client.range_read_(
+            ref, index, left, right, -1, False
+        )
+        assert (obs.bounds, obs.query, obs.key) == (
+            read_obs.bounds,
+            read_obs.query,
+            read_obs.key,
+        ), (index, left, right)
+        assert (obs.count, obs.ids, obs.members) == (count, [], [])
+    assert (await client.range_count_(ref, "time", 110, 134))[0] == 25
+    assert (await client.range_count_(ref, "name", "[Itm2", "(Itm3"))[0] == 10
+
+    # 空区间不访问数据库
+    with patch.object(client, "zlexcount_", side_effect=AssertionError("查库了")):
+        count, obs = await client.range_count_(ref, "time", "(120", "(120")
+    assert count == 0 and obs.count == 0
+
+    # 参数不合法和 range 一样报错
+    with pytest.raises(ValueError):
+        await client.range_count_(ref, "time", 120, 110)  # 下界大于上界
+    with pytest.raises(ValueError):
+        await client.range_count_(ref, "name", 1, 2)  # 字符串列给数字边界
+    with pytest.raises(ValueError):
+        await client.range_count_(ref, "qty", 1, 2)  # 没有这个索引
+
+
 async def test_commit_script_check_codes(item_ref, mod_auto_backend):
     """
     提交脚本（Redis 的 commit_v2.lua / SQLite 的 Python 版）按 check 携带的 code 回显
