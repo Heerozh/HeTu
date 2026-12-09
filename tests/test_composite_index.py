@@ -608,6 +608,30 @@ async def test_kwargs_matching_two_indexes(new_component_env, mod_auto_backend):
         assert (await repo.get("b", 2, _group={"a": 1})).id == row.id
 
 
+async def test_get_positional_group_kwargs(slot_ref, mod_auto_backend):
+    """
+    get 的位置参数写法同 range、count：多给的 kwarg 是复合索引的分组值（原来被静默丢掉，复合
+    索引上反而报漏了分组列）；和 _group 都给、单列索引上给了报错；index_name、query_value
+    只给一个也报错（原来只给 index_name 时会悄悄改用 kwargs 里的字段）
+    """
+    backend: Backend = mod_auto_backend()
+    comp = slot_ref.comp_cls
+    (row_id,) = await _insert(backend, comp, _slot(comp, owner=1731, slot=2))
+    async with backend.session("pytest", 1) as session:
+        repo = session.using(comp)
+        got = await repo.get("slot", 2, owner=1731)
+        assert got is not None and int(got.id) == row_id
+        assert await repo.get("slot", 2, owner=1732) is None
+        with pytest.raises(ValueError, match="_group"):
+            await repo.get("slot", 2, owner=1731, _group={"owner": 1731})
+        with pytest.raises(ValueError, match="不是复合索引"):
+            await repo.get("owner", 1731, zone=1)
+        with pytest.raises(ValueError, match="同时给出 index_name 和"):
+            await repo.get("owner", slot=2)
+        with pytest.raises(ValueError, match="同时给出 index_name 和"):
+            await repo.get(None, 2, slot=2)
+
+
 # ---------------------------------------------------------------- 写入
 
 
@@ -831,6 +855,34 @@ async def test_group_move_after_empty_read_is_race(slot_ref, mod_auto_backend, r
             mine.slot = 5
             await repo.update(mine)
             await repo.insert(_slot(comp, owner=7, slot=1))
+
+
+@pytest.mark.parametrize("reader", ["range", "count"])
+async def test_group_absent_from_point_read_then_get_is_checked(
+    slot_ref, mod_auto_backend, reader
+):
+    """
+    组内 unique 点查的读空记录是 range / count(phantom_check=False) 登记的，之后 get 靠它返回
+    None：提交时照样校验这一组的这个值，被别的事务插入了判竞态（单列的见
+    test_backend_session_basic.py）
+    """
+    backend: Backend = mod_auto_backend()
+    comp = slot_ref.comp_cls
+    owner = {"range": 1717, "count": 1727}[reader]
+    match = r"Range changed Slot\.slot observed absent"
+    with pytest.raises(RaceCondition, match=match):
+        async with backend.session("pytest", 1) as session:
+            session.only_master = True
+            repo = session.using(comp)
+            query = {"slot": (1, 1), "owner": owner, "phantom_check": False}
+            if reader == "range":
+                assert len(await repo.range(**query)) == 0
+            else:
+                assert await repo.count(**query) == 0
+            async with backend.session("pytest", 1) as other:
+                await other.using(comp).insert(_slot(comp, owner=owner, slot=1))
+            assert await repo.get(slot=1, owner=owner) is None
+            await repo.insert(_slot(comp, owner=owner + 2))
 
 
 async def test_move_unique_value_within_group(slot_ref, mod_auto_backend):

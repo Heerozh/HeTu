@@ -375,7 +375,8 @@ class SessionRepository:
         推荐通过"id"主键查询，这样无须查询索引，如果缓存命中，不会去数据库查询；否则会执行1-2次查询。
         主键或 unique 列读空会登记"本事务观察到该值不存在"：同一事务内再次 `get` 同一值直接返回
         None（不再查询数据库），commit 时若该值已被并发写入（或读空读到的是落后的副本）则判为
-        `RaceCondition` 重试。
+        `RaceCondition` 重试。`range`、`count` 的等值点查读空也会登记这条记录（不论
+        `phantom_check`），`get` 靠它返回的 None 同样在 commit 时校验。
         结果按本事务眼里的数据：本事务新 insert 的行能查到，删掉的、已改走这个值的行不算匹配。
         例外是提交序号列（`commit_seq`）：本事务 insert 的行还没有号（是 0），按这一列查不到它们，
         按 id、按别的索引能查到。
@@ -387,11 +388,12 @@ class SessionRepository:
         Parameters
         ----------
         index_name: str | None
-            辅助参数，如果不便使用kwargs参数时使用。
+            辅助参数，如果不便使用kwargs参数时使用，要和 `query_value` 一起给。
         query_value: IndexScalar | None
-            辅助参数，如果不便使用kwargs参数时使用。
+            辅助参数，如果不便使用kwargs参数时使用，要和 `index_name` 一起给。
         _group: Mapping[str, Any] | None
             辅助参数，复合索引（groupby）的分组值 {分组列: 值}，配合 `index_name` 使用。
+            位置参数写法也可以把分组值直接写成 kwarg，如 `get("slot", 1, owner=7)`。
         kwargs: IndexScalar
             查询字段和值，例如 `id=1234567890`。只能查询一个有索引的字段；复合索引要同时给出
             全部分组列，例如 `get(name="abc", zone=3)`（组内查询）。值按字面比较：字符串开头的
@@ -410,8 +412,29 @@ class SessionRepository:
             如果未查询到匹配数据，则返回 None。如果查询到数据，则返回查询到的第一行数据。
             返回 np.record (c-struct) 格式。
         """
-        if index_name is None or query_value is None:
+        if index_name is None and query_value is None:
             index_name, query_value, _group = self._point_kwargs(kwargs, _group)
+        else:
+            # 位置参数写法，同 range、count：两个都要给（原来只给 index_name 时会悄悄改用
+            # kwargs 里的字段）；多给的 kwarg 是复合索引的分组值，不能静默丢掉（单列索引上
+            # 给了，由之后的 resolve_group_ 报错）
+            comp_name = self.ref.comp_cls.name_
+            if index_name is None or query_value is None:
+                raise ValueError(
+                    _(
+                        "{comp_name} 的 get：位置参数写法要同时给出 index_name 和 "
+                        "query_value，否则都不给、改用 字段=值 的 kwargs 写法"
+                    ).format(comp_name=comp_name)
+                )
+            if kwargs:
+                if _group is not None:
+                    raise ValueError(
+                        _(
+                            "{comp_name} 的查询：kwargs 写法里分组值直接写成 字段=值，"
+                            "不要再给 _group"
+                        ).format(comp_name=comp_name)
+                    )
+                _group = kwargs
 
         comp_cls = self.ref.comp_cls
 
@@ -467,7 +490,16 @@ class SessionRepository:
             is_unique = index_name in comp_cls.uniques_
             absent_key = unique_key_of_query_(value, group_values)
             if is_unique and idmap.observed_absent(self.ref, index_name, absent_key):
-                return None
+                # 这条读空记录可能是 range / count 关掉 phantom_check 时登记的，那次读没有登记
+                # 观察。这里靠它返回 None，commit 时要和自己读空一样校验这个值上仍然没有行：
+                # 把那次读空的观察登记上（已登记过的去重，正常路径不多一条 CNT）。同按 id 读
+                # 的 _cached_by_id 补 mark_absent_id
+                obs = idmap.absent_observation(self.ref, index_name, absent_key)
+                if obs is not None:
+                    idmap.add_range_observation(self.ref, obs)
+                    return None
+                # 没带观察的读空记录（非 id 列登记时都带着，不该出现）：没有东西能在提交时校验
+                # 这个 None，不信它，下面照常读库
 
             # cache未命中，去数据库查询。本事务删掉的、改走了这个值的行由 _range_read 拿掉（多读
             # 几行补上），读空时也就读全了这个值，校验的是整个值上没有别的行
@@ -488,9 +520,10 @@ class SessionRepository:
             if rows.shape[0] > 0:
                 return rows[0]
             # 等值查询unique列读空：登记negative observation，供commit判定竞态。数据库读空时
-            # _range_read 已登记过；读到的都是本事务改走了的行时要在这里登记
+            # _range_read 已登记过；读到的都是本事务改走了的行时要在这里登记，带上刚登记的观察
             if is_unique:
-                idmap.mark_absent(self.ref, index_name, absent_key)
+                snapshot = obs.absent_snapshot(absent_key)
+                idmap.mark_absent(self.ref, index_name, absent_key, snapshot)
             return None
         else:
             return await self._get_by_id(int(query_value))
@@ -626,7 +659,8 @@ class SessionRepository:
         phantom_check: bool
             提交时是否校验区间，默认 True。读写频繁的区间（如"读最新 N 条消息再插一条"），
             且逻辑不依赖"区间里没有别的行"时可关掉，大幅提升性能。关掉后返回的行仍然
-            参与版本校验，只是不管区间里新增的行。
+            参与版本校验，只是不管区间里新增的行。unique 列点查读空之后，同一事务里 `get`
+            这个值返回的 None 照样在提交时校验（`get` 的约定）。
 
         Returns
         -------
@@ -738,15 +772,18 @@ class SessionRepository:
             Positional form: upper bound; omitted counts the rows equal to `_left`.
         phantom_check: bool
             只收关键字。提交时是否校验数目，默认 True。"分数比我高的"这类读写频繁的区间（有人
-            越过我的分数就会变），名次只用来展示、记日志时可以关掉，免得白白重试。关掉后什么都
-            不登记、提交时也不校验：结果是碰上的副本当时的数（加上本事务的改动），副本滞后时可能
-            是旧的；本事务删改过区间里的行时，还可能和本事务读到的行对不上，但不会小于 0。
+            越过我的分数就会变），名次只用来展示、记日志时可以关掉，免得白白重试。关掉后提交时
+            不校验数目：结果是碰上的副本当时的数（加上本事务的改动），副本滞后时可能是旧的；本事务
+            删改过区间里的行时，还可能和本事务读到的行对不上，但不会小于 0。unique 列点查数到 0
+            照样登记读空记录，同 `range`。
             Keyword-only. Whether the commit checks the number of rows (default
             True). Turn it off for busy ranges whose count is only displayed or
-            logged. Nothing is registered or checked then: the result is what the
+            logged. The number is not checked at commit then: it is what the
             replica it read held at that moment (plus this transaction's changes),
             so it may be stale, and if this transaction deleted or changed rows in
-            the range it may not match the rows it read (it is never below 0).
+            the range it may not match the rows it read (it is never below 0). A
+            unique point that counts 0 is still recorded as absent, as with
+            `range`.
         _group: Mapping[str, Any] | None
             只收关键字。复合索引（groupby）的分组值 {分组列: 值}，配合 `index_name` 使用；
             也可以直接写成 kwarg，如 `count("level", 1, 10, zone=3)`。
@@ -785,17 +822,18 @@ class SessionRepository:
             ref, index_name, left, right, group=group
         )
         idmap = self._session.idmap
-        if phantom_check and db_count == 0 and index_name in comp_cls.uniques_:
-            # unique 列点查读空：登记 negative observation，之后 get 这个值直接返回 None，插入这个
-            # 值撞车时判竞态而不是 UniqueViolation。只在 phantom_check 时登记：get 直接信它，要有
-            # 这次的 CNT 在提交时撑着，不然别的事务插入了这个值，get 也照样返回过期的 None
-            # （range 的 phantom_check=False 原来就会这样，另行修复）。复合索引的键带着分组值
+        if db_count == 0 and index_name in comp_cls.uniques_:
+            # unique 列点查读空：同 _range_read 登记 negative observation，不看 phantom_check：
+            # 之后 get 这个值直接返回 None，插入这个值撞车时判竞态而不是 UniqueViolation。带上
+            # 这次的观察：phantom_check=False 时没登记它，get 靠这条记录返回 None 时补登记，
+            # 提交时照样校验。复合索引的键带着分组值
             point = BackendClient.point_query_value_(
                 comp_cls.dtype_map_[index_name], left, right
             )
             if point is not None:
+                absent_key = unique_key_of_query_(point, group_values)
                 idmap.mark_absent(
-                    ref, index_name, unique_key_of_query_(point, group_values)
+                    ref, index_name, absent_key, obs.absent_snapshot(absent_key)
                 )
         # 本事务的改动：库里的数 - 删掉、改走的行里原值在区间里的 + insert、改进来的行里当前值
         # 在区间里的。读库之后再算，读库期间同一事务别的协程的写入也算上（同它们先执行）
@@ -918,10 +956,13 @@ class SessionRepository:
         )
         # unique 列读空时与 get 一样登记 negative observation，让"先 range 确认不存在再写"
         # 的写法撞车时判竞态而非 UniqueViolation。区间查询不登记：区间里的值数不过来，由提交时
-        # 的区间校验管。复合索引的键带着分组值
+        # 的区间校验管。复合索引的键带着分组值。带上这次读的观察的快照：range 关掉
+        # phantom_check 时不登记它，之后 get 靠这条读空记录返回 None 时补登记。存快照是因为
+        # 下面合并本事务的行时，截断读会把 obs 原地收窄（见 absent_snapshot）
         if not row_ids and point is not None and index_name in comp_cls.uniques_:
+            absent_key = unique_key_of_query_(point, group_values)
             idmap.mark_absent(
-                ref, index_name, unique_key_of_query_(point, group_values)
+                ref, index_name, absent_key, obs.absent_snapshot(absent_key)
             )
 
         ids = row_ids
@@ -1027,7 +1068,8 @@ class SessionRepository:
 
         只在本地 IdentityMap 检查 unique：同一事务内已有同值行 → 立即抛 `UniqueViolation`。
         与数据库既有数据的主键 / unique 冲突不在此检查（0 往返），由 `commit()` 原子判定：
-        本事务曾 `get` 观察该值不存在 → `RaceCondition`（自动重试），否则 → `UniqueViolation`。
+        本事务曾 `get`（或等值 `range` / `count`）观察该值不存在 → `RaceCondition`（自动重试），
+        否则 → `UniqueViolation`。
         要提前确认可调用 `is_unique_conflicts`。
 
         本事务删掉的库里的行，不能再用同一个 id insert（`upsert` 锚定这个 id 新建也一样），
@@ -1186,6 +1228,13 @@ class SessionRepository:
             拿这个值查不到它）。
         """
         index_name, query_value, group = self._point_kwargs(kwargs, unique_only=True)
+        if query_value is None:
+            # 不然要到 UpsertContext 里调 get 时才报错，报的是 get 位置参数写法的错，看不懂
+            raise ValueError(
+                _("{comp_name} 的 upsert：{index_name} 的值不能是 None").format(
+                    comp_name=self.ref.comp_cls.name_, index_name=index_name
+                )
+            )
 
         # 检查index_name存在且为unique索引。用 raise 不用 assert：-O 下 assert 会被去掉，非 unique
         # 的锚（比如提交序号列）就会被放过去

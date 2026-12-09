@@ -397,7 +397,7 @@ PR 指向 dev。
 
 改了：
 
-- **count 只在 `phantom_check=True` 时登记"观察到不存在"**（审查第 1 条 count 这一侧）。
+- **count 只在 `phantom_check=True` 时登记"观察到不存在"**（审查第 1 条 count 这一侧）。后来 range 的修复让 get 补登记那次读空的观察，count 又恢复成不看 phantom_check 都登记，见 `2026-12-09-absent-record-check-design.md` §3.3。
   - 原来不看 phantom_check：`count(phantom_check=False)` 在 unique 值上数到 0 后，同一事务里 get 这个值会直接返回 None，提交时也没有任何校验。别的事务这期间插入了这个值，本事务照样提交。
   - 现在 `phantom_check=False` 时什么都不登记，docstring 和文档里"什么都不登记、不校验"的说法才成立。
 - **位置参数写法里多给的 kwargs 当分组值**（审查第 3 条）。这是 range 原有的问题，与用户确认后在共用的 `_range_query` 里一起改：
@@ -422,7 +422,7 @@ PR 指向 dev。
 
 没改：
 
-- **range 原有的同一个问题**：`range(phantom_check=False)` 读空后，get 会返回过期的 None。与用户确认另开 PR 修。
+- **range 原有的同一个问题**：`range(phantom_check=False)` 读空后，get 会返回过期的 None。与用户确认另开 PR 修。已修，见 `2026-12-09-absent-record-check-design.md`。
   - 思路：get 走读空记录返回 None 时，只信有提交校验撑着的记录，其余去读库；phantom_check=False 的读空记录仍用来把 unique 冲突判成竞态。
   - `get(index, value, **kwargs)` 的位置参数写法同样会丢掉多给的 kwargs，到时一并看。
 - **审查第 2 条**：本事务盲插一个库里已有的 id 时，count 比 range 多 1。count 只能假定 insert 的行不在库里；range 读到同 id 的库里行会把它拿掉。

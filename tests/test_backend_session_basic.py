@@ -565,6 +565,132 @@ def _spy_nx_checks(backend: Backend):
     return captured, patch.object(master, "commit_script_", new=spy)
 
 
+@pytest.mark.parametrize("phantom_check", [True, False])
+@pytest.mark.parametrize("how", ["delete", "move"])
+async def test_unique_absent_from_truncated_range_then_get_is_checked(
+    item_ref, mod_auto_backend, phantom_check, how
+):
+    """
+    本事务自己在这个值上的行占满了 range 的 limit=1：观察被截断到这一行为止，库里这个点其实读
+    空了，登记了读空记录。这一行删掉或改走之后，get 靠读空记录返回 None：别的事务插入的同值行
+    排在截断点之后（id 更大），提交时也要判竞态（读空记录存的是没被截断的快照）
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    base = 170 + 10 * int(phantom_check) + (0 if how == "delete" else 5)
+    name = f"u{base}"
+    with pytest.raises(RaceCondition, match=r"Range changed Item\.name"):
+        async with backend.session("pytest", 1) as s:
+            s.only_master = True
+            repo = s.using(comp)
+            await repo.insert(_new_item(comp, -base, name, base))
+            query = {"name": (name, name), "limit": 1, "phantom_check": phantom_check}
+            assert (await repo.range(**query)).id.tolist() == [-base]
+            if how == "delete":
+                repo.delete(-base)
+            else:
+                mine = await repo.get(id=-base)
+                assert mine is not None
+                mine.name = f"m{base}"
+                await repo.update(mine)
+            async with backend.session("pytest", 1) as s2:  # id 排在截断点之后
+                await s2.using(comp).insert(_new_item(comp, base + 1, name, base + 1))
+            assert await repo.get(name=name) is None
+            await repo.insert(_new_item(comp, -(base + 2), f"u{base + 2}", base + 2))
+
+
+def _spy_cnt_checks(backend: Backend):
+    """包住 master.commit_script_，记下每次提交里的 CNT 检查（区间行数）"""
+    from unittest.mock import patch
+
+    import msgpack
+
+    master = backend.master
+    captured: list[list] = []
+    orig_commit_script = master.commit_script_
+
+    async def spy(keys, args):
+        checks = msgpack.unpackb(args[0], raw=True)[0]
+        captured.append([chk for chk in checks if chk[0] == b"CNT"])
+        return await orig_commit_script(keys, args)
+
+    return captured, patch.object(master, "commit_script_", new=spy)
+
+
+_CNT_CASES = {
+    # 用例: (这个用例用的号, 提交时 name 索引上的 CNT 条数)
+    "get_twice": (200, 1),
+    "range_off_get_twice": (210, 1),
+    "count_off_range_get": (220, 1),
+    "range_off_count_get": (230, 1),
+    "count_off_upsert": (240, 0),
+    "truncated_range_get": (250, 1),
+}
+
+
+@pytest.mark.parametrize("case", list(_CNT_CASES))
+async def test_unique_absent_cnt_in_payload(item_ref, mod_auto_backend, case):
+    """
+    读空记录补登记的观察，提交时实际发出的 CNT：
+    - 同一个点只发一条：读空快照之间去重键相同；count 的数目观察和 range 的观察去重键不同，
+      但内容相同，提交时只发一条；
+    - 之后本事务写了这个值（upsert）：由带竞态标记的 unique 检查代替，不发；
+    - 截断的 range 之后 get：发的是整个点，不是截到本事务那一行
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    base, expected = _CNT_CASES[case]
+    name, point = f"u{base}", (f"u{base}", f"u{base}")
+    captured, spy = _spy_cnt_checks(backend)
+    with spy:
+        async with backend.session("pytest", 1) as s:
+            s.only_master = True
+            repo = s.using(comp)
+            if case == "get_twice":
+                for _ in range(2):
+                    assert await repo.get(name=name) is None
+            elif case == "range_off_get_twice":
+                assert len(await repo.range(name=point, phantom_check=False)) == 0
+                for _ in range(2):
+                    assert await repo.get(name=name) is None
+            elif case == "count_off_range_get":
+                assert await repo.count(name=point, phantom_check=False) == 0
+                assert len(await repo.range(name=point)) == 0
+                assert await repo.get(name=name) is None
+            elif case == "range_off_count_get":
+                assert len(await repo.range(name=point, phantom_check=False)) == 0
+                assert await repo.count(name=point) == 0
+                assert await repo.get(name=name) is None
+            elif case == "count_off_upsert":
+                assert await repo.count(name=point, phantom_check=False) == 0
+                async with repo.upsert(name=name) as row:
+                    row.time = base
+            else:
+                await repo.insert(_new_item(comp, -base, name, base))
+                assert (await repo.range(name=point, limit=1)).id.tolist() == [-base]
+                repo.delete(-base)
+                assert await repo.get(name=name) is None
+            if case != "count_off_upsert":
+                await repo.insert(
+                    _new_item(comp, -(base + 1), f"u{base + 1}", base + 1)
+                )
+
+    on_name = [chk for chk in captured[-1] if chk[1].endswith(b":index:name")]
+    assert len(on_name) == expected, on_name
+    if case == "truncated_range_get":
+        assert on_name[0][3] == b"[" + name.encode() + b"\x00\xff"  # 到这个值的末尾
+
+
+async def test_upsert_none_value(item_ref, mod_auto_backend):
+    """upsert 的查询值是 None：直接报 upsert 的错（原来要到里面调 get 时才报，报的是 get 的）"""
+    backend: Backend = mod_auto_backend()
+    async with backend.session("pytest", 1) as session:
+        repo = session.using(item_ref.comp_cls)
+        with pytest.raises(ValueError, match="upsert：name 的值不能是 None"):
+            async with repo.upsert(name=None) as row:  # type: ignore[arg-type]
+                row.time = 1
+
+
 @pytest.mark.parametrize("reader", ["get_id", "get_by_id"])
 async def test_id_absent_read_checked_at_commit(item_ref, mod_auto_backend, reader):
     """按 id 读空、之后只写别的行：commit 时确认这个 id 仍然不存在。没人插入时照常提交；读空
@@ -610,23 +736,107 @@ async def test_id_absent_then_seen_by_range_is_race(item_ref, mod_auto_backend):
             await repo.insert(_new_item(comp, -96, "u96", 96))
 
 
+@pytest.mark.parametrize("reader", ["range", "count"])
 async def test_id_absent_from_range_point_then_get_is_checked(
-    item_ref, mod_auto_backend
+    item_ref, mod_auto_backend, reader
 ):
-    """读空记录是 range 的 id 点查（phantom_check=False，不校验）登记的，之后 get(id=) 靠这条
-    记录返回 None：这次 get 的 None 照样在 commit 时确认"""
+    """读空记录是 range / count 的 id 点查（phantom_check=False，不校验）登记的，之后 get(id=)
+    靠这条记录返回 None：这次 get 的 None 照样在 commit 时确认"""
     backend: Backend = mod_auto_backend()
     comp = item_ref.comp_cls
-    with pytest.raises(RaceCondition, match=r"Item\.id id=-97 observed absent"):
+    x, other = {"range": (97, 98), "count": (131, 132)}[reader]
+    with pytest.raises(RaceCondition, match=rf"Item\.id id=-{x} observed absent"):
         async with backend.session("pytest", 1) as s:
             s.only_master = True
             repo = s.using(comp)
-            rows = await repo.range(id=(-97, -97), phantom_check=False)
-            assert len(rows) == 0
+            if reader == "range":
+                assert len(await repo.range(id=(-x, -x), phantom_check=False)) == 0
+            else:
+                assert await repo.count(id=(-x, -x), phantom_check=False) == 0
             async with backend.session("pytest", 1) as s2:
-                await s2.using(comp).insert(_new_item(comp, -97, "u97", 97))
-            assert await repo.get(id=-97) is None
-            await repo.insert(_new_item(comp, -98, "u98", 98))
+                await s2.using(comp).insert(_new_item(comp, -x, f"u{x}", x))
+            assert await repo.get(id=-x) is None
+            await repo.insert(_new_item(comp, -other, f"u{other}", other))
+
+
+@pytest.mark.parametrize("reader", ["range", "count"])
+async def test_unique_absent_from_point_read_then_get_is_checked(
+    item_ref, mod_auto_backend, reader
+):
+    """unique 列版的上一条：读空记录是 range / count 的点查（phantom_check=False，不校验）登记
+    的，之后 get 靠这条记录返回 None。这次 get 的 None 照样在 commit 时校验：读空之后被别的
+    事务插入，判 RaceCondition（原来照常提交，事务建立在过期的"不存在"上）；没人插入时照常提交
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    base = {"range": 120, "count": 140}[reader]  # 同一模块里各参数用各自的值，不互相撞
+
+    async def read_empty(repo, name: str):
+        if reader == "range":
+            assert len(await repo.range(name=(name, name), phantom_check=False)) == 0
+        else:
+            assert await repo.count(name=(name, name), phantom_check=False) == 0
+
+    async with backend.session("pytest", 1) as s:
+        s.only_master = True
+        repo = s.using(comp)
+        await read_empty(repo, f"u{base + 1}")
+        assert await repo.get(name=f"u{base + 1}") is None
+        await repo.insert(_new_item(comp, -(base + 2), f"u{base + 2}", base + 2))
+
+    match = r"Range changed Item\.name observed absent"  # 和区间读的冲突分得开
+    with pytest.raises(RaceCondition, match=match):
+        async with backend.session("pytest", 1) as s:
+            s.only_master = True
+            repo = s.using(comp)
+            await read_empty(repo, f"u{base + 3}")
+            async with backend.session("pytest", 1) as s2:  # 读空之后被插入
+                taken = _new_item(comp, -(base + 3), f"u{base + 3}", base + 3)
+                await s2.using(comp).insert(taken)
+            assert await repo.get(name=f"u{base + 3}") is None
+            await repo.insert(_new_item(comp, -(base + 4), f"u{base + 4}", base + 4))
+
+
+async def test_unique_absent_check_registered_once(item_ref, mod_auto_backend):
+    """get 靠读空记录返回 None 时补登记的观察只有一条，也不多读库：连续 get；range
+    (phantom_check=False) 读空之后 get 两次；range(phantom_check=True) 读空之后 get"""
+    from unittest.mock import patch
+
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    master = backend.master
+    async with backend.session("pytest", 1) as s:
+        s.only_master = True
+        repo = s.using(comp)
+
+        def observations() -> int:
+            return len(s.idmap.range_observations().get(repo.ref, []))
+
+        with patch.object(master, "range_read_", wraps=master.range_read_) as m_range:
+            for _ in range(3):
+                assert await repo.get(name="u161") is None
+            assert (observations(), m_range.call_count) == (1, 1)
+
+            rows = await repo.range(name=("u162", "u162"), phantom_check=False)
+            assert len(rows) == 0
+            assert (observations(), m_range.call_count) == (1, 2)  # 关了：不登记
+            for _ in range(2):
+                assert await repo.get(name="u162") is None
+            assert (observations(), m_range.call_count) == (2, 2)  # 补登记一条，不读库
+
+            assert len(await repo.range(name=("u163", "u163"))) == 0
+            assert await repo.get(name="u163") is None
+            assert (observations(), m_range.call_count) == (3, 3)
+
+            assert await repo.count(name=("u164", "u164"), phantom_check=False) == 0
+            for _ in range(2):
+                assert await repo.get(name="u164") is None
+            assert (observations(), m_range.call_count) == (4, 3)  # 同 range，不读库
+
+            # 没带观察的读空记录（非 id 列登记时都带着，不该有）：get 不信它，照常读库
+            s.idmap.mark_absent(repo.ref, "name", "u165")
+            assert await repo.get(name="u165") is None
+            assert (observations(), m_range.call_count) == (5, 4)
 
 
 async def test_id_absent_read_check_in_payload(item_ref, mod_auto_backend):

@@ -759,10 +759,10 @@ Things to watch:
   that writes, so the commit checks it.
 - **"Higher than me" is a busy range.** Anyone passing my score changes it.
   When a `System` that writes only shows or logs the rank, pass
-  `phantom_check=False` to avoid pointless retries. Nothing is registered or
-  checked then: the count is what the replica it read held at that moment, so
-  it may be stale, and if that `System` deleted or changed rows in the range,
-  a lagging replica can also make it miss those changes (it never goes below
+  `phantom_check=False` to avoid pointless retries. The commit doesn't check
+  the count then: it is what the replica it read held at that moment, so it
+  may be stale, and if that `System` deleted or changed rows in the range, a
+  lagging replica can also make it miss those changes (it never goes below
   0).
 - **Float scores and NaN.** NaN sorts among the tiniest positive numbers in
   the index (around 1.1e-308), so `count(score=("(0", np.inf))` includes NaN
