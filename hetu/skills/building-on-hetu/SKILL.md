@@ -69,9 +69,12 @@ working examples — read them first.
 - **Composite index** — `level = property_field(0, groupby="zone")` is ordered
   by `level` within each `zone`; queries must give every group-by column:
   `range(level=(10, 20), zone=3)`, `get(name="x", zone=3)`,
-  `upsert(name="x", zone=3)`. With `unique=True` it is unique within a group —
-  use it instead of a concatenated `f"{a}:{b}"` unique key. Group-by columns:
-  int / str / bytes only. Clients subscribe with a `group` argument; each group
+  `upsert(name="x", zone=3)`, `count(level=(10, 20), zone=3)`. `count` returns
+  how many rows a range holds without reading them (O(log N)): a leaderboard
+  rank is `count(score=(f"({mine}", np.inf), zone=z) + 1`, and a rank across
+  groups adds up each group's count. With `unique=True` it is unique within a
+  group — use it instead of a concatenated `f"{a}:{b}"` unique key. Group-by
+  columns: int / str / bytes only. Clients subscribe with a `group` argument; each group
   is its own zset, so a group subscription only wakes on that group's writes —
   no `point_sub` needed (it is ignored on composite indexes).
 - **Commit sequence** — `seq: np.int64 = property_field(0, commit_seq=True,

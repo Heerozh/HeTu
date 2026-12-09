@@ -682,6 +682,87 @@ in the version check, but rows added to the range are ignored. The
 `[RaceCondition]` lines in `replay.log` carry the reason (e.g.
 `Range changed Item.owner`), which helps find the ranges that conflict a lot.
 
+## Counting without reading: `count`
+
+`ctx.repo[Comp].count(...)` tells how many rows an index range holds without
+reading them. Ranges are written exactly as for `range`: `field=(low, high)`
+or `count("field", low, high)`, closed by default; a string bound starting
+with `(` is open, `np.inf` / `-np.inf` leave an end unbounded, and a
+composite index needs every group-by column. On Redis it is one `ZLEXCOUNT`,
+O(log N), so it stays cheap however many rows the range holds, while
+`len(await repo.range(..., limit=-1))` reads every one of them.
+
+The typical use is a leaderboard: my rank is the number of players with a
+higher score, plus one.
+
+```python
+import asyncio
+
+import hetu
+import numpy as np
+
+FACTIONS = (1, 2, 3)
+
+
+@hetu.define_component(namespace="game", permission=hetu.Permission.EVERYBODY)
+class Player(hetu.BaseComponent):
+    faction: np.int32 = hetu.property_field(0)
+    # ordered by score within each faction
+    score: np.int64 = hetu.property_field(0, groupby="faction")
+
+
+@hetu.define_system(
+    namespace="game", components=(Player,), permission=hetu.Permission.USER
+)
+async def my_rank(ctx: hetu.SystemContext, player_id: int):
+    repo = ctx.repo[Player]
+    me = await repo.get(id=player_id)
+    higher = (f"({me.score}", np.inf)  # score > mine: "(" opens the lower end
+    in_faction = await repo.count(score=higher, faction=me.faction)
+    # across factions: count each group and add them up
+    counts = await asyncio.gather(
+        *(repo.count(score=higher, faction=f) for f in FACTIONS)
+    )
+    return hetu.ResponseToClient(
+        {"faction_rank": in_faction + 1, "rank": sum(counts) + 1}
+    )
+```
+
+Things to watch:
+
+- **Ties share a rank.** The range is by value, so players with my score are
+  not counted and we all get the same rank (1, 2, 2, 4). A top-N list from
+  `range(..., desc=True)` puts tied players newest first (by `id`), so among
+  ties "my rank" and my place in that list can differ. To rank earlier
+  achievers higher, fold the time into the score (one `int64`).
+- **One index per field.** The index is named after the field, so a score
+  grouped by faction has no server-wide index, and a composite index can't
+  scan across groups: a server-wide rank adds up one `count` per group, which
+  needs the list of groups. With many groups, or server-wide ranks on a hot
+  path, keep a second score column with a plain index; every score change then
+  writes one more index.
+- **What the commit checks.** Like `range`, the result includes this
+  transaction's own inserts, updates and deletes (rows it inserted into a
+  `commit_seq` index have no number yet and are not counted). With
+  `phantom_check` on (the default) the commit checks that the range still
+  holds the same *number* of rows and raises `RaceCondition` otherwise; which
+  rows they are doesn't matter, so one row leaving and another entering is not
+  a conflict.
+- **Read-only `Systems` check nothing.** They don't commit: each `count` reads
+  whichever replica it lands on, at that moment, and the counts of several
+  groups are not from the same instant (a player switching factions in between
+  may be counted twice or missed). That's fine for display; to act on a rank
+  (say, hand out rewards), count in a `System` that writes, so the commit
+  checks it.
+- **"Higher than me" is a busy range.** Anyone passing my score changes it.
+  When a `System` that writes only shows or logs the rank, pass
+  `phantom_check=False` to avoid pointless retries. Nothing is checked then,
+  and if that `System` deleted or changed rows in the range, a lagging replica
+  can skew the count (it never goes below 0).
+- **Float scores and NaN.** NaN sorts just above 0 in the index, so
+  `count(score=("(0", np.inf))` includes NaN rows. Keep NaN out of float
+  scores.
+
 ## Binlog-style syncing: commit sequence columns
 
 Writers append rows to a log table; a consumer remembers "consumed up to

@@ -124,6 +124,9 @@ subscription. No schema migrations, no API gateway, no message broker.
           something exists. For busy ranges where the logic doesn't depend on
           "nothing else is in the range", pass `phantom_check=False` to skip the
           range check and avoid pointless retries.
+        - `count()` (how many rows a range holds, without reading them) is
+          checked at commit too, but only the number: rows moving in and out
+          without changing it are not a conflict.
         - Unique conflicts are checked at commit: if this transaction `get`-observed
           the value as absent (e.g. the anchor field of an `upsert`, or an equality
           `range`), the conflict counts as a race and is retried; otherwise it fails
