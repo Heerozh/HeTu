@@ -2437,6 +2437,8 @@ async def test_send_loop_paces_pushes_with_real_budget():
     assert loop.time() - start >= 0.25
     assert [f[1] for f in ws.frames] == ["A", "B", "C", "D"]
     assert ws.failed == []
+    # 不空转：每补回一个令牌醒一次，等额度的次数和要等的帧数差不多
+    assert outbox.idle_calls.count((True, True)) <= 10, outbox.idle_calls
 
 
 async def test_send_loop_counts_pushes_delayed_while_replies_keep_coming():
@@ -2480,3 +2482,23 @@ async def test_send_loop_counts_pushes_delayed_while_replies_keep_coming():
     frames, total, _longest = STATS.throttle
     assert frames == 1, "队列一直有回复时延后的推送没计入"
     assert total >= 0.2
+
+
+async def test_send_loop_sends_a_ready_sync_without_budget():
+    """
+    一帧的额度都没有，但有可发的 sync（它等的推送都已发出，待发区里的是栅栏之后才来的）：sync 照发，推送接着等额度
+    """
+    from hetu.server.websocket import PushQueue
+
+    outbox = _FakeOutbox({}, synced=[7])
+    outbox.put("A", {1: {"v": 1}})  # 栅栏之后才来
+    budget = _FakeBudget(tokens=0)
+    ws = _FakeSendWs()
+    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    try:
+        await _until(lambda: ["sync", 7] in ws.frames)
+        await _until(lambda: (True, True) in outbox.idle_calls)
+        assert ws.frames == [["sync", 7]]
+        assert list(outbox.outbox) == ["A"]
+    finally:
+        await _stop(task)

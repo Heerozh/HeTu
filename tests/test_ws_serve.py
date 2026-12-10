@@ -484,15 +484,20 @@ async def test_hot_subscription_over_budget_is_throttled_not_closed(
     try:
         last = ""
         # 每 20ms 改一次名、约 1.5 秒：没有额度的话约每秒 10 帧（每个 interval 合一批）
+        writes_started = loop.time()
         for i in range(1, 76):
             last = f"n{i}"
             assert (await writer[0].call("set_public_name", owner, last))[0] == "rsp"
             await asyncio.sleep(0.02)
-        arrived = await frames.until_name(sub_id, last)
-        count = len(frames.updts(sub_id))
-        assert count >= 2, "推送断了"
-        assert count <= 1 + 2 * (arrived - connected_at) + 1, count
-        assert _pushed_name(frames.updts(sub_id)[-1][1]) == last
+        writing = loop.time() - writes_started
+        await frames.until_name(sub_id, last)
+        # 停止变化之后再等一个令牌周期加两个合批间隔：最新的那帧之后不能再来旧数据
+        await asyncio.sleep(0.5 + 0.2)
+        updts = frames.updts(sub_id)
+        assert _pushed_name(updts[-1][1]) == last
+        # 帧速率约等于额度：上限按额度算（一口气 1 帧、之后每秒 2 帧），下限按写的期间额度的一半算
+        assert len(updts) <= 1 + 2 * (loop.time() - connected_at) + 1, len(updts)
+        assert len(updts) >= writing, (len(updts), writing)
         assert not reader[1].done(), "连接被断开了"
     finally:
         await frames.stop()
@@ -1545,3 +1550,45 @@ async def test_long_lived_connection_is_not_charged(limiter, mod_runtime):
     conn.disconnect()
     await _finished(task, 5)
     assert _charges(limiter, "10.7.0.6") == 0
+
+
+async def test_rpcs_sync_waits_for_throttled_pushes(monkeypatch, mod_runtime):
+    """
+    rpcs 的 sync 照旧排在它等的推送后面，推送在等额度时 sync 跟着等：别的连接改了 A、A 的推送在等额度时，本连接
+    rpcs 改 B。先回 rsp，A、B 的推送都发出之后才发 sync
+    """
+    monkeypatch.setitem(mod_runtime.config, "SERVER_SEND_LIMITS", [[1, 0.5]])
+    a_owner, b_owner = 880005, 880006
+    writer = await _connect(mod_runtime)
+    await writer[0].call("set_public_name", a_owner, "a0")
+    await writer[0].call("set_public_name", b_owner, "b0")
+    reader = await _connect(mod_runtime)
+    a_id = await _watch_name(reader[0], a_owner)
+    b_id = await _watch_name(reader[0], b_owner)
+    frames = _Frames(reader[0])
+    try:
+        await writer[0].call("set_public_name", a_owner, "a1")
+        await frames.until_name(a_id, "a1")  # 用掉唯一的令牌
+        await writer[0].call("set_public_name", a_owner, "a2")
+        await asyncio.sleep(0.3)  # A 的这次推送交到待发区，在等额度
+        reader[0].send(["rpcs", 7, "set_public_name", b_owner, "b1"])
+        async with asyncio.timeout(5):
+            while ["sync", 7] not in [f for _t, f in frames.items]:
+                await asyncio.sleep(0.01)
+        received = [f for _t, f in frames.items]
+        sync_at = received.index(["sync", 7])
+
+        def pushed_at(sub_id: str, name: str) -> int:
+            return next(
+                i
+                for i, f in enumerate(received)
+                if f[:2] == ["updt", sub_id] and _pushed_name(f) == name
+            )
+
+        assert received.index(["rsp", "ok"]) < sync_at
+        assert pushed_at(a_id, "a2") < sync_at
+        assert pushed_at(b_id, "b1") < sync_at
+        assert not reader[1].done(), "连接被断开了"
+    finally:
+        await frames.stop()
+        await _close_all(writer, reader)
