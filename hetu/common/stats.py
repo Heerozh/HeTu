@@ -31,6 +31,10 @@ class Stats:
         # 发出的 updt 推送 / 其余帧：[帧, 字节]
         self.push = [0, 0]
         self.reply = [0, 0]
+        # 因推送额度（SERVER_SEND_LIMITS）被延后发出的推送：[帧, 延后秒数之和, 最长延后秒]
+        self.throttle: list[Any] = [0, 0.0, 0.0]
+        # 单个连接的待发区被取走时攒着的行数：窗口里的最大值
+        self.outbox = 0
         # 订阅 hub 有活的 tick：[个, 秒]
         self.hub: list[Any] = [0, 0.0]
         # Redis 连接池满了排队：[次, 秒, 最长秒, 超时]
@@ -65,6 +69,17 @@ class Stats:
         self.reply[0] += 1
         self.reply[1] += nbytes
 
+    def throttled(self, seconds: float) -> None:
+        """发出了一帧因推送额度被延后的推送：seconds = 取走时刻 − 它开始等的时刻"""
+        t = self.throttle
+        t[0] += 1
+        t[1] += seconds
+        t[2] = max(t[2], seconds)
+
+    def outbox_rows(self, rows: int) -> None:
+        """一个连接的待发区被取走时攒着 rows 行（记窗口里的最大值）"""
+        self.outbox = max(self.outbox, rows)
+
     def hub_tick(self, seconds: float) -> None:
         self.hub[0] += 1
         self.hub[1] += seconds
@@ -84,6 +99,12 @@ class Stats:
             "hub": [self.hub[0], round(self.hub[1], 4)],
             "push": self.push,
             "reply": self.reply,
+            "throttle": [
+                self.throttle[0],
+                round(self.throttle[1], 4),
+                round(self.throttle[2], 4),
+            ],
+            "outbox": self.outbox,
             "pool": [
                 self.pool[0],
                 round(self.pool[1], 4),

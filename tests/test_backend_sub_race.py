@@ -2162,3 +2162,17 @@ async def test_take_updates_still_takes_everything():
     assert broker.take_updates_() == {"A": {1: {"v": 1}}, "B": {2: {"v": 1}}}
     assert broker.backlog_() == (0, 0, None)
     await close_hub(hub, node)
+
+
+async def test_take_records_outbox_rows_peak():
+    """周期统计的 outbox：待发区被取走时攒着多少行，记窗口里的最大值"""
+    from hetu.common.stats import STATS
+
+    broker, subs, hub, node = await _outbox_broker("A", "B")
+    STATS.drain()
+    broker.deliver_("A", subs["A"], {1: {"v": 1}, 2: {"v": 1}})
+    broker.deliver_("B", subs["B"], {3: {"v": 1}})
+    broker.take_pushes_(1)
+    broker.take_pushes_()
+    assert STATS.outbox == 3
+    await close_hub(hub, node)

@@ -3265,6 +3265,8 @@ class SubscriptionBroker:
         if not outbox or limit < 1:
             return []
         meta = self._outbox_meta
+        # 周期统计：取走时攒着的行数就是待发区这一段的峰值
+        STATS.outbox_rows(self._outbox_rows)
         if limit >= len(outbox):
             taken = [(sub_id, rows, meta[sub_id][1]) for sub_id, rows in outbox.items()]
             # 换新的 dict：头上反复删出来的空位一并丢掉

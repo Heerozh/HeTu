@@ -50,9 +50,9 @@ _RECHECK = "RECHECK"
 # 被顶号。客户端据此提示"账号已在别处登录"，也别自动重连：重连会重新登录，把对方顶掉
 CLOSE_KICKED = 4001
 CLOSE_KICKED_REASON = "kicked"
-# 客户端越界：非法调用（不存在的 Endpoint、无权限、参数数量不对）、报文格式错、订阅非法、超出收发
+# 客户端越界：非法调用（不存在的 Endpoint、无权限、参数数量不对）、报文格式错、订阅非法、超出接收
 # 频率上限。重连后再发同样的请求只会再被断开，所以别重连（客户端比服务器新、调了服务器还没有的
-# 接口，也落在这里）
+# 接口，也落在这里）。发给客户端的推送超了额度不断开，只是延后（PushBudget）
 CLOSE_REJECTED = 4002
 # 服务端内部出错：后端连不上、Endpoint 执行抛异常等。客户端可以退避重连
 CLOSE_INTERNAL_ERROR = 1011
@@ -418,48 +418,23 @@ class ConnectionAliveChecker:
 
 class ConnectionFloodChecker:
     """
-    一个连接的收、发频率上限。档位每次都现读：收看 `ctx.client_limits`（配置项 CLIENT_SEND_LIMITS），发看
-    `ctx.server_limits`（SERVER_SEND_LIMITS），登录后 `elevate` 把每档的 n 乘 10。每档 `[n, t]` 是一个令牌桶：
-    最多连发 n 条，每秒补回 n/t 条，几档都要满足（`TokenBuckets`，设计稿
-    docs/superpowers/specs/2026-11-29-flood-limits-design.md §3）。超了就判为 flood / 订阅攻击、记警告，调用方
-    据此断开连接。
+    一个连接收消息的频率上限。档位每次都现读 `ctx.client_limits`（配置项 CLIENT_SEND_LIMITS），登录后 `elevate`
+    把每档的 n 乘 10。每档 `[n, t]` 是一个令牌桶：最多连发 n 条，每秒补回 n/t 条，几档都要满足（`TokenBuckets`，
+    设计稿 docs/superpowers/specs/2026-11-29-flood-limits-design.md §3）。超了就判为 flood、记警告，调用方据此
+    断开连接。发给客户端的推送不在这里限，见 `PushBudget`（SERVER_SEND_LIMITS，不够了只是延后，不断开）。
 
-    每收（发）一条先 `received()`（`sent()`）记下，再调 `recv_limit_reached`（`send_limit_reached`）。clock 是
-    计时用的时钟，测试可以换成假的。
+    每收一条先 `received()` 记下，再调 `recv_limit_reached`。clock 是计时用的时钟，测试可以换成假的。
 
-    Per-connection receive / send rate limits, one token bucket per tier ``[n, t]``.
+    Per-connection receive rate limit, one token bucket per tier ``[n, t]``.
     """
 
     def __init__(self, clock: Callable[[], float] = time.monotonic):
         self._clock = clock
         self._recv = TokenBuckets()
         self._received = 0  # 记下了、还没从桶里扣的收到的消息数
-        self._send = TokenBuckets()
-        self._sent = 0
 
     def received(self, count=1):
         self._received += count
-
-    def sent(self, count=1):
-        self._sent += count
-
-    def send_limit_reached(self, ctx: Context, info: str) -> bool:
-        count, self._sent = self._sent, 0
-        limits = ctx.server_limits
-        if not limits:
-            return False
-        tier = self._send.take(limits, count, self._clock())
-        if tier is None:
-            return False
-        n, t = limits[tier]
-        err_msg = _(
-            "⚠️ [📞Endpoint] [非法操作] "
-            "发送消息的频率超过第{tier}档上限 [{n}, {t}]（最多连发{n}条，每{t}秒补回{n}条），"
-            "可能是订阅攻击，将断开连接。调用：{info}"
-        ).format(tier=tier + 1, n=n, t=t, info=info)
-        replay.info(err_msg)
-        logger.warning(err_msg)
-        return True
 
     def recv_limit_reached(self, ctx: Context, info: str) -> bool:
         count, self._received = self._received, 0

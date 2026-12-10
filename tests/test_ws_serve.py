@@ -398,14 +398,166 @@ async def test_recv_flooding_closes_with_rejected(monkeypatch, mod_runtime):
     assert client.conn.close_code == connection.CLOSE_REJECTED
 
 
-async def test_send_flooding_closes_with_rejected(monkeypatch, mod_runtime):
-    """发出的消息超过频率上限：CLOSE_REJECTED"""
+async def test_replies_over_server_send_limits_do_not_close(monkeypatch, mod_runtime):
+    """
+    回复不计入 SERVER_SEND_LIMITS（它只管推送），回复再多也不断开：回复和请求一一对应，已由 CLIENT_SEND_LIMITS 限过
+    （设计稿 docs/superpowers/specs/2026-12-10-push-throttle-design.md §3.1）
+    """
     monkeypatch.setitem(mod_runtime.config, "SERVER_SEND_LIMITS", [[2, 60]])
     client, task = await _connect(mod_runtime)
-    for _ in range(3):
-        client.send(["rpc", "report_ctx_timestamp"])
+    for i in range(5):
+        assert await client.call("echo_response", [i]) == ["rsp", [i]]
+    assert not task.done()
+    client.conn.disconnect()
     await _finished(task, 5)
-    assert client.conn.close_code == connection.CLOSE_REJECTED
+
+
+# ==== 推送超出发送额度时延后发送、不断开（设计稿 2026-12-10-push-throttle） ====
+
+
+async def _watch_name(client: FakeClient, owner: int) -> str:
+    """订 PublicNames 里 owner 那一行（行要先存在），返回 sub_id"""
+    client.send(["sub", "PublicNames", "get", "owner", owner])
+    reply = await client.recv()
+    assert reply[0] == "sub" and reply[1], reply
+    return reply[1]
+
+
+def _pushed_name(frame: list) -> str:
+    """一帧 updt 里那一行的名字（这些用例的订阅都是单行的）"""
+    (row,) = frame[2].values()
+    return row["name"]
+
+
+class _Frames:
+    """在后台一直收客户端一侧的帧，记下（收到的时刻, 帧）"""
+
+    def __init__(self, client: FakeClient) -> None:
+        self.items: list[tuple[float, Any]] = []
+        self._task = asyncio.create_task(self._run(client))
+
+    async def _run(self, client: FakeClient) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            frame = await client.recv(timeout=3600)
+            self.items.append((loop.time(), frame))
+
+    def updts(self, sub_id: str) -> list[tuple[float, list]]:
+        return [(t, f) for t, f in self.items if f[0] == "updt" and f[1] == sub_id]
+
+    async def until_name(self, sub_id: str, name: str, timeout: float = 5) -> float:
+        """等到 sub_id 收到名字是 name 的推送，返回收到的时刻"""
+        async with asyncio.timeout(timeout):
+            while True:
+                for t, frame in self.updts(sub_id):
+                    if _pushed_name(frame) == name:
+                        return t
+                await asyncio.sleep(0.01)
+
+    async def stop(self) -> None:
+        self._task.cancel()
+        await asyncio.gather(self._task, return_exceptions=True)
+
+
+async def _close_all(*clients: tuple[FakeClient, asyncio.Task]) -> None:
+    for client, task in clients:
+        client.conn.disconnect()
+        await _finished(task, 5)
+
+
+async def test_hot_subscription_over_budget_is_throttled_not_closed(
+    monkeypatch, mod_runtime
+):
+    """
+    一个订阅持续以高于额度的速率变化：连接不断开，收到的帧数不超过额度（一口气 1 帧、之后每秒 2 帧），停止变化后
+    最后收到的是最新的数据
+    """
+    monkeypatch.setitem(mod_runtime.config, "SERVER_SEND_LIMITS", [[1, 0.5]])
+    loop = asyncio.get_running_loop()
+    owner = 880001
+    writer = await _connect(mod_runtime)
+    assert (await writer[0].call("set_public_name", owner, "n0"))[0] == "rsp"
+    reader = await _connect(mod_runtime)
+    connected_at = loop.time()
+    sub_id = await _watch_name(reader[0], owner)
+    frames = _Frames(reader[0])
+    try:
+        last = ""
+        # 每 20ms 改一次名、约 1.5 秒：没有额度的话约每秒 10 帧（每个 interval 合一批）
+        for i in range(1, 76):
+            last = f"n{i}"
+            assert (await writer[0].call("set_public_name", owner, last))[0] == "rsp"
+            await asyncio.sleep(0.02)
+        arrived = await frames.until_name(sub_id, last)
+        count = len(frames.updts(sub_id))
+        assert count >= 2, "推送断了"
+        assert count <= 1 + 2 * (arrived - connected_at) + 1, count
+        assert _pushed_name(frames.updts(sub_id)[-1][1]) == last
+        assert not reader[1].done(), "连接被断开了"
+    finally:
+        await frames.stop()
+        await _close_all(writer, reader)
+
+
+async def test_reply_not_delayed_when_push_budget_is_used_up(monkeypatch, mod_runtime):
+    """推送把额度用光、还有推送在等额度时发 RPC：回复立刻到（排在等着的推送前面），连接不断开"""
+    monkeypatch.setitem(mod_runtime.config, "SERVER_SEND_LIMITS", [[1, 60]])
+    loop = asyncio.get_running_loop()
+    owner = 880002
+    writer = await _connect(mod_runtime)
+    await writer[0].call("set_public_name", owner, "a0")
+    reader = await _connect(mod_runtime)
+    try:
+        sub_id = await _watch_name(reader[0], owner)
+        await writer[0].call("set_public_name", owner, "a1")
+        first = await reader[0].recv()  # 用掉唯一的令牌
+        assert first[:2] == ["updt", sub_id] and _pushed_name(first) == "a1"
+        await writer[0].call("set_public_name", owner, "a2")
+        await asyncio.sleep(0.5)  # 这次的推送交到待发区，在等额度
+        start = loop.time()
+        assert await reader[0].call("echo_response", ["hi"]) == ["rsp", ["hi"]]
+        assert loop.time() - start < 0.5
+        assert not reader[1].done(), "连接被断开了"
+    finally:
+        await _close_all(writer, reader)
+
+
+async def test_cold_subscription_gets_through_a_hot_one(monkeypatch, mod_runtime):
+    """一热一冷两个订阅、额度不够：订阅之间轮流，冷的那个的变化在有限时间内送达"""
+    monkeypatch.setitem(mod_runtime.config, "SERVER_SEND_LIMITS", [[1, 0.25]])
+    loop = asyncio.get_running_loop()
+    hot, cold = 880003, 880004
+    hot_writer = await _connect(mod_runtime)
+    cold_writer = await _connect(mod_runtime)
+    await hot_writer[0].call("set_public_name", hot, "h0")
+    await cold_writer[0].call("set_public_name", cold, "c0")
+    reader = await _connect(mod_runtime)
+    await _watch_name(reader[0], hot)
+    cold_id = await _watch_name(reader[0], cold)
+    frames = _Frames(reader[0])
+    stop = asyncio.Event()
+
+    async def keep_hot() -> None:
+        i = 0
+        while not stop.is_set():
+            i += 1
+            await hot_writer[0].call("set_public_name", hot, f"h{i}")
+            await asyncio.sleep(0.02)
+
+    hot_task = asyncio.create_task(keep_hot())
+    try:
+        await asyncio.sleep(0.5)  # 热订阅先把额度用光
+        start = loop.time()
+        await cold_writer[0].call("set_public_name", cold, "c1")
+        arrived = await frames.until_name(cold_id, "c1", timeout=5)
+        # 两个订阅轮流、每秒 4 帧：最多再等一两帧，加上一个合批间隔
+        assert arrived - start < 2
+        assert not reader[1].done(), "连接被断开了"
+    finally:
+        stop.set()
+        await hot_task
+        await frames.stop()
+        await _close_all(hot_writer, cold_writer, reader)
 
 
 async def test_kicked_closes_with_kicked(mod_runtime, caplog):
