@@ -1375,18 +1375,26 @@ def test_limits_disabled_without_tiers():
 # 额度不够时推送只是等着（发送循环），不断开：这里测额度本身的接线，等的行为见 test_websocket.py / test_ws_serve.py
 
 
-def _push_budget(server_limits=()):
-    """造一个用假时钟（t=1000 起）的 PushBudget 和配了档位的 ctx；返回改时钟的函数"""
+def _push_budget(server_limits=(), *, clock=None, warnings=None):
+    """
+    造一个用假时钟（t=1000 起）的 PushBudget 和配了档位的 ctx；返回改时钟的函数。积压告警的 worker 级限频默认用
+    自己的一份（同一个假时钟），几个额度要共用时传进来
+    """
     from fixtures.contexts import make_ctx
 
-    clock = [1000.0]
+    clock = [1000.0] if clock is None else clock
     ctx = make_ctx()
     ctx.configure([], [list(tier) for tier in server_limits], 0, 0)
+
+    def now() -> float:
+        return clock[0]
 
     def set_time(t):
         clock[0] = t
 
-    return connection.PushBudget(ctx, clock=lambda: clock[0]), ctx, set_time
+    if warnings is None:
+        warnings = connection.BacklogWarnings(clock=now)
+    return connection.PushBudget(ctx, clock=now, warnings=warnings), ctx, set_time
 
 
 def test_push_budget_reads_server_limits():
@@ -1455,3 +1463,28 @@ def test_push_budget_warns_about_long_backlog(caplog):
     set_time(1060)
     budget.backlogged(30.0, 3, 12)
     assert len(warnings()) == 2
+
+
+def test_backlog_warnings_are_limited_per_worker(caplog):
+    """
+    配置偏低时可能有很多连接同时积压：整个 worker 每 60 秒最多记一条，期间别的连接只计数，下一条带上个数
+    """
+    clock = [1000.0]
+    warnings = connection.BacklogWarnings(clock=lambda: clock[0])
+    budgets = [
+        _push_budget([[10, 1]], clock=clock, warnings=warnings)[0] for _ in range(3)
+    ]
+
+    def warned() -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    for budget in budgets:
+        budget.backlogged(12.0, 1, 1)
+    assert len(warned()) == 1
+    assert "另有" not in warned()[0]
+    clock[0] = 1059
+    budgets[1].backlogged(20.0, 2, 5)  # 这个连接上一次报在 60 秒之内：不算
+    clock[0] = 1060
+    budgets[1].backlogged(20.0, 2, 5)
+    assert len(warned()) == 2
+    assert "另有 2 个连接" in warned()[1]

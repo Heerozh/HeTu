@@ -458,8 +458,48 @@ class ConnectionFloodChecker:
 # 推送因额度积压多久开始记警告（秒）：等推送的调用（rpcs）要等积压发完才收到 sync，Unity 会话客户端的请求超时默认
 # 30 秒，超时就断线重连（设计稿 docs/superpowers/specs/2026-12-10-push-throttle-design.md §3.9、§3.10）
 PUSH_BACKLOG_WARN = 10
-# 同一个连接两条积压警告之间至少隔多久（秒）
+# 积压警告的间隔（秒）：同一个连接两次之间、整个 worker 两条之间都至少隔这么久
 PUSH_BACKLOG_WARN_INTERVAL = 60
+
+
+class BacklogWarnings:
+    """
+    推送积压警告的 worker 级限频：整个 worker 每 `PUSH_BACKLOG_WARN_INTERVAL` 秒最多记一条，期间别的连接报来的积压只
+    计数，下一条带上个数。配置偏低时可能有成千上万个连接同时积压，逐个记会刷屏。每个进程一份（`BACKLOG_WARNINGS`），
+    测试可以给 `PushBudget` 传自己的。clock 是计时用的时钟。
+
+    Worker-wide rate limit for push backlog warnings: one line per interval, counting
+    the connections it skipped.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self._clock = clock
+        self._last = -math.inf
+        # 上一条之后没逐条记的积压个数
+        self._skipped = 0
+
+    def warn(self, ctx: Context, waited: float, subs: int, rows: int) -> None:
+        """连接 ctx 的推送积压了：最早的一条已经等了 waited 秒，待发 subs 个订阅、共 rows 行"""
+        now = self._clock()
+        if now - self._last < PUSH_BACKLOG_WARN_INTERVAL:
+            self._skipped += 1
+            return
+        skipped, self._skipped = self._skipped, 0
+        self._last = now
+        warn_msg = _(
+            "⚠️ [📡WSSender] 推送因发送额度（SERVER_SEND_LIMITS）积压：最早的一条已等了 {waited:.1f} 秒，"
+            "待发 {subs} 个订阅、共 {rows} 行。等推送的调用（rpcs）要等积压发完才完成，Unity 会话客户端默认 "
+            "30 秒等不到就断线重连；可以调大 SERVER_SEND_LIMITS 或减少订阅。连接：{ctx}"
+        ).format(waited=waited, subs=subs, rows=rows, ctx=ctx)
+        if skipped:
+            warn_msg += _(
+                "（上一条之后另有 {skipped} 个连接也积压过，没逐条记）"
+            ).format(skipped=skipped)
+        replay.info(warn_msg)
+        logger.warning(warn_msg)
+
+
+BACKLOG_WARNINGS = BacklogWarnings()
 
 
 class PushBudget:
@@ -477,12 +517,18 @@ class PushBudget:
     instead of closing the connection; replies and syncs are free.
     """
 
-    def __init__(self, ctx: Context, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self,
+        ctx: Context,
+        clock: Callable[[], float] = time.monotonic,
+        warnings: BacklogWarnings | None = None,
+    ):
         self._ctx = ctx
         self._clock = clock
         self._buckets = TokenBuckets()
-        # 上一条积压警告的时刻
+        # 本连接上一次报积压的时刻；worker 级的限频（默认是进程的那一份）
         self._warned_at = -math.inf
+        self._warnings = BACKLOG_WARNINGS if warnings is None else warnings
 
     # 没有档（`[]`，System 里设成 None 也算）直接按不限，不经令牌桶：同接收那一侧，None 也不记"档位格式不对"
 
@@ -509,7 +555,8 @@ class PushBudget:
     def backlogged(self, waited: float, subs: int, rows: int) -> None:
         """
         发送循环因为额度不够要等时调用：待发区里最早的那条推送已经等了 waited 秒，待发 subs 个订阅、共 rows 行。等了
-        `PUSH_BACKLOG_WARN` 秒以上就记一条警告，同一个连接两条之间至少隔 `PUSH_BACKLOG_WARN_INTERVAL` 秒
+        `PUSH_BACKLOG_WARN` 秒以上就报给 worker 级的限频（`BacklogWarnings`）记警告；同一个连接两次之间至少隔
+        `PUSH_BACKLOG_WARN_INTERVAL` 秒，被限频略过时计数的就是连接个数
         """
         if waited < PUSH_BACKLOG_WARN:
             return
@@ -517,10 +564,4 @@ class PushBudget:
         if now - self._warned_at < PUSH_BACKLOG_WARN_INTERVAL:
             return
         self._warned_at = now
-        warn_msg = _(
-            "⚠️ [📡WSSender] 推送因发送额度（SERVER_SEND_LIMITS）积压：最早的一条已等了 {waited:.1f} 秒，"
-            "待发 {subs} 个订阅、共 {rows} 行。等推送的调用（rpcs）要等积压发完才完成，Unity 会话客户端默认 "
-            "30 秒等不到就断线重连；可以调大 SERVER_SEND_LIMITS 或减少订阅。连接：{ctx}"
-        ).format(waited=waited, subs=subs, rows=rows, ctx=self._ctx)
-        replay.info(warn_msg)
-        logger.warning(warn_msg)
+        self._warnings.warn(self._ctx, waited, subs, rows)
