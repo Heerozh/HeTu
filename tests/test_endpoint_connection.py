@@ -1409,3 +1409,76 @@ def test_limits_disabled_without_tiers():
     checker.sent(1_000_000)
     assert checker.recv_limit_reached(ctx, "test") is False
     assert checker.send_limit_reached(ctx, "test") is False
+
+
+# ============ 推送额度（SERVER_SEND_LIMITS，设计稿 2026-12-10-push-throttle §3.3） ============
+# 额度不够时推送只是等着（发送循环），不断开：这里测额度本身的接线，等的行为见 test_websocket.py / test_ws_serve.py
+
+
+def _push_budget(server_limits=()):
+    """造一个用假时钟（t=1000 起）的 PushBudget 和配了档位的 ctx；返回改时钟的函数"""
+    from fixtures.contexts import make_ctx
+
+    clock = [1000.0]
+    ctx = make_ctx()
+    ctx.configure([], [list(tier) for tier in server_limits], 0, 0)
+
+    def set_time(t):
+        clock[0] = t
+
+    return connection.PushBudget(ctx, clock=lambda: clock[0]), ctx, set_time
+
+
+def test_push_budget_reads_server_limits():
+    """推送额度按 ctx.server_limits 现读：每帧推送扣一个，用光了算出还要等多久"""
+    budget, _ctx, set_time = _push_budget([[10, 1], [30, 5]])
+    assert budget.allowance() == 10
+    budget.spend(10)
+    assert budget.allowance() == 0
+    assert budget.wait() == pytest.approx(0.1)
+    # 1 秒后第一档补满 10 个，第二档补回 6 个、还剩 26 个
+    set_time(1001)
+    assert budget.allowance() == 10
+    assert budget.wait() == 0
+
+
+def test_push_budget_unlimited_without_tiers():
+    """不写或 [] 为不限"""
+    budget, _ctx, _set_time = _push_budget()
+    assert budget.allowance() == float("inf")
+    budget.spend(1_000_000)
+    assert budget.allowance() == float("inf")
+    assert budget.wait() == 0
+
+
+def test_push_budget_scaled_limits_after_login_keep_what_was_used():
+    """elevate 把每档的 n 乘 10：登录前用掉的照记"""
+    budget, ctx, _set_time = _push_budget([[10, 1]])
+    budget.spend(4)
+    ctx.server_limits = [[n * 10, t] for n, t in ctx.server_limits]
+    assert budget.allowance() == 96
+
+
+def test_push_budget_warns_about_long_backlog(caplog):
+    """
+    推送因额度积压 10 秒以上记警告（带连接身份，提到 SERVER_SEND_LIMITS 和等推送的调用），同一个连接 60 秒内只记
+    一条
+    """
+    budget, ctx, set_time = _push_budget([[10, 1]])
+
+    def warnings() -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    budget.backlogged(9.9, 3, 12)
+    assert warnings() == []
+    budget.backlogged(10.0, 3, 12)
+    assert len(warnings()) == 1
+    assert "SERVER_SEND_LIMITS" in warnings()[0]
+    assert "rpcs" in warnings()[0]
+    assert str(ctx) in warnings()[0]
+    set_time(1059)
+    budget.backlogged(30.0, 3, 12)
+    assert len(warnings()) == 1
+    set_time(1060)
+    budget.backlogged(30.0, 3, 12)
+    assert len(warnings()) == 2
