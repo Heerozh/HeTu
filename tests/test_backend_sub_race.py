@@ -1992,3 +1992,173 @@ async def test_failing_wake_does_not_break_delivery_to_other_connections():
     await wait_until(lambda: a._outbox.get("S") == {1: {"id": 1, "v": 2}})
     assert calls == [1, 1], "叫醒失败后一直不再叫"
     await close_hub(hub, node)
+
+
+# ============ 按发送额度取待发区（设计稿 2026-12-10-push-throttle §3.4、§3.5） ============
+
+
+async def _outbox_broker(*sub_ids: str):
+    """手动模式的门面，登记几个替身订阅（各订一个同名小写的频道）；返回 (门面, 订阅表, hub, node)"""
+    hub, (broker,), _mq, node = make_brokers(1)
+    subs: dict[str, FakeSub] = {}
+    for sub_id in sub_ids:
+        subs[sub_id] = FakeSub({sub_id.lower()})
+        await register(broker, node, sub_id, subs[sub_id])
+    return broker, subs, hub, node
+
+
+async def test_outbox_is_taken_oldest_first_and_retaken_go_last():
+    """
+    额度不够时从头取：待发区按开始等的先后排，合并不改位置；取走之后再交来的排到最后，订阅之间轮流
+    """
+    broker, subs, hub, node = await _outbox_broker("A", "B", "C")
+    for sub_id in ("A", "B", "C"):
+        broker.deliver_(sub_id, subs[sub_id], {1: {"v": sub_id}})
+    taken = broker.take_pushes_(2)
+    assert [(sub_id, rows) for sub_id, rows, _since in taken] == [
+        ("A", {1: {"v": "A"}}),
+        ("B", {1: {"v": "B"}}),
+    ]
+    broker.deliver_("A", subs["A"], {1: {"v": "A2"}})  # 取走之后再来：排到 C 后面
+    broker.deliver_("C", subs["C"], {2: {"v": "C2"}})  # 合并：位置不变
+    taken = broker.take_pushes_()
+    assert [(sub_id, rows) for sub_id, rows, _since in taken] == [
+        ("C", {1: {"v": "C"}, 2: {"v": "C2"}}),
+        ("A", {1: {"v": "A2"}}),
+    ]
+    assert broker.take_pushes_() == []
+    assert not broker.has_updates_()
+    await close_hub(hub, node)
+
+
+async def test_outbox_remembers_when_each_entry_started_waiting():
+    """每条记着开始等的时刻：合并不改；backlog_ 给出条数、行数和最早的那条的时刻"""
+    broker, subs, hub, node = await _outbox_broker("A", "B")
+    clock = [100.0]
+    broker._clock = lambda: clock[0]
+    assert broker.backlog_() == (0, 0, None)
+    broker.deliver_("A", subs["A"], {1: {"v": 1}})
+    clock[0] = 101.0
+    broker.deliver_("B", subs["B"], {1: {"v": 1}, 2: {"v": 1}})
+    clock[0] = 102.0
+    broker.deliver_("A", subs["A"], {1: {"v": 2}})
+    assert broker.backlog_() == (2, 3, 100.0)
+    taken = broker.take_pushes_(1)
+    assert [(sub_id, since) for sub_id, _rows, since in taken] == [("A", 100.0)]
+    assert broker.backlog_() == (1, 2, 101.0)
+    await close_hub(hub, node)
+
+
+async def test_outbox_counts_rows():
+    """
+    待发区的行数随交来、合并（共用的那份先拷一份再合并，自己的就地合并）、取走、退订增减，不用每次去数
+    """
+    broker, subs, hub, node = await _outbox_broker("A", "B")
+    broker.deliver_("A", subs["A"], {1: {"v": 1}, 2: {"v": 1}})
+    broker.deliver_("B", subs["B"], {3: {"v": 1}})
+    assert broker.backlog_()[:2] == (2, 3)
+    # 共用的那份：拷一份合并
+    broker.deliver_("A", subs["A"], {2: {"v": 2}, 4: {"v": 2}})
+    assert broker.backlog_()[:2] == (2, 4)
+    # 已经是自己的：就地合并
+    broker.deliver_("A", subs["A"], {5: None})
+    assert broker.backlog_()[:2] == (2, 5)
+    broker.take_pushes_(1)
+    assert broker.backlog_()[:2] == (1, 1)
+    await unsubscribe_and_ack(broker, node, "B")
+    assert broker.backlog_() == (0, 0, None)
+    await close_hub(hub, node)
+
+
+async def test_sync_waits_for_pushes_delivered_before_its_fence():
+    """
+    栅栏触发时记下待发区的水位：水位之前交来的推送都取走了，sync 才可发；栅栏之后才交来的不等。几个 sync 按
+    触发顺序一段一段放行
+    """
+    broker, subs, hub, node = await _outbox_broker("A", "B", "C")
+    broker.deliver_("A", subs["A"], {1: {"v": 1}})
+    broker._fenced(7)
+    broker.deliver_("B", subs["B"], {1: {"v": 1}})
+    broker._fenced(8)
+    broker.deliver_("C", subs["C"], {1: {"v": 1}})  # 两个栅栏之后才来
+    assert not broker.has_synced_()
+    assert broker.take_synced_() == []
+    broker.take_pushes_(1)  # A
+    assert broker.has_synced_()
+    assert broker.take_synced_() == [7]
+    assert not broker.has_synced_()
+    broker.take_pushes_(1)  # B
+    assert broker.take_synced_() == [8]
+    assert broker.has_updates_(), "C 在栅栏之后，sync 不等它"
+    await close_hub(hub, node)
+
+
+async def test_sync_merged_into_a_waiting_entry_still_waits_for_it():
+    """
+    栅栏之后又合并进了排在水位之前的那条（位置不变）：取走它时连同之后合并的一起发，sync 随后就可发
+    """
+    broker, subs, hub, node = await _outbox_broker("A")
+    broker.deliver_("A", subs["A"], {1: {"v": 1}})
+    broker._fenced(7)
+    broker.deliver_("A", subs["A"], {1: {"v": 2}})
+    assert not broker.has_synced_()
+    (taken,) = broker.take_pushes_(1)
+    assert taken[1] == {1: {"v": 2}}
+    assert broker.take_synced_() == [7]
+    await close_hub(hub, node)
+
+
+async def test_throttled_sender_is_not_woken_by_pushes_and_not_stalled():
+    """
+    发送循环在等额度（idle_ 的 throttled）：交来推送不叫醒它（醒了也发不了），也不算推送卡住（hub 照常读、合并）。
+    不在等额度时照旧叫醒
+    """
+    broker, subs, hub, node = await _outbox_broker("A", "B")
+    woke: list[int] = []
+    broker.bind_sender_(lambda: woke.append(1))
+    broker.idle_(True, throttled=True)
+    broker.deliver_("A", subs["A"], {1: {"v": 1}})
+    assert woke == []
+    assert not broker.stalled_()
+    broker.idle_(False)
+    broker.idle_(True)
+    broker.deliver_("B", subs["B"], {1: {"v": 1}})
+    assert woke == [1]
+    await close_hub(hub, node)
+
+
+async def test_sync_ready_at_fence_wakes_throttled_sender():
+    """栅栏触发时待发区是空的：sync 立即可发，在等额度也叫醒发送循环"""
+    broker, _subs, hub, node = await _outbox_broker("A")
+    woke: list[int] = []
+    broker.bind_sender_(lambda: woke.append(1))
+    broker.idle_(True, throttled=True)
+    broker._fenced(9)
+    assert broker.has_synced_()
+    assert woke == [1]
+    await close_hub(hub, node)
+
+
+async def test_unsubscribe_that_frees_a_sync_wakes_throttled_sender():
+    """退订删掉了 sync 等着的那条：sync 变得可发，在等额度也叫醒发送循环"""
+    broker, subs, hub, node = await _outbox_broker("A")
+    woke: list[int] = []
+    broker.bind_sender_(lambda: woke.append(1))
+    broker.deliver_("A", subs["A"], {1: {"v": 1}})
+    broker._fenced(7)
+    broker.idle_(True, throttled=True)
+    assert not broker.has_synced_()
+    await unsubscribe_and_ack(broker, node, "A")
+    assert broker.has_synced_()
+    assert woke == [1]
+    await close_hub(hub, node)
+
+
+async def test_take_updates_still_takes_everything():
+    """get_updates / take_updates_ 照旧一次取走全部，不受额度影响"""
+    broker, subs, hub, node = await _outbox_broker("A", "B")
+    broker.deliver_("A", subs["A"], {1: {"v": 1}})
+    broker.deliver_("B", subs["B"], {2: {"v": 1}})
+    assert broker.take_updates_() == {"A": {1: {"v": 1}}, "B": {2: {"v": 1}}}
+    assert broker.backlog_() == (0, 0, None)
+    await close_hub(hub, node)

@@ -9,6 +9,7 @@ import asyncio
 import contextvars
 import itertools
 import logging
+import math
 import time
 import weakref
 from collections import Counter
@@ -2028,7 +2029,7 @@ class SubscriptionBroker:
     """
     Component的数据订阅和查询接口，每个连接一个。订阅本身在本 worker 共享的 `SubscriptionHub`
     里处理，本对象是连接的门面：权限检查、sub_id、同连接的重复订阅与订阅数，以及待发区——hub 在
-    tick 末尾把本连接的更新交到这里，服务端的发送循环直接取走（`bind_sender_` / `take_updates_`），
+    tick 末尾把本连接的更新交到这里，服务端的发送循环直接取走（`bind_sender_` / `take_pushes_`），
     别的用法（测试等）用 `get_updates` 等着取。
 
     The per-connection facade of component subscriptions. The subscriptions themselves are
@@ -2089,15 +2090,28 @@ class SubscriptionBroker:
         # 那次登记。按订阅对象认不出来：退订后同一连接重订同一查询，会重新加入同一个共享订阅对象
         self._regs: dict[str, object] = {}
         self._sub_counts: Counter[type[BaseSubscription]] = Counter()
-        # 待发区：hub 在 tick 末尾交来的更新 {sub_id: {row_id: 行 | None}}，get_updates 取走
+        # 待发区：hub 在 tick 末尾交来的更新 {sub_id: {row_id: 行 | None}}，get_updates / 发送循环取走。按开始等
+        # 的先后排：合并不改位置，取走之后再交来的排到最后。发送额度不够时从头一部分一部分地取，订阅之间轮流
+        # （take_pushes_，设计稿 docs/superpowers/specs/2026-12-10-push-throttle-design.md §3.4）
         self._outbox: dict[str, dict[int, dict[str, Any] | None]] = {}
+        # 待发区各条的（序号，开始等的时刻），与 _outbox 同序、同步增删：序号给 sync 的水位用（每进一条加一），
+        # 时刻给统计、积压告警用
+        self._outbox_meta: dict[str, tuple[int, float]] = {}
+        self._outbox_seq = 0
+        # 待发区一共多少行（各条行数之和），交来、合并、取走、退订时增减
+        self._outbox_rows = 0
+        # 开始等的时刻用的时钟，测试可以换成假的
+        self._clock: Callable[[], float] = time.monotonic
         # 待发区里与同一订阅的别的成员共用的那几份（hub 交来的原样，只读）：再合并时先拷一份
         self._borrowed: set[str] = set()
-        # 等推送的调用（rpcs）的栅栏已触发、还没发出的 sync_id（见 sync_），发送循环随推送一起取走
-        self._synced: list[int] = []
+        # 等推送的调用（rpcs）的栅栏已触发、还没发出的 sync：[(sync_id, 水位)]（见 sync_、_fenced），水位之前进
+        # 待发区的条目都取走了才可发，发送循环随推送一起取走
+        self._synced: list[tuple[int, int]] = []
         self._arrived = asyncio.Event()
         # 取待发区的一方（服务端发送循环，或 get_updates）正空闲等着：推送没卡住
         self._waiting = False
+        # 发送循环空闲等着的是发送额度（待发区有推送、令牌不够）：交来推送不叫醒它，见 idle_
+        self._throttled = False
         # 服务端发送循环的叫醒函数（bind_sender_）：它空闲等着时交来更新就叫一次，醒来前不重复叫
         self._wake: Callable[[], None] | None = None
         self._wake_pending = False
@@ -2120,6 +2134,8 @@ class SubscriptionBroker:
         self._channel_counts.clear()
         self._channel_count = 0
         self._outbox.clear()
+        self._outbox_meta.clear()
+        self._outbox_rows = 0
         self._borrowed.clear()
         self._synced.clear()
         # 两个退订并发，只等一个往返。内部关注的先撤：MQClient.close 在第一次 await 之前就同步
@@ -3139,8 +3155,14 @@ class SubscriptionBroker:
         self._sub_counts[type(sub)] -= 1
         self._channel_count -= self._channel_counts.pop(sub_id, 0)
         # 已交到待发区、还没被取走的更新不再推
-        self._outbox.pop(sub_id, None)
+        rows = self._outbox.pop(sub_id, None)
         self._borrowed.discard(sub_id)
+        if rows is not None:
+            del self._outbox_meta[sub_id]
+            self._outbox_rows -= len(rows)
+            if self.has_synced_():
+                # 排着的 sync 等的可能正是这一条：现在可发了，发送循环在等额度也要叫醒
+                self._wake_sender(force=True)
         await self._hub.detach(self, sub)
         if not self._outbox:
             # 待发区空了，连接不再算卡着：卡着时本连接别的订阅攒下的通知要重读，同取走待发区。
@@ -3163,21 +3185,36 @@ class SubscriptionBroker:
         outbox = self._outbox
         pending = outbox.get(sub_id)
         if pending is None:
+            # 新的一条排在最后，记下序号和开始等的时刻
             outbox[sub_id] = updates
             self._borrowed.add(sub_id)
+            self._outbox_seq += 1
+            self._outbox_meta[sub_id] = (self._outbox_seq, self._clock())
+            self._outbox_rows += len(updates)
         elif sub_id in self._borrowed:
             merged = dict(pending)
             merged.update(updates)
             outbox[sub_id] = merged
             self._borrowed.discard(sub_id)
+            self._outbox_rows += len(merged) - len(pending)
         else:
+            before = len(pending)
             pending.update(updates)
+            self._outbox_rows += len(pending) - before
         self._arrived.set()
         self._wake_sender()
 
-    def _wake_sender(self) -> None:
-        """服务端发送循环空闲等着时叫醒它一次（bind_sender_），醒来前不重复叫"""
-        if self._waiting and self._wake is not None and not self._wake_pending:
+    def _wake_sender(self, force: bool = False) -> None:
+        """
+        服务端发送循环空闲等着时叫醒它一次（bind_sender_），醒来前不重复叫。它在等发送额度时（`idle_` 的
+        throttled）只有 force 才叫：交来推送叫醒它也发不了，到点它自己醒；sync 变得可发时要叫
+        """
+        if (
+            self._waiting
+            and self._wake is not None
+            and not self._wake_pending
+            and (force or not self._throttled)
+        ):
             self._wake_pending = True
             try:
                 self._wake()
@@ -3197,33 +3234,67 @@ class SubscriptionBroker:
 
     def bind_sender_(self, wake: Callable[[], None]) -> None:
         """
-        服务端的发送循环直接取待发区（`take_updates_`），不另开协程等 `get_updates`：它空闲等着
+        服务端的发送循环直接取待发区（`take_pushes_`），不另开协程等 `get_updates`：它空闲等着
         （`idle_`）时 hub 交来更新，调 wake 叫醒它一次（在 hub 的处理循环里同步调用，不能阻塞）。
         同一个门面只用一种取法
         """
         self._wake = wake
 
-    def idle_(self, idle: bool) -> None:
+    def idle_(self, idle: bool, throttled: bool = False) -> None:
         """
         发送循环进入 / 离开空闲等待（等 push_queue、等订阅回复的占位）。空闲期间交来、还没取走的
-        更新不算推送卡住，hub 照常读、合并进待发区；醒来时清掉叫醒标记，下次空闲还能再叫
+        更新不算推送卡住，hub 照常读、合并进待发区；醒来时清掉叫醒标记，下次空闲还能再叫。
+        throttled 为真表示它在等发送额度（待发区有推送、令牌不够一帧，到点自己醒）：这期间交来推送不叫醒它，
+        只有 sync 变得可发时才叫（设计稿 docs/superpowers/specs/2026-12-10-push-throttle-design.md §3.6）
         """
         self._waiting = idle
+        self._throttled = idle and throttled
         if not idle:
             self._wake_pending = False
 
-    def take_updates_(self) -> dict[str, dict[int, Any]]:
+    def take_pushes_(
+        self, limit: float = math.inf
+    ) -> list[tuple[str, dict[int, Any], float]]:
         """
-        不等待地取走待发区（空就返回空 dict），格式同 `get_updates`。取走之后推送卡着时攒下的
-        通知要重读
+        不等待地按开始等的先后，从待发区头上取走最多 limit 条（不给就全取），返回
+        `[(sub_id, 行, 开始等的时刻)]`，行的格式同 `get_updates`。发送额度不够时发送循环按额度取一部分，剩下的
+        留在原位继续合并，取走的再交来排到最后，订阅之间轮流（设计稿
+        docs/superpowers/specs/2026-12-10-push-throttle-design.md §3.4）。取走之后推送卡着时攒下的通知要重读
         """
-        if not self._outbox:
-            return {}
-        updates, self._outbox = self._outbox, {}
-        self._borrowed.clear()
+        outbox = self._outbox
+        if not outbox or limit < 1:
+            return []
+        meta = self._outbox_meta
+        if limit >= len(outbox):
+            taken = [(sub_id, rows, meta[sub_id][1]) for sub_id, rows in outbox.items()]
+            # 换新的 dict：头上反复删出来的空位一并丢掉
+            self._outbox, self._outbox_meta = {}, {}
+            self._borrowed.clear()
+            self._outbox_rows = 0
+        else:
+            taken = []
+            for sub_id in list(itertools.islice(outbox, int(limit))):
+                rows = outbox.pop(sub_id)
+                taken.append((sub_id, rows, meta.pop(sub_id)[1]))
+                self._borrowed.discard(sub_id)
+                self._outbox_rows -= len(rows)
         # 推送卡着时 hub 攒下没读的通知，现在重读
         self._hub.resume_(self)
-        return updates
+        return taken
+
+    def take_updates_(self) -> dict[str, dict[int, Any]]:
+        """
+        不等待地取走整个待发区（空就返回空 dict），格式同 `get_updates`。取走之后推送卡着时攒下的
+        通知要重读
+        """
+        return {sub_id: rows for sub_id, rows, _since in self.take_pushes_()}
+
+    def backlog_(self) -> tuple[int, int, float | None]:
+        """待发区的（条数，行数，最早那条开始等的时刻）；空着时是 `(0, 0, None)`。积压告警用"""
+        meta = self._outbox_meta
+        if not meta:
+            return 0, 0, None
+        return len(meta), self._outbox_rows, next(iter(meta.values()))[1]
 
     def has_updates_(self) -> bool:
         """
@@ -3253,26 +3324,46 @@ class SubscriptionBroker:
         self._hub.fence_(lambda: self._fenced(sync_id))
 
     def _fenced(self, sync_id: int) -> None:
-        """sync_ 的栅栏触发了（在 hub 的 tick 收尾里同步调用，不能阻塞）"""
+        """
+        sync_ 的栅栏触发了（在 hub 的 tick 收尾里同步调用，不能阻塞）。栅栏在它那个 tick 交付之后才触发，应排在
+        这个 sync 前面的推送都已在待发区里（或已发出）：记下水位，即待发区最后一条的序号，之后进来的条目序号都比它
+        大。水位之前的条目都取走了，这个 sync 才可发（设计稿
+        docs/superpowers/specs/2026-12-10-push-throttle-design.md §3.5）
+        """
         if self._closed:
             return
-        self._synced.append(sync_id)
-        self._wake_sender()
+        self._synced.append((sync_id, self._outbox_seq))
+        # 待发区空着时 sync 立即可发，发送循环在等额度也要叫醒；不空的话要等前面的条目取走，同交来推送
+        self._wake_sender(force=not self._outbox)
+
+    def _first_seq(self) -> float:
+        """待发区头一条的序号；空着时是 inf"""
+        meta = self._outbox_meta
+        return next(iter(meta.values()))[0] if meta else math.inf
 
     def has_synced_(self) -> bool:
-        """有没有栅栏已触发、还没发出的 sync_id"""
-        return bool(self._synced)
+        """有没有可发的 sync：栅栏已触发，它水位之前进待发区的条目都已取走（见 `_fenced`）"""
+        synced = self._synced
+        return bool(synced) and synced[0][1] < self._first_seq()
 
     def take_synced_(self) -> list[int]:
         """
-        不等待地取走栅栏已触发的 sync_id（按触发顺序）。发送循环在同一个同步段里先取待发区、再取
-        它，先发推送再发 sync：栅栏在它那个 tick 交付之后才触发，应排在 sync 前面的推送要么已经
-        发出，要么就在这一次取走的待发区里
+        不等待地取走可发的 sync_id（按触发顺序；水位单调不减，可发的总是排在前面的一段）。发送循环在同一个同步段里
+        先取推送、再取它，先发推送再发 sync：取到的 sync 所等的推送，要么之前已经发出，要么就在这一轮里、排在它
+        前面
         """
-        if not self._synced:
+        synced = self._synced
+        if not synced:
             return []
-        synced, self._synced = self._synced, []
-        return synced
+        first = self._first_seq()
+        n = 0
+        while n < len(synced) and synced[n][1] < first:
+            n += 1
+        if not n:
+            return []
+        ready = [sync_id for sync_id, _mark in synced[:n]]
+        del synced[:n]
+        return ready
 
     async def get_updates(self, timeout=None) -> dict[str, dict[int, Any]]:
         """
