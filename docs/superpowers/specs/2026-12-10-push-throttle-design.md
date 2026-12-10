@@ -279,3 +279,24 @@ SERVER_SEND_LIMITS:
 - 发送循环的状态（空闲、叫醒、`PUSH_MAX_HOLD`、订阅回复占位、等额度）组合多，靠针对性的单元测试兜：每条路径都有用例。
 - 等额度期间不叫醒：漏叫会让 sync 或推送晚到。能让 sync 变得可发的只有取走条目（发送循环自己）、待发区本来就空（栅栏
   触发时强制叫醒）、退订（强制叫醒）三种，都覆盖到；推送靠等待时限醒来。
+
+## 9. 实施记录（2026-12-10）
+
+按 §7 分步提交，每步带测试：
+
+1. 设计稿。
+2. `TokenBuckets.available` / `wait_available`（`test_flood_limits.py` 加 7 条，含"按 wait_available 等了就一定有令牌"的 2000 次卡点、容量
+   不到 1 的档）。
+3. `PushBudget`（`test_endpoint_connection.py` 加 4 条）。为了每一步都能跑通，`ConnectionFloodChecker` 的发送一侧留到第 5 步再删。
+4. 门面：`take_pushes_` / `backlog_` / 水位 / `idle_(throttled)`（`test_backend_sub_race.py` 加 10 条，用替身订阅、不连库）。
+5. 发送循环、周期统计、删 `ConnectionFloodChecker` 的发送一侧（`test_websocket.py` 的发送循环用例改用假额度并加 6 条，
+   `test_ws_serve.py` 加 3 条端到端、原来"发送超限断开"那条改成"回复超过额度不断开"）。端到端的 4 条在旧代码上都失败（换回
+   改动前的 `websocket.py` / `connection.py` 跑过）。
+6. 模板默认值、文档。
+
+与 §5 的出入：
+
+- 文档另外改了 `concepts.md`（推送有发送额度、跨订阅的中间态）、`unity-client.md` / `python-client.md`（等推送的调用跟着积压等、
+  close 码表里 4002 只剩"发消息超出频率上限"），以及 `runtime.py` / `websocket.py` 里的注释。
+- `STATS.outbox_rows` 在 `take_pushes_` 里记（取之前），不在发送循环里：关服排空、`get_updates` 取走时也算。
+- 没改：Unity SDK `ClientBase.cs` 里 4002 的 XML 注释还写着"超出收发频率上限等"（不改 SDK）；`docs/api` 发版时生成。

@@ -516,7 +516,8 @@ async def test_reply_not_delayed_when_push_budget_is_used_up(monkeypatch, mod_ru
         await asyncio.sleep(0.5)  # 这次的推送交到待发区，在等额度
         start = loop.time()
         assert await reader[0].call("echo_response", ["hi"]) == ["rsp", ["hi"]]
-        assert loop.time() - start < 0.5
+        # 下一个令牌要等 60 秒：回复没等它（留余量给并行跑时忙的机器）
+        assert loop.time() - start < 2
         assert not reader[1].done(), "连接被断开了"
     finally:
         await _close_all(writer, reader)

@@ -2343,7 +2343,8 @@ async def test_send_loop_replies_go_out_while_waiting_for_budget():
     try:
         await _until(lambda: (True, True) in outbox.idle_calls)
         queue.put_nowait(["rsp", "ok"])
-        await _until(lambda: ["rsp", "ok"] in ws.frames, timeout=0.5)
+        # 额度要 60 秒后才来：回复没等它（留余量给并行跑时忙的机器）
+        await _until(lambda: ["rsp", "ok"] in ws.frames, timeout=2)
         assert [f[0] for f in ws.frames] == ["updt", "rsp"]
         assert ws.failed == []
     finally:
