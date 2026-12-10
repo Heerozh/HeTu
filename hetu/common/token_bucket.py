@@ -1,6 +1,7 @@
 """
-令牌桶限流，连接的收发频率上限（`ConnectionFloodChecker`）用（设计稿
-docs/superpowers/specs/2026-11-29-flood-limits-design.md §3.1）。按 IP 的短连接限制（`ShortConnectionLimiter`）的
+令牌桶限流，连接的接收频率上限（`ConnectionFloodChecker`）、推送额度（`PushBudget`）用（设计稿
+docs/superpowers/specs/2026-11-29-flood-limits-design.md §3.1、2026-12-10-push-throttle-design.md §3.2）。按 IP 的短连接
+限制（`ShortConnectionLimiter`）的
 档位格式、语义与它相同，但为了省内存，每个 IP 只存令牌数、自己算。
 
 @author: Heerozh (Zhang Jianhao)
@@ -156,6 +157,47 @@ class TokenBuckets:
             if cap < count:
                 return math.inf
             longest = max(longest, (count - tokens) / rate)
+        return longest
+
+    def available(self, limits: Any, now: float) -> float:
+        """
+        按 limits 的档位，在 now 这一刻最多能扣几个而每个桶都不透支：各桶令牌数的最小值，向下取整，不到 0 算 0；没有生效
+        的档时是 inf。容量不到 1 的档（比如 `[0.5, 1]`）满着时算能扣 1 个，不然永远凑不够一个；扣完透支，要等它再满，
+        长期速率仍是 n/t。不扣。推送额度（`PushBudget`）用。
+
+        How many could be taken at ``now`` without overdrawing any bucket (inf when no
+        tier is in effect). A tier whose capacity is below one counts as one when full.
+        """
+        self._refill(now)
+        self._use(limits)
+        least = math.inf
+        for cap, tokens in zip(self._caps, self._tokens, strict=True):
+            if cap == math.inf:
+                continue  # 不生效的档
+            if cap < 1:
+                have = 1.0 if tokens >= cap - _EPSILON else 0.0
+            else:
+                have = float(math.floor(tokens + _EPSILON))
+            least = min(least, have)
+        return max(least, 0.0)
+
+    def wait_available(self, limits: Any, now: float) -> float:
+        """
+        从 now 起还要等多少秒才能扣 1 个（`available` ≥ 1），现在就能扣返回 0。容量不到 1 的档要等到满。不扣。
+        与 `available` 用同一个容差：等了返回的这么久，`available` 一定 ≥ 1。
+
+        Seconds until one could be taken (``available`` ≥ 1), 0 if it already can.
+        """
+        self._refill(now)
+        self._use(limits)
+        longest = 0.0
+        for cap, rate, tokens in zip(
+            self._caps, self._rates, self._tokens, strict=True
+        ):
+            need = min(1.0, cap)
+            if tokens >= need - _EPSILON:
+                continue
+            longest = max(longest, (need - tokens) / rate)
         return longest
 
     def full(self, now: float) -> bool:

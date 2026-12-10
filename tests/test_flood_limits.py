@@ -3,7 +3,7 @@
 本身、档位配置的校验、hetu start 开服前的检查。以前的分档是从周期开头累计的，安静 51 秒后能一口气连发 300
 条（登录后 3000 条）。
 
-连接上的接线见 test_endpoint_connection.py（ConnectionFloodChecker）与 test_websocket.py（端到端）。
+连接上的接线见 test_endpoint_connection.py（ConnectionFloodChecker、PushBudget）与 test_websocket.py（端到端）。
 不需要 Docker。
 """
 
@@ -212,6 +212,96 @@ def test_full_after_refilled():
     assert not b.full(0.0)
     assert not b.full(19.0)
     assert b.full(20.0)
+
+
+# ============ 推送额度用的只读查询（设计稿 2026-12-10-push-throttle §3.2） ============
+
+
+def test_available_is_whole_tokens_of_the_emptiest_tier():
+    """现在能扣几个：各档令牌数的最小值，向下取整；只看不扣"""
+    b = TokenBuckets()
+    limits = [[10, 1], [15, 5]]
+    assert b.available(limits, 0.0) == 10
+    b.take(limits, 3, 0.0)
+    assert b.available(limits, 0.0) == 7
+    # 0.05 秒后第一档补回半个（7.5），第二档补回 0.15 个（12.15）
+    assert b.available(limits, 0.05) == 7
+    assert b.available(limits, 0.05) == 7  # 只看不扣
+    # 第一档补满 10 个之后，第二档（每秒补 3 个）成了最少的那档
+    b.take(limits, 7, 0.05)
+    assert b.available(limits, 1.05) == 8
+
+
+def test_available_without_tiers_is_unlimited(caplog):
+    """没有档（不限），或者档都不生效：能扣多少都行"""
+    assert TokenBuckets().available([], 0.0) == float("inf")
+    assert TokenBuckets().available([[10, 0]], 0.0) == float("inf")
+    assert TokenBuckets().available(5, 0.0) == float("inf")
+    b = TokenBuckets()
+    b.take([[10, 1], [10, 0]], 4, 0.0)  # 不生效的那档不拖累生效的
+    assert b.available([[10, 1], [10, 0]], 0.0) == 6
+
+
+def test_available_when_overdrawn_is_zero():
+    b = TokenBuckets()
+    b.take([[10, 1]], 15, 0.0)  # 欠 5 个
+    assert b.available([[10, 1]], 0.0) == 0
+    assert b.available([[10, 1]], 0.55) == 0  # 补回 5.5 个：还清后剩 0.5 个
+    assert b.available([[10, 1]], 0.6) == 1
+
+
+def test_available_follows_changed_limits():
+    """登录后每档 ×10：已经用掉的量照记"""
+    b = TokenBuckets()
+    b.take([[10, 1]], 4, 0.0)
+    assert b.available([[10, 1]], 0.0) == 6
+    assert b.available([[100, 1]], 0.0) == 96
+
+
+def test_wait_available():
+    b = TokenBuckets()
+    limits = [[10, 2]]  # 每秒补回 5 个
+    assert b.wait_available(limits, 0.0) == 0
+    b.take(limits, 10, 0.0)
+    assert b.wait_available(limits, 0.0) == pytest.approx(0.2)
+    assert b.wait_available(limits, 0.1) == pytest.approx(0.1)
+    # 欠着的要先补回来
+    b.take(limits, 2, 0.1)  # 0.1 秒时有 0.5 个，扣 2 个欠 1.5 个
+    assert b.wait_available(limits, 0.1) == pytest.approx(0.5)
+    assert b.wait_available(limits, 0.6) == pytest.approx(0, abs=1e-9)
+
+
+def test_waiting_as_told_always_finds_a_token():
+    """
+    等 wait_available 说的那么久，available 就一定有 1 个：发送循环按它定时醒来，浮点误差不能让它白醒一圈。
+    补回速率不能精确表示（每秒 3 个）也一样
+    """
+    b = TokenBuckets()
+    limits = [[10, 1], [30, 10]]
+    now = 0.0
+    b.take(limits, 10, now)
+    for _ in range(2000):
+        now += b.wait_available(limits, now)
+        assert b.available(limits, now) >= 1
+        b.take(limits, 1, now)
+    # 长期速率是最慢那档的每秒 3 个：第二档开头的 30 个里还剩 20 个先用掉
+    assert now == pytest.approx((2000 - 20) / 3, rel=1e-6)
+
+
+def test_tier_smaller_than_one_allows_one_when_full():
+    """
+    容量不到 1 的档（[0.5, 1]）：按"令牌够 1 个才能扣"永远凑不够，规定满着时算能扣 1 个。扣完透支，要等它再满，长期速率
+    仍是 n/t（每秒 0.5 个）
+    """
+    b = TokenBuckets()
+    limits = [[0.5, 1]]
+    assert b.available(limits, 0.0) == 1
+    assert b.wait_available(limits, 0.0) == 0
+    b.take(limits, 1, 0.0)
+    assert b.available(limits, 0.0) == 0
+    assert b.wait_available(limits, 0.0) == pytest.approx(2)
+    assert b.available(limits, 1.9) == 0
+    assert b.available(limits, 2.0) == 1
 
 
 # ============ 档位配置的校验 ============
