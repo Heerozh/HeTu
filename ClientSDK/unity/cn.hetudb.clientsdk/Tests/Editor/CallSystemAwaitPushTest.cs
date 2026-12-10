@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using HeTu;
 using NUnit.Framework;
+using Unity.Scripting.LifecycleManagement;
 
 namespace Tests.HeTu
 {
@@ -12,6 +13,7 @@ namespace Tests.HeTu
     // 推送都已先到）才算完成。rej / err 立即结束；断线时已收到 rsp 的按成功完成。
     // 与 ClientSDK/csharp/HeTu.Client.Tests/CallSystemAwaitPushTests.cs 同步维护。
     [TestFixture]
+    [NoAutoStaticsCleanup]
     public class CallSystemAwaitPushTest
     {
         private static readonly Action<JsonObject, CallOutcome, string> Ignore =

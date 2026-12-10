@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
+using Unity.Scripting.LifecycleManagement;
 
 namespace HeTu
 {
@@ -142,6 +143,7 @@ namespace HeTu
     ///     内部信号：一次 watch 派发被底层取消（连接在飞行中断开，或派发那一刻
     ///     物理层已不可用）。不会外泄给调用方，只用来把"取消"和"失败"区分开。
     /// </summary>
+    [NoAutoStaticsCleanup]
     internal sealed class WatchDispatchCanceledException : Exception
     {
         internal static readonly WatchDispatchCanceledException Instance = new();
@@ -2151,6 +2153,7 @@ namespace HeTu
         }
 
         // 已经同步完成的 Watch*（订阅早就有了）：没有可撤回的
+        [NoAutoStaticsCleanup]
         private sealed class NoWaiterRegistration : IDisposable
         {
             public static readonly NoWaiterRegistration Instance = new();

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.PackageManager;
 using UnityEditor.PackageManager.Requests;
@@ -9,6 +10,7 @@ using UnityEngine;
 
 namespace HeTu.Editor
 {
+    [NoAutoStaticsCleanup]
     public class UPMDependenciesInstaller
     {
         // 定义 Git 依赖

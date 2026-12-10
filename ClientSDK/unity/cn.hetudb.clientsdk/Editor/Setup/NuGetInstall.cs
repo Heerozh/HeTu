@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 #if NUGET_INSTALLED
 using NugetForUnity;
@@ -9,6 +10,7 @@ using NugetForUnity.Models;
 
 namespace HeTu.Editor
 {
+    [NoAutoStaticsCleanup]
     public static class NuGetDependenciesInstaller
     {
         private static readonly (string packageId, string minVersion)[] s_dependencies =

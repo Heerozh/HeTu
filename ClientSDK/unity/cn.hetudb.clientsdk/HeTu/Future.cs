@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using Unity.Scripting.LifecycleManagement;
 
 namespace HeTu
 {
@@ -13,6 +14,7 @@ namespace HeTu
     ///     轻量级callback聚合器（void版本）。不依赖Task/Awaitable/UniTask；
     ///     一次性完成、同步触发已完成态的continuation、单个handler抛异常不影响后续。
     /// </summary>
+    [NoAutoStaticsCleanup]
     internal sealed class Future
     {
         private enum State { Pending, Completed, Failed }

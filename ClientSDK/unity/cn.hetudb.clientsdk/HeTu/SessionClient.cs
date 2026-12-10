@@ -10,6 +10,7 @@ using Cysharp.Threading.Tasks;
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 
 namespace HeTu
@@ -23,6 +24,7 @@ namespace HeTu
     ///     Instance uses HeTuClient.Instance; <c>new HeTuSessionClient(name)</c> owns a
     ///     separate connection.
     /// </summary>
+    [NoAutoStaticsCleanup]
     public sealed class HeTuSessionClient : IDisposable
     {
 #if UNITY_6000_0_OR_NEWER
@@ -1050,6 +1052,7 @@ namespace HeTu
     // timeScale 影响；应用在后台时主循环不跑、不计时。队列空了驱动就停，下次有计时器登记再启动。
     // 退出 Play（exitCancellationToken）时撤掉所有计时器：Editor 关了 Domain Reload 时这个静态
     // 队列会跨 Play 留下，上一次 Play 的计时器不能在下一次里触发
+    [NoAutoStaticsCleanup]
     internal static class UnitySessionTimers
     {
         internal static readonly FrameTimerQueue Queue = new();

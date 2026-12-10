@@ -4,6 +4,8 @@
 // <summary>河图客户端SDK的Logger库</summary>.
 
 
+using Unity.Scripting.LifecycleManagement;
+
 namespace HeTu
 {
     /// <summary>
@@ -14,6 +16,7 @@ namespace HeTu
     ///     SDK log entry point. Every line is tagged <c>[HeTuClient]</c>, or
     ///     <c>[HeTuClient:name]</c> for a named connection.
     /// </summary>
+    [NoAutoStaticsCleanup]
     public class Logger
     {
         /// <summary>
@@ -93,6 +96,7 @@ namespace HeTu
     ///     一条连接的日志作用域：按连接名拼 tag，输出仍交给 <see cref="Logger.Instance" />（它的
     ///     <see cref="Logger.SetLogger" /> 是唯一的配置入口）。名字为 null 时 tag 与默认的相同。
     /// </summary>
+    [NoAutoStaticsCleanup]
     internal sealed class LogScope
     {
         internal static readonly LogScope Default = new(null);

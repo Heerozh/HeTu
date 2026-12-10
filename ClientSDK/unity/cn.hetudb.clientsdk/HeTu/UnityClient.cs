@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using JetBrains.Annotations;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 using UnityWebSocket;
 
@@ -20,6 +21,7 @@ namespace HeTu
     /// <summary>
     ///     河图Unity专用Client类，把ClientBase封装成Unity友好的异步接口。
     /// </summary>
+    [NoAutoStaticsCleanup]
     public sealed class HeTuClient : HeTuClientBase
     {
         private static readonly Lazy<HeTuClient> s_lazy = new(() => new HeTuClient());
