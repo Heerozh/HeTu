@@ -19,8 +19,8 @@ namespace HeTu.Editor
                 "https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask",
                 false),
 #endif
-            ("com.github.messagepack-csharp",
-                "https://github.com/MessagePack-CSharp/MessagePack-CSharp.git?path=src/MessagePack.UnityClient/Assets/Scripts/MessagePack",
+            ("com.messagepack-csharp.unity",
+                "https://github.com/Cysharp/MessagePack-CSharp.git?path=src/MessagePack.Unity#v4.1.1",
                 false),
             ("com.cysharp.r3",
                 "https://github.com/Cysharp/R3.git?path=src/R3.Unity/Assets/R3.Unity",

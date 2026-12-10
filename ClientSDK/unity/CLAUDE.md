@@ -73,7 +73,7 @@ Subscriptions are split into a shared core and per-caller handles (`HeTu/Subscri
 The runtime asmdef (`HeTu.ClientSDK.asmdef`) is gated on `MSGPACK_INSTALLED` and uses `versionDefines` to set `R3_UNITY_INSTALLED` and `MSGPACK_INSTALLED` from package presence. The Editor Setup Wizard (`Editor/Setup/Wizard.cs`) walks users through installing:
 
 1. **NuGet** (via NuGetForUnity): `MessagePack`, `BouncyCastle.Cryptography`, optionally `R3`.
-2. **UPM**: `com.github.messagepack-csharp`, `com.cysharp.unitask` (only on Unity < 6000), optionally `com.cysharp.r3`.
+2. **UPM**: `com.messagepack-csharp.unity` (the MessagePack v4 Unity package; its git URL is pinned to `#v4.1.1`, keep it on the same version as the NuGet `MessagePack`), `com.cysharp.unitask` (only on Unity < 6000), optionally `com.cysharp.r3`.
 
 Code that depends on R3 must be wrapped in `#if R3_UNITY_INSTALLED` (e.g. `BaseSubscription.AddTo(GameObject)` in `Subscription.cs`). New optional integrations should follow this pattern, not hard-add dependencies to `package.json`.
 

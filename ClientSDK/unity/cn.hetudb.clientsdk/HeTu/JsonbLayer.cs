@@ -25,13 +25,13 @@ namespace HeTu
         public JsonObject(ref MessagePackReader reader, ReadOnlyMemory<byte> memory)
         {
             // 记录当前 Data 开始的字节位置
-            var startOffset = reader.Consumed;
+            var startOffset = reader.BytesConsumed;
 
             // 跳过当前的数据块（不进行反序列化）
             reader.Skip();
 
             // 记录结束位置
-            var endOffset = reader.Consumed;
+            var endOffset = reader.BytesConsumed;
 
             // 计算长度并切片
             var dataLength = (int)(endOffset - startOffset);
@@ -188,7 +188,7 @@ namespace HeTu
             }
             catch (Exception)
             {
-                return MessagePackSerializer.Deserialize<object>(memory);
+                return MessagePackSerializer.Deserialize<object>(memory.Span);
             }
         }
     }

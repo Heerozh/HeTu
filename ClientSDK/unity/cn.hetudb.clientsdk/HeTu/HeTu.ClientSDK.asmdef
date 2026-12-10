@@ -28,7 +28,7 @@
             "define": "R3_UNITY_INSTALLED"
         },
         {
-            "name": "com.github.messagepack-csharp",
+            "name": "com.messagepack-csharp.unity",
             "expression": "",
             "define": "MSGPACK_INSTALLED"
         }

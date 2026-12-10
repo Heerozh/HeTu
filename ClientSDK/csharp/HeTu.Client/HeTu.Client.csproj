@@ -22,7 +22,7 @@
   <!-- 改 MessagePack / BouncyCastle / R3 的版本时，Unity 安装向导的最低版本一起改：
        cn.hetudb.clientsdk/Editor/Setup/NuGetInstall.cs -->
   <ItemGroup>
-    <PackageReference Include="MessagePack" Version="4.0.0" />
+    <PackageReference Include="MessagePack" Version="4.1.1" />
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <PackageReference Include="R3" Version="1.3.1" />
