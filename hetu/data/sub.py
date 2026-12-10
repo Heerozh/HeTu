@@ -1883,11 +1883,13 @@ class SubscriptionHub:
         按对象认）。按 row_id 覆盖 / 删除的结果与快照一致：没变的行快照里本来就是这个值
         """
         joined = tick.joined
+        # 各成员待发区里开始等的时刻：一个 tick 读一次时钟交给大家，热门订阅成员多，每次交付都读不划算
+        now = time.monotonic()
         for sub, updates in tick.staged.items():
             for broker, sub_id in sub.members.items():
                 seen = joined.get((sub, broker)) if joined else None
                 if seen is None:
-                    broker.deliver_(sub_id, sub, updates)
+                    broker.deliver_(sub_id, sub, updates, now)
                     continue
                 fresh = {
                     row_id: row
@@ -1895,7 +1897,7 @@ class SubscriptionHub:
                     if row_id not in seen or seen[row_id] is not row
                 }
                 if fresh:
-                    broker.deliver_(sub_id, sub, fresh)
+                    broker.deliver_(sub_id, sub, fresh, now)
 
     async def _settle_channels(self, tick: _Tick) -> None:
         """
@@ -3174,11 +3176,13 @@ class SubscriptionBroker:
         sub_id: str,
         sub: BaseSubscription,
         updates: dict[int, dict[str, Any] | None],
+        now: float | None = None,
     ) -> None:
         """
         hub 在 tick 末尾调用：订阅 sub 本 tick 合并好的更新并进待发区（按 row_id，后到的覆盖先到
         的），唤醒 get_updates。updates 与这个订阅的别的成员共用、只读：待发区里没有这个 sub_id 时
-        原样放进去，还有上次没取走的才拷一份合并。退订了、或退订后同 id 重订成了别的订阅的丢掉
+        原样放进去，还有上次没取走的才拷一份合并。退订了、或退订后同 id 重订成了别的订阅的丢掉。
+        now 是交付的时刻（新的一条开始等的时刻），hub 一个 tick 读一次时钟传进来；不给就自己读
         """
         if self._closed or self._subs.get(sub_id) is not sub:
             return
@@ -3189,7 +3193,10 @@ class SubscriptionBroker:
             outbox[sub_id] = updates
             self._borrowed.add(sub_id)
             self._outbox_seq += 1
-            self._outbox_meta[sub_id] = (self._outbox_seq, self._clock())
+            self._outbox_meta[sub_id] = (
+                self._outbox_seq,
+                self._clock() if now is None else now,
+            )
             self._outbox_rows += len(updates)
         elif sub_id in self._borrowed:
             merged = dict(pending)

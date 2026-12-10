@@ -2176,3 +2176,27 @@ async def test_take_records_outbox_rows_peak():
     broker.take_pushes_()
     assert STATS.outbox == 3
     await close_hub(hub, node)
+
+
+async def test_deliver_uses_the_given_time():
+    """deliver_ 给了开始等的时刻就用它，不再自己读时钟（hub 交付时一个 tick 只读一次，热门订阅成员多）"""
+    broker, subs, hub, node = await _outbox_broker("A")
+
+    def no_clock() -> float:
+        raise AssertionError("给了时刻还在读时钟")
+
+    broker._clock = no_clock
+    broker.deliver_("A", subs["A"], {1: {"v": 1}}, 123.0)
+    assert broker.backlog_()[2] == 123.0
+    await close_hub(hub, node)
+
+
+async def test_tick_delivers_one_time_to_all_members():
+    """hub 交付一个 tick：同一个共享订阅的各成员记下的开始等的时刻是同一个（每个 tick 读一次时钟）"""
+    hub, (a, b), mq, node = make_brokers(2, autostart=True)
+    s = await shared_by(node, a, b, sub=FakeSub({"C"}))
+    s.updates = {1: {"id": 1, "v": 1}}
+    mq.push_pulled_("C", None)
+    await wait_until(lambda: a._outbox and b._outbox)
+    assert a._outbox_meta["S"][1] == b._outbox_meta["S"][1]
+    await close_hub(hub, node)
