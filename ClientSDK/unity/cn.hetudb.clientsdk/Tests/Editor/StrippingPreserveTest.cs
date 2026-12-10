@@ -6,10 +6,12 @@
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
+using HeTu;
 using HeTu.Editor.Linker;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Build;
+using UnityEngine.Scripting;
 
 namespace Tests.HeTu
 {
@@ -35,6 +37,15 @@ namespace Tests.HeTu
                 .SingleOrDefault(e => (string)e.Attribute("fullname") == "MessagePack");
             Assert.IsNotNull(assembly, "link.xml 里没有 MessagePack 程序集");
             Assert.AreEqual("all", (string)assembly.Attribute("preserve"));
+        }
+
+        [Test]
+        public void DictComponent_IsPreservedAtTypeLevel()
+        {
+            // 标在类型上才连默认构造函数一起保留；MessagePack v4 反序列化 DictComponent 前要
+            // GetConstructor(Type.EmptyTypes)，标在成员上保不住它
+            Assert.IsTrue(
+                typeof(DictComponent).IsDefined(typeof(PreserveAttribute), false));
         }
     }
 }

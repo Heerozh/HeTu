@@ -31,11 +31,14 @@ namespace HeTu
     /// <summary>
     ///     动态字典组件类型。
     /// </summary>
+#if UNITY_2022_3_OR_NEWER
+    // 标在类型上，连默认构造函数一起保留：MessagePack v4 反序列化它前要找无参构造函数
+    // （GetConstructor(Type.EmptyTypes)），被托管剥离删掉就找不到格式化器。标在成员上保不住
+    // 构造函数（原来标在 ID 上，IL2CPP + 剥离 Medium 的包里只剩 get_ID）。
+    [Preserve]
+#endif
     public class DictComponent : Dictionary<string, object>, IBaseComponent
     {
-#if UNITY_2022_3_OR_NEWER
-        [Preserve] // strip会导致Unable to find a default constructor to use for type [0].id
-#endif
         public long ID => Convert.ToInt64(this["id"]);
     }
 
