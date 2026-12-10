@@ -749,6 +749,10 @@ void OnDestroy() => HeTuSessionClient.Instance.Close();
 
 两种代码路径编译在 `#if UNITY_6000_0_OR_NEWER` 后面，因此你的调用代码只需要选择一种延迟风格即可。
 
+- **IL2CPP 与托管剥离** — 不用自己写 `link.xml`。MessagePack 会在运行时按类型现造格式化器，
+  打玩家包时 SDK 会自动给 UnityLinker 追加一份 `link.xml`，整个保留 MessagePack 程序集。代价是
+  MessagePack 不参与剥离，包体会大一些。
+
 ## 下一步
 
 - **[高级](advanced.md)** — `System` 副本、计划中的将来调用、原始 `Endpoints`
