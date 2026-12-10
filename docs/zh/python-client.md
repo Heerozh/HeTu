@@ -94,7 +94,7 @@ print(gold.data["value"])  # 已经是买完之后的值
 
 它比 `call_system` 约多等一个推送间隔，期间不耽误同一条连接上别的调用和推送。断开时已经收到回复的按成功返回（提交
 确定已经发生），还没收到回复的抛 `ConnectionClosed`。它和订阅本身一样是尽力而为：服务端负载过高时，推送仍可能晚于它
-返回。
+返回。推送因服务端的发送额度（`SERVER_SEND_LIMITS`）积压时，它要等积压发完才返回。
 
 ## 订阅
 
@@ -167,7 +167,7 @@ if hetu_client.is_terminal(code):
 | 1006 | `CloseCode.ABNORMAL` | 没收到 close 帧就断了（网络断开） | 可以，退避重连 |
 | 1011 | `CloseCode.INTERNAL_ERROR` | 服务端内部出错 | 可以，退避重连 |
 | 4001 | `CloseCode.KICKED` | 被顶号：同一账号在另一条连接登录 | 不要，重连会把对方顶掉 |
-| 4002 | `CloseCode.REJECTED` | 请求被拒：调了不存在的 `System`、无权限、报文非法、超出收发频率上限等 | 不要，重连后再调一样被断 |
+| 4002 | `CloseCode.REJECTED` | 请求被拒：调了不存在的 `System`、无权限、报文非法、发消息超出频率上限等 | 不要，重连后再调一样被断 |
 
 - 4000–4999 都是终态（`hetu_client.is_terminal(code)`）；`ConnectionClosed` 有 `terminal`、`kicked`、`rejected` 三个
   属性可以直接判断。
@@ -190,7 +190,8 @@ async with aiohttp.ClientSession(connector=connector) as http:
   第 101 条连接会一直等到超时（SDK 超时时会在错误消息里点明）。不传 `session` 时每条连接自己建一个。
 - 建连含握手（两边各一次 X25519）和登录，一个核每秒大约建 850–1100 条（同时在建 50 条）。并发建连用
   `asyncio.gather` 加信号量限制同时在建的条数。
-- 服务端对同一 IP 的匿名连接数、收发频率都有上限，超了是 HTTP 429（`ConnectRefused`）或以 4002 断开。SDK 不替你限速。
+- 服务端对同一 IP 的匿名连接数、客户端发消息的频率都有上限，超了是 HTTP 429（`ConnectRefused`）或以 4002 断开；推送
+  超出服务端的发送额度只会变慢，不断开。SDK 不替你限速。
   回环地址不受匿名连接数限制。
 - 客户端每收一帧推送约花 33–43µs CPU，一个核大约能收 2.3～3 万帧/秒（`benchmark/client_sdk_cost_result.md`）。推送
   密集的压测里，客户端收一帧大约是服务端推一帧的两倍贵，机器人用的核数要按服务端 worker 核数的两倍左右准备。

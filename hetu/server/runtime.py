@@ -330,8 +330,8 @@ class WorkerRuntime:
         # 同一 IP 的匿名连接数（MAX_ANONYMOUS_CONNECTION_BY_IP）：适配层升级 WebSocket 之前占名额，登录成功或连接
         # 结束时还。也只在本 worker 的内存里，每次开服新建一个（设计稿 2026-11-29-lazy-connection-row §3.5）
         self.anonymous_connections = AnonymousConnectionLimiter.from_config(config)
-        # 收发频率上限（CLIENT_SEND_LIMITS / SERVER_SEND_LIMITS）建 runtime 时就校验一次，配错直接起不来（不经
-        # hetu start 的启动路径也一样），不会开了服之后每条连接都抛异常。连接照旧每次从配置里读一份新的列表
+        # 接收频率上限与推送额度（CLIENT_SEND_LIMITS / SERVER_SEND_LIMITS）建 runtime 时就校验一次，配错直接起不来
+        # （不经 hetu start 的启动路径也一样），不会开了服之后每条连接都抛异常。连接照旧每次从配置里读一份新的列表
         rate_limits(config, "CLIENT_SEND_LIMITS")
         rate_limits(config, "SERVER_SEND_LIMITS")
         # 周期统计的间隔同上，开服之前校验

@@ -139,20 +139,31 @@ population while staying consistent.
   user's pushes).
 - Every server-initiated disconnect carries a close code, and clients decide
   whether to reconnect from it: `4002 rejected` means the client broke the
-  rules (illegal call, malformed message, send-rate limit — typically a
+  rules (illegal call, malformed message, receive-rate limit — typically a
   client newer than the server), `1011 internal error` means a server-side
   error (backend unreachable, a System raised). Everything in 4000-4999 is
   terminal and the SDK does not reconnect; 1011 and network loss (1006, no
   close frame) reconnect with backoff. The details are only in the server log.
-- **Send-rate limits** (`CLIENT_SEND_LIMITS` / `SERVER_SEND_LIMITS`): each
-  tier `[n, t]` is a token bucket — at most n messages in one burst, then n/t
-  more per second, and every tier must hold; exceeding one disconnects with
-  `4002`. With the template defaults an anonymous connection may burst 10
-  messages and sustain 1 per second, ten times that after login. If your client
-  sends hundreds of messages at once (say, subscribing to hundreds of rows on a
-  scene change), raise the first tier of both settings: every request gets a
-  reply, and replies count toward `SERVER_SEND_LIMITS` (a push carries all of
-  one subscription's changes in a single frame, which counts once).
+- **Send-rate limits** (`CLIENT_SEND_LIMITS` / `SERVER_SEND_LIMITS`):
+  `CLIENT_SEND_LIMITS` limits the messages a client sends. Each tier `[n, t]`
+  is a token bucket — at most n messages in one burst, then n/t more per
+  second, and every tier must hold; exceeding one disconnects with `4002`.
+  With the template defaults an anonymous connection may burst 10 messages and
+  sustain 1 per second, ten times that after login. If your client sends
+  hundreds of messages at once (say, subscribing to hundreds of rows on a scene
+  change), raise the first tier. `SERVER_SEND_LIMITS` has the same format but
+  limits how fast the server pushes subscription changes: each push frame (one
+  subscription's changes merged into one frame) takes a token, and when the
+  budget runs short, pushes stay in the outbox, keep merging and go out once
+  tokens refill, subscriptions taking turns — the connection is slowed down,
+  never closed. Replies and the sync frames of rpcs calls don't count. The
+  template allows a burst of 10 frames and 5 per second, ten times that after
+  login. `throttle` and `outbox` in the periodic stats show how much was held
+  back. When pushes have been backlogged for more than 10 seconds the server
+  logs a warning: an awaited-push call (`CallSystemAwaitPush`) completes only
+  after the backlog has gone out, and the Unity session client's request
+  timeout is 30 seconds by default, after which it reconnects. Games with many
+  fast-changing subscriptions should raise this setting.
 - **Per-IP limit on short connections**: every connection that closes within
   `SHORT_CONNECTION_SECONDS` (default 60) — unless it was closed for a
   shutdown, or the server failed before the connection was set up — uses one

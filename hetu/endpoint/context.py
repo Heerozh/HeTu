@@ -75,7 +75,7 @@ class Context:
     """客户端发消息的频率上限，每项 ``[n, t]`` 是一个令牌桶（见 `configure`）。"""
 
     server_limits: list[list[int]] = field(default_factory=list)
-    """服务端发消息的频率上限，每项 ``[n, t]`` 是一个令牌桶（见 `configure`）。"""
+    """服务端推送订阅变更的速度上限，每项 ``[n, t]`` 是一个令牌桶（见 `configure`）。"""
 
     max_row_sub: int = 0
     """行订阅数量限制。"""
@@ -138,8 +138,10 @@ class Context:
             最多连发 n 条，每秒补回 n/t 条；几项都要满足，空列表表示不限制。
             超了按 flood 攻击断开连接。一般对应配置项 `CLIENT_SEND_LIMITS`。
         server_limits: list[list[int]]
-            服务端向客户端发送消息的频率限制。每项格式同上，超了按订阅攻击
-            断开连接；一般对应配置项 `SERVER_SEND_LIMITS`。
+            服务端向客户端推送订阅变更的速度上限，每项格式同上：每帧推送
+            （同一个订阅的变更合成一帧）用掉一个令牌，回复和 rpcs 的 sync 帧
+            不算。不够了推送就留在待发区里继续合并，等补回来再发，只是降频、
+            不断开连接。一般对应配置项 `SERVER_SEND_LIMITS`。
         max_row_sub: int
             当前连接允许的最大行订阅数量。一般对应配置项
             `MAX_ROW_SUBSCRIPTION`。

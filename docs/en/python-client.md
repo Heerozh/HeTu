@@ -109,7 +109,8 @@ print(gold.data["value"])  # already the value after the purchase
 It waits about one push interval longer than `call_system`, without holding up other calls and pushes on the same
 connection. If the connection closes after the reply arrived it returns successfully (the commit has definitely
 happened); before the reply it raises `ConnectionClosed`. Like subscriptions themselves it is best effort: under heavy
-server load a push can still arrive after it returns.
+server load a push can still arrive after it returns. When pushes are backlogged by the server's push budget
+(`SERVER_SEND_LIMITS`), it returns only after the backlog has gone out.
 
 ## Subscriptions
 
@@ -192,7 +193,7 @@ if hetu_client.is_terminal(code):
 | 1006 | `CloseCode.ABNORMAL` | closed without a close frame (network loss) | yes, with backoff |
 | 1011 | `CloseCode.INTERNAL_ERROR` | internal server error | yes, with backoff |
 | 4001 | `CloseCode.KICKED` | kicked: the same account logged in on another connection | no, reconnecting would kick the other one |
-| 4002 | `CloseCode.REJECTED` | request rejected: unknown `System`, no permission, malformed message, over the rate limits, … | no, the same call gets you closed again |
+| 4002 | `CloseCode.REJECTED` | request rejected: unknown `System`, no permission, malformed message, sending over the rate limit, … | no, the same call gets you closed again |
 
 - All of 4000–4999 are terminal (`hetu_client.is_terminal(code)`); `ConnectionClosed` has `terminal`, `kicked` and
   `rejected` properties for direct checks.
@@ -218,8 +219,9 @@ async with aiohttp.ClientSession(connector=connector) as http:
 - Connecting includes the handshake (one X25519 on each side) and login; one core opens about 850–1100 connections per
   second with 50 in flight. Open connections concurrently with `asyncio.gather` and a semaphore to cap how many are in
   flight.
-- The server caps anonymous connections per IP and message rates; exceeding them gets HTTP 429 (`ConnectRefused`) or a
-  4002 close. The SDK does not rate-limit for you. Loopback addresses are exempt from the anonymous connection cap.
+- The server caps anonymous connections per IP and the rate of messages a client sends; exceeding them gets HTTP 429
+  (`ConnectRefused`) or a 4002 close. Pushes over the server's send budget only slow down, they don't close the
+  connection. The SDK does not rate-limit for you. Loopback addresses are exempt from the anonymous connection cap.
 - The client spends about 33–43 µs of CPU per push frame received, so one core receives roughly 23–30k frames per
   second (`benchmark/client_sdk_cost_result.md`). In push-heavy load tests, receiving a frame costs the client about
   twice what pushing it costs the server, so give the bots about twice as many cores as the server's workers.

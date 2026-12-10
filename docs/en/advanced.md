@@ -516,8 +516,13 @@ What each field is for:
   `ctx.group = "gm"` in the login `System` after `elevate`.
 - **`ctx.client_limits` / `ctx.server_limits`** — receive / send rate
   limits: a list of `[n, t]` tiers, each a token bucket — at most n messages
-  in one burst, then n/t more per second. The engine disconnects with `4002`
-  as soon as any tier runs out. `elevate()` multiplies each n by 10× (both
+  in one burst, then n/t more per second. `client_limits` covers messages
+  from the client: the engine disconnects with `4002` as soon as any tier
+  runs out. `server_limits` covers how fast subscription changes are pushed
+  (one per push frame; replies and the sync frames of rpcs calls are free):
+  when it runs out, pushes wait in the outbox, keep merging and go out once
+  tokens refill — slowed down, never disconnected. `elevate()` multiplies
+  each n by 10× (both
   the burst and the refill rate), so post-login users get the headroom that
   anonymous connections don't. Override per-connection in your own logic if
   you need a custom budget for, say, a bot account (every connection has its
@@ -1439,7 +1444,12 @@ HeTu exposes three specialized loggers that are easy to overlook:
   process), `lag` (event-loop lag `[mean, max]` in ms), `hub`
   (subscription ticks and their wall-clock seconds), `push` / `reply`
   (`[frames, bytes]` of pushes / all other frames sent, bytes after
-  compression and encryption), `pool` (Redis pool waits
+  compression and encryption), `throttle` (pushes held back by the push
+  budget `SERVER_SEND_LIMITS`, `[frames, delay sum, max delay]` in seconds,
+  delay = time taken − time it started waiting), `outbox` (the most rows a
+  single connection's outbox held when taken during the window, including
+  what piled up while the client's network was congested), `pool` (Redis
+  pool waits
   `[count, seconds, max seconds, timeouts]`), `sys` (per `System`
   `[calls, seconds, max seconds, races, failures]`, counting client
   calls, nested calls and future calls; retries belong to the same call)

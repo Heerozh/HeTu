@@ -210,9 +210,9 @@ async def _serve_connection(
         request=conn.request,
         systems=None,  # type: ignore
     )
-    # 收发频率上限（令牌桶，见 ConnectionFloodChecker），建 runtime 时已经校验过。每个连接一份新的列表：elevate
-    # 换档、System 里就地改，都只影响本连接，不会改到配置里那一份。运行中把配置改坏了的话这里抛异常，按服务器
-    # 出错处理（不计入短连接）
+    # 接收频率上限与推送额度（令牌桶，见 ConnectionFloodChecker、PushBudget），建 runtime 时已经校验过。每个连接一份
+    # 新的列表：elevate 换档、System 里就地改，都只影响本连接，不会改到配置里那一份。运行中把配置改坏了的话这里抛
+    # 异常，按服务器出错处理（不计入短连接）
     context.configure(
         client_limits=rate_limits(runtime.config, "CLIENT_SEND_LIMITS"),
         server_limits=rate_limits(runtime.config, "SERVER_SEND_LIMITS"),
