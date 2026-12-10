@@ -105,7 +105,7 @@ CALL_LOCK_RETENTION: !eval [ 30 * 60 ]
 
 # 周期统计（秒，0 为关）：每个 worker 每隔这么久在 logger HeTu.stats 打一行运行统计（📊 [Stats] + JSON）：
 # CPU、事件循环延迟、连接与订阅数、推送帧数、各 System 的调用数 / 耗时 / 冲突、未来调用晚了多久与积压、
-# Redis 连接池排队。各键的含义见 docs 的"重放、慢日志与周期统计"
+# Redis 连接池排队。各键的含义见 docs 进阶篇的"可操作性可见性：重放与慢日志"一节
 STATS_INTERVAL: 0
 
 # 限制未登录客户端发消息的频率，超了按 flood 攻击断开连接（4002）。可以设多档，每档 [n, t] 是一个令牌桶：最多
@@ -122,7 +122,7 @@ CLIENT_SEND_LIMITS:
 # 一个一直在变的行订阅、整表订阅约每秒 10 帧，范围订阅可能更多。默认值：一口气最多 10 帧，长期每秒 5 帧；elevate
 # 同样把 n 乘 10（每秒 50 帧，约够 5 个一直在变的订阅不降频），也可在 System 里改 ctx.server_limits。不写或 [] 为
 # 不限。降频了多少见周期统计的 throttle；推送积压超过 10 秒时记警告：等推送的调用（CallSystemAwaitPush）要等积压
-# 发完才完成，Unity 会话客户端的请求超时默认 30 秒
+# 发完才完成，Unity 会话客户端的请求超时默认 30 秒。以前这一项超了就断开，照抄旧模板四档的配置建议改成下面的值
 SERVER_SEND_LIMITS:
   - [ 10, 2 ]
 # 限制未登录客户端最大允许订阅的行数。每次 HeTuClientSDK.get 算1行；HeTuClientSDK.range 不计入（算1个

@@ -106,7 +106,7 @@ Key points the source enforces but isn't always obvious from a snippet:
   log in again and kick the other device right back.
 - **Rejected.** In release mode, when the client breaks the rules (calls a
   System the server doesn't have, lacks permission, passes the wrong number
-  of arguments, sends a malformed message, exceeds the send-rate limit), the
+  of arguments, sends a malformed message, sends messages over the rate limit), the
   server closes the connection with close code `4002`
   (`HeTuCloseCode.Rejected`) and reason `"rejected"`, without the details
   (see the server log). The usual cause is a client newer than the server.

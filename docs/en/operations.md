@@ -163,7 +163,12 @@ population while staying consistent.
   logs a warning: an awaited-push call (`CallSystemAwaitPush`) completes only
   after the backlog has gone out, and the Unity session client's request
   timeout is 30 seconds by default, after which it reconnects. Games with many
-  fast-changing subscriptions should raise this setting.
+  fast-changing subscriptions should raise this setting. **When upgrading**:
+  this setting used to close the connection when exceeded. A config that copied
+  the old template's four tiers `[[10, 1], [27, 5], [100, 50], [300, 300]]` now
+  sets the push rate: after login it starts at 100, then 54, then 20 frames per
+  second, and after about 4 minutes settles at 10 frames per second, a fifth of
+  the new template. Change it to the new template's `[[10, 2]]`.
 - **Per-IP limit on short connections**: every connection that closes within
   `SHORT_CONNECTION_SECONDS` (default 60) — unless it was closed for a
   shutdown, or the server failed before the connection was set up — uses one

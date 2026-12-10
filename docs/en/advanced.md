@@ -414,7 +414,7 @@ Notes:
   later): pokes that arrive before the connection's subscription takes
   effect are not notified, and this run covers them. Write `on_poke` as an
   idempotent "refresh from current state"; do no one-off work in it.
-- **No frame is sent to the client** and the send rate limit is not
+- **No frame is sent to the client** and the push budget is not
   touched; the return value is discarded. An exception in `on_poke` is only
   logged, the connection stays open. A connection known to be kicked does
   not run it; when a connection closes, an `on_poke` still running is

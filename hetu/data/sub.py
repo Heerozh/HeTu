@@ -2037,7 +2037,7 @@ class SubscriptionBroker:
     The per-connection facade of component subscriptions. The subscriptions themselves are
     processed by the worker-wide `SubscriptionHub`; this object handles permissions, sub
     ids, per-connection duplicates and quotas, and the outbox. The server's send loop drains
-    the outbox directly (`bind_sender_` / `take_updates_`); other callers use `get_updates`.
+    the outbox directly (`bind_sender_` / `take_pushes_`); other callers use `get_updates`.
 
     订阅推送是尽力而为的最终一致：正常负载下约 99% 的情况，客户端会在 1~2 个
     `1/UPDATE_FREQUENCY`（默认 100~200ms）内收到最新数据；Redis 压力过大（副本复制延迟
