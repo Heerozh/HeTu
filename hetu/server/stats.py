@@ -1,7 +1,8 @@
 """
 周期统计的后台任务：每 `STATS_INTERVAL` 秒把本 worker 的运行统计打成一行日志（logger `HeTu.stats`，
 前缀 `📊 [Stats] ` + 紧凑 JSON），各键的含义见设计稿
-docs/superpowers/specs/2026-12-06-periodic-stats-design.md §2.2。
+docs/superpowers/specs/2026-12-06-periodic-stats-design.md §2.2，后来加的 `throttle`、`outbox` 见
+docs/superpowers/specs/2026-12-10-push-throttle-design.md §3.10；用户文档在 advanced 的"可操作性可见性：重放与慢日志"一节。
 
 @author: Heerozh (Zhang Jianhao)
 @copyright: Copyright 2024-2026, Heerozh. All rights reserved.

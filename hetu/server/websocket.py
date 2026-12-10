@@ -48,6 +48,8 @@ PUSH_QUEUE_SIZE = 1024
 PUSH_UPDATES = object()
 # 订阅推送最多被排着的回复压住多久（秒，约一个合批间隔），见 send_loop
 PUSH_MAX_HOLD = 0.1
+# 等推送额度时最少等多久（秒）：浮点误差、定时器略早醒来时算出的等待可能是 0 或极小的数，别空转
+THROTTLE_MIN_WAIT = 0.001
 
 
 class PushQueue(asyncio.Queue[Any]):
@@ -208,9 +210,9 @@ async def _serve_connection(
         request=conn.request,
         systems=None,  # type: ignore
     )
-    # 收发频率上限（令牌桶，见 ConnectionFloodChecker），建 runtime 时已经校验过。每个连接一份新的列表：elevate
-    # 换档、System 里就地改，都只影响本连接，不会改到配置里那一份。运行中把配置改坏了的话这里抛异常，按服务器
-    # 出错处理（不计入短连接）
+    # 接收频率上限与推送额度（令牌桶，见 ConnectionFloodChecker、PushBudget），建 runtime 时已经校验过。每个连接一份
+    # 新的列表：elevate 换档、System 里就地改，都只影响本连接，不会改到配置里那一份。运行中把配置改坏了的话这里抛
+    # 异常，按服务器出错处理（不计入短连接）
     context.configure(
         client_limits=rate_limits(runtime.config, "CLIENT_SEND_LIMITS"),
         server_limits=rate_limits(runtime.config, "SERVER_SEND_LIMITS"),
@@ -380,22 +382,15 @@ async def _serve_connection(
         # 初始化push消息队列
         push_queue = PushQueue(PUSH_QUEUE_SIZE)
 
-        # 初始化发送/接受计数器
+        # 接收频率上限（CLIENT_SEND_LIMITS，超了断开）与推送额度（SERVER_SEND_LIMITS，不够了推送就等着）
         flood_checker = connection.ConnectionFloodChecker()
+        push_budget = connection.PushBudget(context)
 
         def pack(reply) -> bytes:
             # 如果关闭了replay，为了速度不执行下面的字符串序列化
             if replay.isEnabledFor(logging.DEBUG):
                 replay.debug(">>> " + str(reply))
             return msg_pipe.encode(pipe_ctx, reply)
-
-        def flooded() -> bool:
-            """记一次发送，到了发送上限就断开"""
-            flood_checker.sent()
-            if flood_checker.send_limit_reached(context, "Coroutines(Websocket.push)"):
-                close_connection(conn, connection.CLOSE_REJECTED)
-                return True
-            return False
 
         # 订阅推送不另开协程：hub 交到门面的待发区时，发送循环空闲就塞 PUSH_UPDATES 叫醒它，由它
         # 直接取走发送。队列满时不塞：那时发送循环不会等在 get() 上，发完队列会回来取待发区
@@ -421,7 +416,7 @@ async def _serve_connection(
             name=f"client_handler:{conn_id}",
         )
         send_task = runtime.tasks.spawn(
-            _send_side(conn, broker, push_queue, pack, flooded),
+            _send_side(conn, broker, push_queue, pack, push_budget),
             name=f"ws_send:{conn_id}",
         )
 
@@ -503,11 +498,11 @@ async def _send_side(
     broker: SubscriptionBroker,
     push_queue: PushQueue,
     pack: Callable[[Any], bytes],
-    flooded: Callable[[], bool],
+    budget: connection.PushBudget,
 ) -> None:
     """连接的发送协程：跑 send_loop，兜住它的异常。返回时连接已在断开"""
     try:
-        await send_loop(conn, broker, push_queue, pack, flooded)
+        await send_loop(conn, broker, push_queue, pack, budget)
     except ConnectionClosed:
         pass  # 对端已断开，或接收协程那边已经 fail 了连接
     except Exception as e:
@@ -525,7 +520,7 @@ async def send_loop(
     broker: SubscriptionBroker,
     push_queue: PushQueue,
     pack: Callable[[Any], bytes],
-    flooded: Callable[[], bool],
+    budget: connection.PushBudget,
 ) -> None:
     """
     连接的发送循环：按顺序发 push_queue 里的回复（RPC 回复、订阅回复的占位），
@@ -535,21 +530,34 @@ async def send_loop(
     回复优先，但推送不能一直等队列空：客户端连着发 RPC、链路又慢时队列可能一直不空。推送被排着的回复
     压住超过 PUSH_MAX_HOLD 秒，而队列里一个订阅回复的占位都没有（登记过的订阅的回复都已发出）时，
     先插一轮推送。在等占位的期间不插：那个占位是哪个订阅的还不知道。
-    等推送的调用（rpcs）的 ["sync", id] 随推送一起取、排在推送后面发（门面的 take_synced_，设计稿
-    2026-10-10-rpcs-sync §4.5），先后规则与推送相同。
-    pack 把一条回复 / 推送编成要发的帧；flooded 记一次发送，到了发送上限就断开连接、返回真（sync 帧
-    不记，见下）。
-    返回时连接已在断开：收到 PUSH_CLOSE（接收协程已经 fail 了连接）、发送超限、订阅初始化失败、关服
-    排空（收到 PUSH_DRAINED，发完排在前面的回复和待发区的推送之后以 1001 断开）。连接已断开时 send
-    抛出的 ConnectionClosed 不接，交给调用方
+    推送按发送额度发（budget，SERVER_SEND_LIMITS，设计稿 2026-12-10-push-throttle §3.6）：每帧推送用掉一个
+    令牌，额度不够时按开始等的先后只取一部分，剩下的留在待发区继续合并，订阅之间轮流；一帧的额度都没有时
+    等到补回来，等的是 push_queue，回复照常随到随发。回复和 sync 不计额度，发送这一侧不再因为超限断开。
+    等推送的调用（rpcs）的 ["sync", id] 随推送一起取、排在它等的推送后面发（门面的 take_synced_，设计稿
+    2026-10-10-rpcs-sync §4.5、2026-12-10-push-throttle §3.5），推送被延后时它跟着延后。
+    pack 把一条回复 / 推送编成要发的帧。
+    返回时连接已在断开：收到 PUSH_CLOSE（接收协程已经 fail 了连接）、订阅初始化失败、关服排空（收到
+    PUSH_DRAINED，发完排在前面的回复和待发区的推送之后以 1001 断开）。连接已断开时 send 抛出的
+    ConnectionClosed 不接，交给调用方
     """
     loop = asyncio.get_running_loop()
-    # 推送开始被排着的回复压住的时刻；待发区空了、或推送发出去了就清掉
+    # 能发的推送 / sync 开始被排着的回复压住的时刻；没有能发的、或发出去了就清掉
     held_since: float | None = None
+    # 推送正因额度不够在等：之后取走发出的推送计入"因额度延后"的统计（设计稿 2026-12-10-push-throttle §3.10）
+    throttling = False
     while True:
+        pushes_waiting = broker.has_updates_()
+        allowance = budget.allowance() if pushes_waiting else 0.0
+        if not pushes_waiting:
+            throttling = False
+        elif allowance < 1:
+            # 有推送、一帧的额度都没有：在限速。不管队列里有没有回复排着，客户端一直发 RPC 时发送循环进不了下面等额度
+            # 的分支，在那里才置的话，这期间延后的推送就漏记了
+            throttling = True
+        ready = (pushes_waiting and allowance >= 1) or broker.has_synced_()
         drain = push_queue.empty()
         if not drain:
-            if not (broker.has_updates_() or broker.has_synced_()):
+            if not ready:
                 held_since = None
             elif held_since is None:
                 held_since = loop.time()
@@ -558,31 +566,48 @@ async def send_loop(
                 and loop.time() - held_since >= PUSH_MAX_HOLD
             ):
                 drain = True
-        if drain:
+        if drain and ready:
             held_since = None
-            # 同一个同步段里先取待发区、再取 sync：栅栏在它那个 tick 交付之后才触发，应排在 sync 前面的
-            # 推送要么已经发出，要么就在这次取走的待发区里
-            updates = broker.take_updates_()
+            # 同一个同步段里先取推送、再取 sync：取到的 sync 所等的推送，要么之前已经发出，要么就在这一轮里
+            pushes = broker.take_pushes_(allowance)
             synced = broker.take_synced_()
-            if updates or synced:
-                for sub_id, data in updates.items():
-                    frame = pack(["updt", sub_id, data])
-                    STATS.pushed(len(frame))
-                    await conn.send(frame)
-                    if flooded():
-                        return
-                # sync 不计入发送频率上限：它和客户端的 rpcs 请求一一对应，客户端那一侧已经限过频。
-                # 计入的话一次 rpcs 要发 rsp + sync 两帧，按默认配置（两边上限相同）服务端先超限
-                for sync_id in synced:
-                    frame = pack(["sync", sync_id])
-                    STATS.replied(len(frame))
-                    await conn.send(frame)
-                continue
+            budget.spend(len(pushes))
+            delayed = throttling
+            # 额度用完了还有剩下的：它们在等额度
+            throttling = broker.has_updates_()
+            now = time.monotonic()
+            for sub_id, data, since in pushes:
+                frame = pack(["updt", sub_id, data])
+                STATS.pushed(len(frame))
+                if delayed:
+                    STATS.throttled(now - since)
+                await conn.send(frame)
+            # sync 不计入发送额度：它和客户端的 rpcs 请求一一对应，客户端那一侧已经限过频
+            for sync_id in synced:
+                frame = pack(["sync", sync_id])
+                STATS.replied(len(frame))
+                await conn.send(frame)
+            continue
         if push_queue.empty():
-            # 空闲等着：这期间交来的推送不算卡住，hub 会塞 PUSH_UPDATES 叫醒这里
-            broker.idle_(True)
+            timeout = None
+            if pushes_waiting:
+                # 有推送、一帧的额度都没有（够的话上面已经取走了）：等到补回一个，等的期间回复照常随到随发
+                timeout = max(budget.wait(), THROTTLE_MIN_WAIT)
+                subs, rows, since = broker.backlog_()
+                if since is not None:
+                    budget.backlogged(time.monotonic() - since, subs, rows)
+            # 空闲等着：这期间交来的推送不算卡住，hub 会塞 PUSH_UPDATES 叫醒这里；在等额度时不叫，到点自己醒
+            broker.idle_(True, throttled=timeout is not None)
             try:
-                reply = await push_queue.get()
+                if timeout is None:
+                    reply = await push_queue.get()
+                else:
+                    try:
+                        # 超时取消 get 时元素还留在队列里，不会丢
+                        async with asyncio.timeout(timeout):
+                            reply = await push_queue.get()
+                    except TimeoutError:
+                        continue
             finally:
                 broker.idle_(False)
         else:
@@ -612,26 +637,25 @@ async def send_loop(
                 return
             finally:
                 broker.idle_(False)
+        # 回复不计入发送额度：它和客户端的请求一一对应，已由接收频率上限限过（设计稿 2026-12-10-push-throttle
+        # §3.1）
         frame = pack(reply)
         STATS.replied(len(frame))
         await conn.send(frame)
-        if flooded():
-            return
 
 
 async def _send_pending_pushes(
     conn: WsConnection, broker: SubscriptionBroker, pack: Callable[[Any], bytes]
 ) -> None:
     """
-    关服排空：排在前面的回复都发完了，把待发区里的推送、sync 也发掉再断开。不计发送频率上限：是服务端
-    要关，超限断开的话客户端收到的是 4002（别重连）而不是 1001。之后才交来的推送不等了，客户端重连、
-    重新订阅时会拿到最新的数据
+    关服排空：排在前面的回复都发完了，把待发区里的推送、sync 都发掉再断开，不看发送额度：是服务端要关，
+    这是关之前的最后一批。之后才交来的推送不等了，客户端重连、重新订阅时会拿到最新的数据
     """
     # 同 send_loop，在同一个同步段里取待发区和 sync：发推送的时候 hub 又交来的 tick，它的推送不发，它的
     # sync 也不能发（客户端会以为那次调用引起的推送都到了）
-    updates = broker.take_updates_()
+    pushes = broker.take_pushes_()
     synced = broker.take_synced_()
-    for sub_id, data in updates.items():
+    for sub_id, data, _since in pushes:
         frame = pack(["updt", sub_id, data])
         STATS.pushed(len(frame))
         await conn.send(frame)

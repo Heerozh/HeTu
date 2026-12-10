@@ -1272,23 +1272,18 @@ async def test_global_endpoint_callable(mod_test_app, tbl_mgr, new_ctx):
         EndpointDefines()._global_endpoint_map.pop("ep_global_echo", None)
 
 
-# ============ 收发频率上限（CLIENT_SEND_LIMITS / SERVER_SEND_LIMITS） ============
+# ============ 接收频率上限（CLIENT_SEND_LIMITS） ============
 # 每档 [n, t] 是一个令牌桶：最多连发 n 条、每秒补回 n/t 条，算法本身见 test_flood_limits.py。这里测接线：档位
-# 现读 ctx 上的、收发两边各算各的、超限记警告
+# 现读 ctx 上的、超限记警告。发送那一侧（SERVER_SEND_LIMITS）不断开，是推送额度，见下面的 PushBudget
 
 
-def _flood_checker(client_limits=(), server_limits=()):
+def _flood_checker(client_limits=()):
     """造一个用假时钟（t=1000 起）的 FloodChecker 和配了档位的 ctx；返回改时钟的函数"""
     from fixtures.contexts import make_ctx
 
     clock = [1000.0]
     ctx = make_ctx()
-    ctx.configure(
-        [list(tier) for tier in client_limits],
-        [list(tier) for tier in server_limits],
-        0,
-        0,
-    )
+    ctx.configure([list(tier) for tier in client_limits], [], 0, 0)
 
     def set_time(t):
         clock[0] = t
@@ -1308,33 +1303,16 @@ def _recv_until_flood(checker, ctx, n_max=100_000) -> int:
 TEMPLATE_LIMITS = [[10, 1], [27, 5], [100, 50], [300, 300]]
 
 
-def test_send_limit_not_reached():
-    """每个桶都还有令牌：不断开"""
-    checker, ctx, set_time = _flood_checker(server_limits=[[10, 1], [30, 5]])
-    checker.sent(10)
-    assert checker.send_limit_reached(ctx, "test") is False
-    # 1 秒后第一档补满 10 个，第二档补回 6 个、还剩 26 个
-    set_time(1001)
-    checker.sent(10)
-    assert checker.send_limit_reached(ctx, "test") is False
-
-
-def test_send_limit_reached_in_any_tier(caplog):
-    """任何一档透支就判为订阅攻击，并记警告"""
-    checker, ctx, set_time = _flood_checker(server_limits=[[10, 1], [30, 5]])
-    checker.sent(11)
-    assert checker.send_limit_reached(ctx, "Websocket.push") is True
-    assert "可能是订阅攻击" in caplog.text and "Websocket.push" in caplog.text
-
-    # 每秒发 10 条：第一档每秒都补满，第二档每秒只补回 6 个，净亏 4 个，第 7 秒透支
-    checker, ctx, set_time = _flood_checker(server_limits=[[10, 1], [30, 5]])
+def test_recv_limit_reached_in_any_tier():
+    """任何一档透支就判为超限：每秒收 10 条，第一档每秒都补满，第二档每秒只补回 6 个，净亏 4 个，第 7 秒透支"""
+    checker, ctx, set_time = _flood_checker(client_limits=[[10, 1], [30, 5]])
     for sec in range(6):
         set_time(1000 + sec)
-        checker.sent(10)
-        assert checker.send_limit_reached(ctx, "test") is False
+        checker.received(10)
+        assert checker.recv_limit_reached(ctx, "test") is False
     set_time(1006)
-    checker.sent(10)
-    assert checker.send_limit_reached(ctx, "test") is True
+    checker.received(10)
+    assert checker.recv_limit_reached(ctx, "test") is True
 
 
 def test_recv_limit_reached_logs_flood(caplog):
@@ -1357,15 +1335,11 @@ def test_quiet_connection_cannot_burst_past_first_tier():
 
 def test_long_run_rate_under_slowest_refill_is_fine():
     """模板四档下每秒 1 条：一直这样发不超限"""
-    checker, ctx, set_time = _flood_checker(
-        client_limits=TEMPLATE_LIMITS, server_limits=TEMPLATE_LIMITS
-    )
+    checker, ctx, set_time = _flood_checker(client_limits=TEMPLATE_LIMITS)
     for sec in range(1000):
         set_time(1000 + sec)
         checker.received()
-        checker.sent()
         assert checker.recv_limit_reached(ctx, "test") is False
-        assert checker.send_limit_reached(ctx, "test") is False
 
 
 def test_scaled_limits_after_login_keep_what_was_used():
@@ -1390,22 +1364,127 @@ def test_malformed_limits_set_by_a_system_do_not_raise():
         assert checker.recv_limit_reached(ctx, "test") is False
 
 
-def test_recv_and_send_are_counted_separately():
-    checker, ctx, _set_time = _flood_checker(
-        client_limits=[[10, 1]], server_limits=[[10, 1]]
-    )
-    checker.received(10)
-    assert checker.recv_limit_reached(ctx, "test") is False
-    checker.sent(10)
-    assert checker.send_limit_reached(ctx, "test") is False
-    checker.received()
-    assert checker.recv_limit_reached(ctx, "test") is True
-
-
 def test_limits_disabled_without_tiers():
-    """没配 CLIENT_SEND_LIMITS / SERVER_SEND_LIMITS 时不限"""
+    """没配 CLIENT_SEND_LIMITS 时不限"""
     checker, ctx, _set_time = _flood_checker()
     checker.received(1_000_000)
-    checker.sent(1_000_000)
     assert checker.recv_limit_reached(ctx, "test") is False
-    assert checker.send_limit_reached(ctx, "test") is False
+
+
+# ============ 推送额度（SERVER_SEND_LIMITS，设计稿 2026-12-10-push-throttle §3.3） ============
+# 额度不够时推送只是等着（发送循环），不断开：这里测额度本身的接线，等的行为见 test_websocket.py / test_ws_serve.py
+
+
+def _push_budget(server_limits=(), *, clock=None, warnings=None):
+    """
+    造一个用假时钟（t=1000 起）的 PushBudget 和配了档位的 ctx；返回改时钟的函数。积压告警的 worker 级限频默认用
+    自己的一份（同一个假时钟），几个额度要共用时传进来
+    """
+    from fixtures.contexts import make_ctx
+
+    clock = [1000.0] if clock is None else clock
+    ctx = make_ctx()
+    ctx.configure([], [list(tier) for tier in server_limits], 0, 0)
+
+    def now() -> float:
+        return clock[0]
+
+    def set_time(t):
+        clock[0] = t
+
+    if warnings is None:
+        warnings = connection.BacklogWarnings(clock=now)
+    return connection.PushBudget(ctx, clock=now, warnings=warnings), ctx, set_time
+
+
+def test_push_budget_reads_server_limits():
+    """推送额度按 ctx.server_limits 现读：每帧推送扣一个，用光了算出还要等多久"""
+    budget, _ctx, set_time = _push_budget([[10, 1], [30, 5]])
+    assert budget.allowance() == 10
+    budget.spend(10)
+    assert budget.allowance() == 0
+    assert budget.wait() == pytest.approx(0.1)
+    # 1 秒后第一档补满 10 个，第二档补回 6 个、还剩 26 个
+    set_time(1001)
+    assert budget.allowance() == 10
+    assert budget.wait() == 0
+
+
+def test_push_budget_unlimited_without_tiers():
+    """不写或 [] 为不限"""
+    budget, _ctx, _set_time = _push_budget()
+    assert budget.allowance() == float("inf")
+    budget.spend(1_000_000)
+    assert budget.allowance() == float("inf")
+    assert budget.wait() == 0
+
+
+def test_push_budget_without_tiers_logs_nothing(caplog):
+    """
+    System 把 ctx.server_limits 设成 None：按不限，不记"档位格式不对"的错误，同接收那一侧（以前发送那一侧也是这样）
+    """
+    budget, ctx, _set_time = _push_budget([[10, 1]])
+    budget.spend(10)
+    ctx.server_limits = None  # type: ignore[assignment]
+    assert budget.allowance() == float("inf")
+    assert budget.wait() == 0
+    budget.spend(5)
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+def test_push_budget_scaled_limits_after_login_keep_what_was_used():
+    """elevate 把每档的 n 乘 10：登录前用掉的照记"""
+    budget, ctx, _set_time = _push_budget([[10, 1]])
+    budget.spend(4)
+    ctx.server_limits = [[n * 10, t] for n, t in ctx.server_limits]
+    assert budget.allowance() == 96
+
+
+def test_push_budget_warns_about_long_backlog(caplog):
+    """
+    推送因额度积压 10 秒以上记警告（带连接身份，提到 SERVER_SEND_LIMITS 和等推送的调用），同一个连接 60 秒内只记
+    一条
+    """
+    budget, ctx, set_time = _push_budget([[10, 1]])
+
+    def warnings() -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    budget.backlogged(9.9, 3, 12)
+    assert warnings() == []
+    budget.backlogged(10.0, 3, 12)
+    assert len(warnings()) == 1
+    assert "SERVER_SEND_LIMITS" in warnings()[0]
+    assert "rpcs" in warnings()[0]
+    assert str(ctx) in warnings()[0]
+    set_time(1059)
+    budget.backlogged(30.0, 3, 12)
+    assert len(warnings()) == 1
+    set_time(1060)
+    budget.backlogged(30.0, 3, 12)
+    assert len(warnings()) == 2
+
+
+def test_backlog_warnings_are_limited_per_worker(caplog):
+    """
+    配置偏低时可能有很多连接同时积压：整个 worker 每 60 秒最多记一条，期间别的连接只计数，下一条带上个数
+    """
+    clock = [1000.0]
+    warnings = connection.BacklogWarnings(clock=lambda: clock[0])
+    budgets = [
+        _push_budget([[10, 1]], clock=clock, warnings=warnings)[0] for _ in range(3)
+    ]
+
+    def warned() -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    for budget in budgets:
+        budget.backlogged(12.0, 1, 1)
+    assert len(warned()) == 1
+    assert "另有" not in warned()[0]
+    clock[0] = 1059
+    budgets[1].backlogged(20.0, 2, 5)  # 这个连接上一次报在 60 秒之内：不算
+    clock[0] = 1060
+    budgets[1].backlogged(20.0, 2, 5)
+    assert len(warned()) == 2
+    assert "另有 2 个连接" in warned()[1]

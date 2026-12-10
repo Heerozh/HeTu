@@ -106,7 +106,7 @@ Key points the source enforces but isn't always obvious from a snippet:
   log in again and kick the other device right back.
 - **Rejected.** In release mode, when the client breaks the rules (calls a
   System the server doesn't have, lacks permission, passes the wrong number
-  of arguments, sends a malformed message, exceeds the send-rate limit), the
+  of arguments, sends a malformed message, sends messages over the rate limit), the
   server closes the connection with close code `4002`
   (`HeTuCloseCode.Rejected`) and reason `"rejected"`, without the details
   (see the server log). The usual cause is a client newer than the server.
@@ -165,7 +165,10 @@ buyButton.interactable = gold.Data.value >= price;
 `CallSystem` and doesn't hold up other calls or pushes on the same connection;
 keep high-frequency calls such as movement on `CallSystem`. Like subscriptions
 themselves it is best-effort: when the server is overloaded, a push can still
-arrive after it returns. `HeTuSessionClient` and the headless
+arrive after it returns. When pushes are backlogged by the server's push
+budget (`SERVER_SEND_LIMITS`), it returns only after the backlog has gone out;
+`HeTuSessionClient`'s request timeout (30 seconds by default) covers that wait
+too and reconnects when it expires. `HeTuSessionClient` and the headless
 `HeadlessHeTuClient` have the same method; if the connection drops after the
 server's reply arrived but before the pushes did, it returns successfully (the
 commit definitely happened, and subscriptions are restored on reconnect).

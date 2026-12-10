@@ -27,6 +27,10 @@ def test_stats_drain_takes_window_and_resets():
     s.future_late("b", 1.0)
     s.pushed(10)
     s.replied(5)
+    s.throttled(0.5)
+    s.throttled(2.0)
+    s.outbox_rows(30)
+    s.outbox_rows(12)
     s.hub_tick(0.01)
     s.pool_wait(0.2)
     s.pool_wait(5.0, timeout=True)
@@ -34,6 +38,8 @@ def test_stats_drain_takes_window_and_resets():
         "hub": [1, 0.01],
         "push": [1, 10],
         "reply": [1, 5],
+        "throttle": [2, 2.5, 2.0],
+        "outbox": 30,
         "pool": [2, 5.2, 5.0, 1],
         "sys": {"a": [2, 1.75, 1.25, 2, 1]},
         "future": {"b": [2, 4.0, 3.0]},
@@ -42,6 +48,8 @@ def test_stats_drain_takes_window_and_resets():
         "hub": [0, 0.0],
         "push": [0, 0],
         "reply": [0, 0],
+        "throttle": [0, 0.0, 0.0],
+        "outbox": 0,
         "pool": [0, 0.0, 0.0, 0],
         "sys": {},
         "future": {},

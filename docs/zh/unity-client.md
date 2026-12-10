@@ -84,7 +84,7 @@ public class NetBootstrap : MonoBehaviour
   `HeTuClient.Instance.LastCloseCode == HeTuCloseCode.Kicked`，提示玩家"账号已在别处登录"，
   并且不要自动重连 — 重连会重新登录，反过来把对方顶掉。
 - **请求被拒。** release 模式下客户端越界（调了服务器上不存在的 System、无权限、参数数量不对、
-  报文非法、超出收发频率上限）时，服务器发 close 码 `4002`（`HeTuCloseCode.Rejected`）、原因
+  报文非法、发消息超出频率上限）时，服务器发 close 码 `4002`（`HeTuCloseCode.Rejected`）、原因
   `"rejected"` 再断开，不回具体原因（看服务器日志）。最常见的是客户端比服务器新。同样不要自动
   重连 — 重连后再调一样会被断开，变成周期性掉线。4000-4999 段都是这类终态码
   （`HeTuCloseCode.IsTerminal(code)`），`HeTuSessionClient` 遇到都直接进入 `Faulted`（被顶号之外的
@@ -126,7 +126,9 @@ buyButton.interactable = gold.Data.value >= price;
 ```
 
 `CallSystemAwaitPush` 比 `CallSystem` 约多等一个合批间隔，期间不耽误同一连接上别的调用和推送；移动这类
-高频调用仍用 `CallSystem`。它和订阅本身一样是尽力而为：服务端负载过高时，推送仍可能晚于它返回。
+高频调用仍用 `CallSystem`。它和订阅本身一样是尽力而为：服务端负载过高时，推送仍可能晚于它返回。推送因服务端的
+发送额度（`SERVER_SEND_LIMITS`）积压时，它要等积压发完才返回；`HeTuSessionClient` 的请求超时（默认 30 秒）也算这段
+等待，超时会断线重连。
 `HeTuSessionClient` 和 headless 的 `HeadlessHeTuClient` 也有同名方法；已经收到服务端回复、还在等推送时
 断线的，按成功返回（提交确定已经发生，重连后订阅会恢复）。
 

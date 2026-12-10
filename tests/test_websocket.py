@@ -3,7 +3,9 @@ import contextlib
 import gc
 import itertools
 import logging
+import math
 import os
+import time
 import warnings
 from collections.abc import Iterable
 from typing import Any, Callable, cast
@@ -1052,28 +1054,119 @@ class _FakeSendWs:
 
 
 class _FakeOutbox:
-    """send_loop 用的门面替身：待发区就是个 dict，旁边排着要发的 sync_id"""
+    """
+    send_loop 用的门面替身：待发区是个按先后排的 dict（put 合并不改位置，取走的再 put 排到最后），旁边排着 sync。
+    sync 记着交来时待发区进过几条（水位），水位之前进来的都取走了才可发，同门面（设计稿 2026-12-10-push-throttle
+    §3.5）。开始等的时刻默认按 put 时的 time.monotonic() 记；idle_ 的调用都记下来
+    """
 
     def __init__(self, outbox: dict[str, dict], synced: Iterable[int] = ()):
-        self.outbox = dict(outbox)
-        self.synced = list(synced)
+        self.outbox: dict[str, dict] = {}
+        self._meta: dict[str, tuple[int, float]] = {}
+        self._seq = 0
+        self.synced: list[tuple[int, int]] = []
+        self.idle_calls: list[tuple[bool, bool]] = []
+        for sub_id, rows in outbox.items():
+            self.put(sub_id, rows)
+        for sync_id in synced:
+            self.sync(sync_id)
+
+    def put(self, sub_id: str, rows: dict, since: float | None = None) -> None:
+        if sub_id in self.outbox:
+            self.outbox[sub_id].update(rows)
+            return
+        self._seq += 1
+        self.outbox[sub_id] = dict(rows)
+        self._meta[sub_id] = (self._seq, time.monotonic() if since is None else since)
+
+    def sync(self, sync_id: int) -> None:
+        self.synced.append((sync_id, self._seq))
+
+    def _first_seq(self) -> float:
+        return next(iter(self._meta.values()))[0] if self._meta else math.inf
 
     def has_updates_(self) -> bool:
         return bool(self.outbox)
 
-    def take_updates_(self) -> dict[str, dict]:
-        updates, self.outbox = self.outbox, {}
-        return updates
+    def take_pushes_(self, limit: float = math.inf) -> list[tuple[str, dict, float]]:
+        taken = []
+        for sub_id in list(self.outbox)[: int(min(limit, len(self.outbox)))]:
+            taken.append((sub_id, self.outbox.pop(sub_id), self._meta.pop(sub_id)[1]))
+        return taken
 
     def has_synced_(self) -> bool:
-        return bool(self.synced)
+        return bool(self.synced) and self.synced[0][1] < self._first_seq()
 
     def take_synced_(self) -> list[int]:
-        synced, self.synced = self.synced, []
-        return synced
+        first = self._first_seq()
+        ready = [sync_id for sync_id, mark in self.synced if mark < first]
+        del self.synced[: len(ready)]
+        return ready
 
-    def idle_(self, idle: bool) -> None:
-        pass
+    def backlog_(self) -> tuple[int, int, float | None]:
+        if not self.outbox:
+            return 0, 0, None
+        rows = sum(len(rows) for rows in self.outbox.values())
+        return len(self.outbox), rows, next(iter(self._meta.values()))[1]
+
+    def idle_(self, idle: bool, throttled: bool = False) -> None:
+        self.idle_calls.append((idle, throttled))
+
+
+class _FakeBudget:
+    """
+    send_loop 用的推送额度替身：令牌数由测试给（tokens），不会自己补回；没有令牌时让发送循环每 WAIT 秒醒来看一次。
+    记下用掉了几个、积压告警收到的参数
+    """
+
+    WAIT = 0.02
+
+    def __init__(self, tokens: float = math.inf):
+        self.tokens = tokens
+        self.spent = 0
+        self.backlogs: list[tuple[float, int, int]] = []
+
+    def allowance(self) -> float:
+        return (
+            self.tokens if self.tokens == math.inf else float(math.floor(self.tokens))
+        )
+
+    def wait(self) -> float:
+        return 0.0 if self.tokens >= 1 else self.WAIT
+
+    def spend(self, count: int) -> None:
+        self.tokens -= count
+        self.spent += count
+
+    def backlogged(self, waited: float, subs: int, rows: int) -> None:
+        self.backlogs.append((waited, subs, rows))
+
+
+def _start_send_loop(
+    ws: _FakeSendWs, outbox: _FakeOutbox, queue, budget: Any = None
+) -> asyncio.Task:
+    from hetu.server.websocket import send_loop
+
+    return asyncio.create_task(
+        send_loop(
+            cast(Any, ws),
+            cast(Any, outbox),
+            queue,
+            pack=lambda reply: reply,
+            budget=cast(Any, _FakeBudget() if budget is None else budget),
+        )
+    )
+
+
+async def _stop(task: asyncio.Task) -> None:
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+async def _until(predicate, timeout: float = 2) -> None:
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.005)
 
 
 async def _run_send_loop(
@@ -1081,33 +1174,20 @@ async def _run_send_loop(
     outbox: _FakeOutbox,
     queue,
     until,
-    flooded: Callable[[], bool] = lambda: False,
+    budget: Any = None,
 ) -> None:
     """跑 send_loop 直到 until(发出的帧) 为真（最多 2 秒），之后停掉它"""
-    from hetu.server.websocket import send_loop
-
-    task = asyncio.create_task(
-        send_loop(
-            cast(Any, ws),
-            cast(Any, outbox),
-            queue,
-            pack=lambda reply: reply,
-            flooded=flooded,
-        )
-    )
+    task = _start_send_loop(ws, outbox, queue, budget)
     try:
-        async with asyncio.timeout(2):
-            while not until(ws.frames):
-                await asyncio.sleep(0.005)
+        await _until(lambda: until(ws.frames))
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        await _stop(task)
 
 
 async def test_send_loop_drained_flushes_pushes_then_goes_away(monkeypatch):
     """
     关服排空：取到 PUSH_DRAINED 时排在前面的回复都已发出，再把待发区的推送、sync 发掉，然后以 1001
-    断开。这几帧不计发送频率上限（超限断开的话客户端收到的是 4002，别重连）
+    断开。不看发送额度：是服务端要关，这是最后一批
     """
     from hetu.server.receiver import PUSH_DRAINED
     from hetu.server.websocket import PushQueue, send_loop
@@ -1116,15 +1196,13 @@ async def test_send_loop_drained_flushes_pushes_then_goes_away(monkeypatch):
     monkeypatch.setattr(websocket_server, "PUSH_MAX_HOLD", 60)
 
     ws = _FakeSendWs()
-    outbox = _FakeOutbox({"sub_1": {"1": {"v": 1}}}, synced=[7])
+    outbox = _FakeOutbox(
+        {"sub_1": {"1": {"v": 1}}, "sub_2": {"2": {"v": 2}}}, synced=[7]
+    )
     queue = PushQueue(8)
     queue.put_nowait(["rsp", "ok"])
     queue.put_nowait(PUSH_DRAINED)
-    counted: list[int] = []
-
-    def flooded() -> bool:
-        counted.append(1)
-        return False
+    budget = _FakeBudget(tokens=0)
 
     await asyncio.wait_for(
         send_loop(
@@ -1132,14 +1210,19 @@ async def test_send_loop_drained_flushes_pushes_then_goes_away(monkeypatch):
             cast(Any, outbox),
             queue,
             pack=lambda reply: reply,
-            flooded=flooded,
+            budget=cast(Any, budget),
         ),
         2,
     )
     # 待发区在回复之前就有推送：回复优先，推送排在后面（同 test_send_loop_* 的规则）
-    assert ws.frames == [["rsp", "ok"], ["updt", "sub_1", {"1": {"v": 1}}], ["sync", 7]]
+    assert ws.frames == [
+        ["rsp", "ok"],
+        ["updt", "sub_1", {"1": {"v": 1}}],
+        ["updt", "sub_2", {"2": {"v": 2}}],
+        ["sync", 7],
+    ]
     assert ws.failed == [(connection.CLOSE_GOING_AWAY, "")]
-    assert counted == [1]
+    assert budget.spent == 0
 
 
 async def test_send_loop_counts_frames_in_stats(monkeypatch):
@@ -1163,7 +1246,7 @@ async def test_send_loop_counts_frames_in_stats(monkeypatch):
             cast(Any, outbox),
             queue,
             pack=lambda reply: json.dumps(reply).encode(),
-            flooded=lambda: False,
+            budget=cast(Any, _FakeBudget()),
         ),
         2,
     )
@@ -1184,8 +1267,8 @@ async def test_send_loop_drained_takes_pushes_and_syncs_together():
 
     def new_tick(frame):
         if frame == ["updt", "sub_1", {"1": {"v": 1}}]:
-            outbox.outbox["sub_1"] = {"1": {"v": 2}}
-            outbox.synced.append(8)
+            outbox.put("sub_1", {"1": {"v": 2}})
+            outbox.sync(8)
 
     ws = _FakeSendWs(on_send=new_tick)
     queue = PushQueue(8)
@@ -1196,7 +1279,7 @@ async def test_send_loop_drained_takes_pushes_and_syncs_together():
             cast(Any, outbox),
             queue,
             pack=lambda reply: reply,
-            flooded=lambda: False,
+            budget=cast(Any, _FakeBudget()),
         ),
         2,
     )
@@ -1293,7 +1376,7 @@ async def test_send_loop_wakes_for_sync_alone():
     ws = _FakeSendWs()
 
     def fence_fired() -> None:
-        outbox.synced.append(9)
+        outbox.sync(9)
         queue.put_nowait(PUSH_UPDATES)  # 门面交来 sync 时叫醒空闲的发送循环
 
     asyncio.get_running_loop().call_later(0.05, fence_fired)
@@ -1321,31 +1404,26 @@ async def test_send_loop_never_sends_sync_ahead_of_a_queued_sub_reply():
     assert [f[0] for f in ws.frames] == ["rsp"] * 10 + ["sub", "updt", "sync"]
 
 
-async def test_send_loop_sync_frames_do_not_count_toward_send_limit():
+async def test_send_loop_replies_and_syncs_do_not_spend_budget():
     """
-    sync 帧不计入服务端发送频率上限：它和客户端的 rpcs 请求一一对应，客户端那一侧已经限过频。计入的话
-    一次 rpcs 要发 rsp + sync 两帧，按默认配置（服务端与客户端的上限相同）客户端没超限、服务端先超了
+    只有推送用发送额度（SERVER_SEND_LIMITS）：回复、sync 都和客户端的请求一一对应，客户端那一侧已经限过频
+    （设计稿 2026-12-10-push-throttle §3.1）
     """
     from hetu.server.websocket import PushQueue
 
     queue = PushQueue(1024)
     queue.put_nowait(["rsp", "ok"])
-    counted: list[int] = []
-
-    def flooded() -> bool:
-        counted.append(1)
-        return False
-
+    budget = _FakeBudget()
     ws = _FakeSendWs()
     await _run_send_loop(
         ws,
         _FakeOutbox({"S": {1: {"v": 1}}}, synced=[7, 8]),
         queue,
         lambda frames: ["sync", 8] in frames,
-        flooded=flooded,
+        budget=budget,
     )
     assert [f[0] for f in ws.frames] == ["rsp", "updt", "sync", "sync"]
-    assert len(counted) == 2, "只有 rsp 和 updt 计入发送次数"
+    assert budget.spent == 1, "只有 updt 用额度"
 
 
 async def test_send_loop_sync_held_behind_replies_goes_out_with_pushes():
@@ -2224,3 +2302,203 @@ def test_websocket_disallowed_query_replies_none(test_server):
     ]
     assert replies[4][0] == "sub" and replies[4][1] and replies[4][2]["name"] == "A"
     assert replies[5] == ["rsp", ["still open"]]
+
+
+# ==== 发送循环按推送额度发（设计稿 2026-12-10-push-throttle §3.6） ====
+
+
+async def test_send_loop_sends_only_what_the_budget_allows():
+    """
+    额度不够发完待发区：按开始等的先后发几帧，剩下的留在待发区等额度，连接不断开；等额度时告诉门面它在等额度
+    （交来推送不用叫醒它）
+    """
+    from hetu.server.websocket import PushQueue
+
+    outbox = _FakeOutbox({sid: {1: {"v": sid}} for sid in ("A", "B", "C", "D")})
+    budget = _FakeBudget(tokens=2)
+    ws = _FakeSendWs()
+    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    try:
+        await _until(lambda: (True, True) in outbox.idle_calls)
+        assert [f[1] for f in ws.frames] == ["A", "B"]
+        assert list(outbox.outbox) == ["C", "D"]
+        assert ws.failed == []
+        budget.tokens = 1
+        await _until(lambda: len(ws.frames) == 3)
+        assert ws.frames[-1][1] == "C"
+    finally:
+        await _stop(task)
+
+
+async def test_send_loop_replies_go_out_while_waiting_for_budget():
+    """推送在等额度：回复照样随到随发，不排在推送后面，连接不断开"""
+    from hetu.server.websocket import PushQueue
+
+    queue = PushQueue(8)
+    outbox = _FakeOutbox({"A": {1: {"v": 1}}, "B": {1: {"v": 1}}})
+    budget = _FakeBudget(tokens=1)
+    budget.WAIT = 60  # 等额度要等很久：回复不能等它
+    ws = _FakeSendWs()
+    task = _start_send_loop(ws, outbox, queue, budget)
+    try:
+        await _until(lambda: (True, True) in outbox.idle_calls)
+        queue.put_nowait(["rsp", "ok"])
+        # 额度要 60 秒后才来：回复没等它（留余量给并行跑时忙的机器）
+        await _until(lambda: ["rsp", "ok"] in ws.frames, timeout=2)
+        assert [f[0] for f in ws.frames] == ["updt", "rsp"]
+        assert ws.failed == []
+    finally:
+        await _stop(task)
+
+
+async def test_send_loop_sync_waits_for_throttled_pushes():
+    """sync 排在它等的推送后面：那些推送在等额度，sync 跟着等；栅栏之后才来的推送不等"""
+    from hetu.server.websocket import PushQueue
+
+    outbox = _FakeOutbox({"A": {1: {"v": 1}}, "B": {1: {"v": 1}}}, synced=[7])
+    outbox.put("C", {1: {"v": 1}})  # 栅栏之后才来
+    budget = _FakeBudget(tokens=1)
+    ws = _FakeSendWs()
+    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    try:
+        await _until(lambda: (True, True) in outbox.idle_calls)
+        assert ws.frames == [["updt", "A", {1: {"v": 1}}]]
+        budget.tokens = 1
+        await _until(lambda: ["sync", 7] in ws.frames)
+        assert [f[:2] for f in ws.frames] == [["updt", "A"], ["updt", "B"], ["sync", 7]]
+        assert list(outbox.outbox) == ["C"]
+    finally:
+        await _stop(task)
+
+
+async def test_send_loop_counts_throttled_pushes_in_stats():
+    """
+    周期统计的 throttle：等过额度的推送发出时记一帧和它等了多久（取走时刻 − 开始等的时刻）；额度够、一来就发的不算
+    """
+    from hetu.common.stats import STATS
+    from hetu.server.websocket import PushQueue
+
+    outbox = _FakeOutbox({"A": {1: {"v": 1}}, "B": {1: {"v": 1}}})
+    budget = _FakeBudget(tokens=1)
+    ws = _FakeSendWs()
+    STATS.drain()
+    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    try:
+        await _until(lambda: (True, True) in outbox.idle_calls)
+        assert STATS.throttle[0] == 0, "A 一来就发了，不算延后"
+        await asyncio.sleep(0.1)
+        budget.tokens = 1
+        await _until(lambda: len(ws.frames) == 2)
+    finally:
+        await _stop(task)
+    frames, total, longest = STATS.throttle
+    assert frames == 1
+    assert total == longest and longest >= 0.1
+
+
+async def test_send_loop_reports_backlog_while_waiting():
+    """等额度时把待发区的积压（最早那条等了多久、几条、几行）交给额度，由它决定记不记警告"""
+    from hetu.server.websocket import PushQueue
+
+    outbox = _FakeOutbox({})
+    outbox.put("A", {1: {"v": 1}, 2: {"v": 1}}, since=time.monotonic() - 20)
+    budget = _FakeBudget(tokens=0)
+    ws = _FakeSendWs()
+    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    try:
+        await _until(lambda: budget.backlogs)
+    finally:
+        await _stop(task)
+    waited, subs, rows = budget.backlogs[0]
+    assert waited >= 20 and (subs, rows) == (1, 2)
+    assert ws.frames == []
+
+
+async def test_send_loop_paces_pushes_with_real_budget():
+    """
+    真的 PushBudget（[1, 0.1]：一口气 1 帧、每秒补回 10 帧）：按补回的速度一帧一帧发出去，不空转也不断开
+    """
+    from fixtures.contexts import make_ctx
+
+    from hetu.server.websocket import PushQueue
+
+    ctx = make_ctx()
+    ctx.configure([], [[1, 0.1]], 0, 0)
+    outbox = _FakeOutbox({sid: {1: {"v": sid}} for sid in ("A", "B", "C", "D")})
+    ws = _FakeSendWs()
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    task = _start_send_loop(ws, outbox, PushQueue(8), connection.PushBudget(ctx))
+    try:
+        await _until(lambda: len(ws.frames) == 4)
+    finally:
+        await _stop(task)
+    # 第一帧用一开始满着的那个令牌，后面三帧各等 0.1 秒（定时器可能早醒一点，留余量）
+    assert loop.time() - start >= 0.25
+    assert [f[1] for f in ws.frames] == ["A", "B", "C", "D"]
+    assert ws.failed == []
+    # 不空转：每补回一个令牌醒一次，等额度的次数和要等的帧数差不多
+    assert outbox.idle_calls.count((True, True)) <= 10, outbox.idle_calls
+
+
+async def test_send_loop_counts_pushes_delayed_while_replies_keep_coming():
+    """
+    一轮把待发区全取走、额度正好用光，之后客户端一直有回复排着（队列不空，发送循环不进等额度的分支）：这期间交来、
+    等额度补回才发出的推送也算延后。额度补回之后，它压住一阵（PUSH_MAX_HOLD）就插到排着的回复前面
+    """
+    from hetu.common.stats import STATS
+    from hetu.server.websocket import PushQueue
+
+    queue = PushQueue(1024)
+    calls = itertools.count(1)
+
+    def client_keeps_calling(frame) -> None:
+        if frame[0] == "rsp":
+            queue.put_nowait(["rsp", next(calls)])  # 回复一发出，客户端又发来一条 RPC
+
+    ws = _FakeSendWs(on_send=client_keeps_calling, delay=0.01)
+    outbox = _FakeOutbox({"A": {1: {"v": 1}}})
+    budget = _FakeBudget(tokens=1)
+    loop = asyncio.get_running_loop()
+    STATS.drain()
+    task = _start_send_loop(ws, outbox, queue, budget)
+
+    def pushed() -> list[str]:
+        return [f[1] for f in ws.frames if f[0] == "updt"]
+
+    try:
+        await _until(lambda: pushed() == ["A"])  # A 一来就发，额度用光
+        queue.put_nowait(["rsp", 0])  # 客户端开始一直发 RPC
+        await _until(lambda: ["rsp", 0] in ws.frames)
+        outbox.put("B", {1: {"v": 1}})
+        await asyncio.sleep(0.2)
+        assert pushed() == ["A"], "没有额度还发了"
+        budget.tokens = 1
+        refilled = loop.time()
+        await _until(lambda: pushed() == ["A", "B"])
+        assert loop.time() - refilled < 1, "额度补回之后，推送一直被回复压着"
+    finally:
+        await _stop(task)
+    frames, total, _longest = STATS.throttle
+    assert frames == 1, "队列一直有回复时延后的推送没计入"
+    assert total >= 0.2
+
+
+async def test_send_loop_sends_a_ready_sync_without_budget():
+    """
+    一帧的额度都没有，但有可发的 sync（它等的推送都已发出，待发区里的是栅栏之后才来的）：sync 照发，推送接着等额度
+    """
+    from hetu.server.websocket import PushQueue
+
+    outbox = _FakeOutbox({}, synced=[7])
+    outbox.put("A", {1: {"v": 1}})  # 栅栏之后才来
+    budget = _FakeBudget(tokens=0)
+    ws = _FakeSendWs()
+    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    try:
+        await _until(lambda: ["sync", 7] in ws.frames)
+        await _until(lambda: (True, True) in outbox.idle_calls)
+        assert ws.frames == [["sync", 7]]
+        assert list(outbox.outbox) == ["A"]
+    finally:
+        await _stop(task)

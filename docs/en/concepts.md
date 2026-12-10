@@ -321,6 +321,14 @@ received before the fence has been processed and pushed, it sends a
 reads and no extra replica reads; the cost is that the call completes about one
 batching interval later.
 
+**Pushes have a send budget.** How fast a connection receives pushes is limited
+by `SERVER_SEND_LIMITS` (each push frame takes a token; see the operations
+guide). When the budget runs short, pushes keep merging on the server and
+subscriptions take turns: the connection is never closed, pushes just slow
+down. A commit that changes several subscriptions may then reach the client
+piece by piece, some time apart, and an awaited-push call completes only after
+the backlog has gone out.
+
 **Identical queries are shared within a worker.** Subscriptions that are not
 filtered by row-level security — components with `EVERYBODY` or `USER`
 permission, or a caller that is an admin — are shared per query inside a worker:
