@@ -208,6 +208,7 @@ bootstrap 被永久拒绝、被顶号 / 请求被拒都进 `Faulted` 状态。�
 - Unity：`2022.3+`
 - Unity 6000+ 使用 `Awaitable`
 - Unity 2022.3 使用 `UniTask`（按向导安装）
+- IL2CPP + 托管剥离：不用自己写 `link.xml`，打玩家包时 SDK 自动追加一份，整个保留 MessagePack 程序集
 
 ### 变更说明
 

@@ -1000,6 +1000,12 @@ lifetime notes under [Multiple connections](#multiple-connections).
 Both code paths are compiled behind `#if UNITY_6000_0_OR_NEWER`, so your
 calling code only needs to choose one delay style.
 
+- **IL2CPP and managed code stripping** — no `link.xml` of your own is needed.
+  MessagePack creates formatters for runtime types, so when you build a player
+  the SDK adds a `link.xml` for UnityLinker that keeps the whole MessagePack
+  assembly. MessagePack is then left unstripped, so the build gets somewhat
+  larger.
+
 ## Where to next
 
 - **[Advanced](advanced.md)** — `System` copies, scheduled future calls,

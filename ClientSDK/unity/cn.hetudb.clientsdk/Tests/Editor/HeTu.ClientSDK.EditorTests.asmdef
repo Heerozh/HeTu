@@ -3,6 +3,7 @@
     "rootNamespace": "",
     "references": [
         "GUID:e4aa3c779c5c37f45a22b7160eb9a992",
+        "GUID:00b732a31ecc4374fb59c1db2f140225",
         "R3.Unity"
     ],
     "includePlatforms": [
