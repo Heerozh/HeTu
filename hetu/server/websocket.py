@@ -547,9 +547,13 @@ async def send_loop(
     throttling = False
     while True:
         pushes_waiting = broker.has_updates_()
+        allowance = budget.allowance() if pushes_waiting else 0.0
         if not pushes_waiting:
             throttling = False
-        allowance = budget.allowance() if pushes_waiting else 0.0
+        elif allowance < 1:
+            # 有推送、一帧的额度都没有：在限速。不管队列里有没有回复排着，客户端一直发 RPC 时发送循环进不了下面等额度
+            # 的分支，在那里才置的话，这期间延后的推送就漏记了
+            throttling = True
         ready = (pushes_waiting and allowance >= 1) or broker.has_synced_()
         drain = push_queue.empty()
         if not drain:
@@ -588,7 +592,6 @@ async def send_loop(
             timeout = None
             if pushes_waiting:
                 # 有推送、一帧的额度都没有（够的话上面已经取走了）：等到补回一个，等的期间回复照常随到随发
-                throttling = True
                 timeout = max(budget.wait(), THROTTLE_MIN_WAIT)
                 subs, rows, since = broker.backlog_()
                 if since is not None:

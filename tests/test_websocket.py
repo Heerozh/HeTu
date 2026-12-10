@@ -2437,3 +2437,46 @@ async def test_send_loop_paces_pushes_with_real_budget():
     assert loop.time() - start >= 0.25
     assert [f[1] for f in ws.frames] == ["A", "B", "C", "D"]
     assert ws.failed == []
+
+
+async def test_send_loop_counts_pushes_delayed_while_replies_keep_coming():
+    """
+    一轮把待发区全取走、额度正好用光，之后客户端一直有回复排着（队列不空，发送循环不进等额度的分支）：这期间交来、
+    等额度补回才发出的推送也算延后。额度补回之后，它压住一阵（PUSH_MAX_HOLD）就插到排着的回复前面
+    """
+    from hetu.common.stats import STATS
+    from hetu.server.websocket import PushQueue
+
+    queue = PushQueue(1024)
+    calls = itertools.count(1)
+
+    def client_keeps_calling(frame) -> None:
+        if frame[0] == "rsp":
+            queue.put_nowait(["rsp", next(calls)])  # 回复一发出，客户端又发来一条 RPC
+
+    ws = _FakeSendWs(on_send=client_keeps_calling, delay=0.01)
+    outbox = _FakeOutbox({"A": {1: {"v": 1}}})
+    budget = _FakeBudget(tokens=1)
+    loop = asyncio.get_running_loop()
+    STATS.drain()
+    task = _start_send_loop(ws, outbox, queue, budget)
+
+    def pushed() -> list[str]:
+        return [f[1] for f in ws.frames if f[0] == "updt"]
+
+    try:
+        await _until(lambda: pushed() == ["A"])  # A 一来就发，额度用光
+        queue.put_nowait(["rsp", 0])  # 客户端开始一直发 RPC
+        await _until(lambda: ["rsp", 0] in ws.frames)
+        outbox.put("B", {1: {"v": 1}})
+        await asyncio.sleep(0.2)
+        assert pushed() == ["A"], "没有额度还发了"
+        budget.tokens = 1
+        refilled = loop.time()
+        await _until(lambda: pushed() == ["A", "B"])
+        assert loop.time() - refilled < 1, "额度补回之后，推送一直被回复压着"
+    finally:
+        await _stop(task)
+    frames, total, _longest = STATS.throttle
+    assert frames == 1, "队列一直有回复时延后的推送没计入"
+    assert total >= 0.2
