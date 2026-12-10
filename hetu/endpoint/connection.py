@@ -484,18 +484,27 @@ class PushBudget:
         # 上一条积压警告的时刻
         self._warned_at = -math.inf
 
+    # 没有档（`[]`，System 里设成 None 也算）直接按不限，不经令牌桶：同接收那一侧，None 也不记"档位格式不对"
+
     def allowance(self) -> float:
         """现在最多能发几帧推送（不扣）；不限时是 inf"""
-        return self._buckets.available(self._ctx.server_limits, self._clock())
+        limits = self._ctx.server_limits
+        if not limits:
+            return math.inf
+        return self._buckets.available(limits, self._clock())
 
     def wait(self) -> float:
         """还要等多少秒才能再发一帧推送，现在就能发返回 0"""
-        return self._buckets.wait_available(self._ctx.server_limits, self._clock())
+        limits = self._ctx.server_limits
+        if not limits:
+            return 0.0
+        return self._buckets.wait_available(limits, self._clock())
 
     def spend(self, count: int) -> None:
         """发了 count 帧推送：从每个桶各扣 count 个"""
-        if count:
-            self._buckets.take(self._ctx.server_limits, count, self._clock())
+        limits = self._ctx.server_limits
+        if count and limits:
+            self._buckets.take(limits, count, self._clock())
 
     def backlogged(self, waited: float, subs: int, rows: int) -> None:
         """

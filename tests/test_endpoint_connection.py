@@ -1411,6 +1411,19 @@ def test_push_budget_unlimited_without_tiers():
     assert budget.wait() == 0
 
 
+def test_push_budget_without_tiers_logs_nothing(caplog):
+    """
+    System 把 ctx.server_limits 设成 None：按不限，不记"档位格式不对"的错误，同接收那一侧（以前发送那一侧也是这样）
+    """
+    budget, ctx, _set_time = _push_budget([[10, 1]])
+    budget.spend(10)
+    ctx.server_limits = None  # type: ignore[assignment]
+    assert budget.allowance() == float("inf")
+    assert budget.wait() == 0
+    budget.spend(5)
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
 def test_push_budget_scaled_limits_after_login_keep_what_was_used():
     """elevate 把每档的 n 乘 10：登录前用掉的照记"""
     budget, ctx, _set_time = _push_budget([[10, 1]])
