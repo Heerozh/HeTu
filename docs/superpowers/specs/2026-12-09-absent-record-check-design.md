@@ -1,7 +1,7 @@
 # get 靠读空记录返回的 None 在提交时校验 — 设计稿
 
 - 日期：2026-12-09
-- 状态：方案已与用户确认（补登记观察；count 恢复登记；get 的位置参数写法一起改），已实现，实施记录见 §10；PR #267（指向 dev），一路独立审查之后的修改见 §11。
+- 状态：方案已与用户确认（补登记观察；count 恢复登记；get 的位置参数写法一起改），已实现，实施记录见 §10；PR #267（指向 dev），一路独立审查之后的修改见 §11；合并后发现的回归及修复见 §12。
 - 基线：dev `5e04d12b`（#266 合并之后），分支 `fix/get-absent-check`
 - 影响范围：
   - `hetu/data/backend/idmap.py`：读空记录带上那次读空的区间观察；
@@ -59,7 +59,7 @@ dev `5e04d12b` 上的复现（SQLite、Redis 一致）：
 - count 带上它的 count 观察（`count=0`），见 §3.3；
 - 按 id 读空（`mark_absent_id`）不带：id 的校验是 `absent_ids_to_check` 的 NX。
 
-读空记录存的是快照（`RangeObservation.absent_snapshot`，审查后改，见 §11）：拷一份，不受之后截断读原地收窄的影响；count 的数目观察换成等价的空区间观察（数到 0 和读空是一回事）。同一个点的快照彼此等价、去重键也相同，同一个值登记多次时留第一个不为 None 的。
+读空记录存的是快照（`RangeObservation.absent_snapshot`，审查后改，见 §11）：拷一份，不受之后截断读原地收窄的影响；count 的数目观察换成等价的空区间观察（数到 0 和读空是一回事）；读到的行照抄（合并后改，见 §12）。同一个值登记多次时留第一个不为 None 的。原来这里写的是"同一个点的快照彼此等价"，对 get 那处不成立，见 §12。
 
 新增 `IdentityMap.absent_observation(表, 列, 值)`，返回存着的观察。`observed_absent`、`get_absent_unique_fields`、`_implied_by_unique` 只看键，不受影响。
 
@@ -206,3 +206,24 @@ PR 指向 dev。
 - 变异检查加到 15 个，每个都有测试失败。新增的 6 个：range 存观察本身、提交时 CNT 不去重、count 存数目观察、去掉 observed absent、没带观察的读空记录照样信、upsert 不检查 None。
 - 全套测试：四个后端 `pytest -n 8 tests/`，4375 passed、6 skipped，没有失败；前两个提交各自导出成树，单独跑过相关测试，都通过。
 - 改过的源文件 ruff、basedpyright 无报错；中英 `_index.md`、advanced 的 `check_translation` 通过。
+
+## 12. 合并后发现的回归：删掉 / 改走那一行之后 get 两次
+
+2026-12-13 下游项目撞到，分支 `fix/get-absent-own-moved`（指向 dev）。
+
+- **现象**：事务里删掉一行（或者 update 把它的 unique 值改走），再按这个值 get 两次，提交报 `RACE: Range changed Item.name observed absent`。每次重试都一样，System 默认重试 9999 次，事务等于卡死。只 get 一次能提交。SQLite、Redis 一致。
+- **原因**：§11 的 `ed20f4fd` 把三处登记读空记录的地方都改成存 `absent_snapshot`，快照清空 ids、members，意思是"这个点上库里没有行"。
+  - `_range_read`、count 两处只在库里读空时登记，没问题。
+  - get 那处（§3.1 第二条）登记时，库里读到的是本事务删掉、改走的那一行，合并本事务的改动之后才读空，快照却说库里没有行。
+  - 第二次 get 靠读空记录补登记这份快照。提交时那一行还在库里（本事务的删除在检查之后才执行），1 行对不上 0 行。
+  - `ed20f4fd` 之前这里存的是 get 自己登记的观察本身，没有这个问题。
+- **修法**：`absent_snapshot` 照抄读到的行（拷一份），不再清空。
+  - 库里读空的两处本来就没有行，行为不变。
+  - get 那处的快照和 get 自己登记的观察去重键相同，第二次 get 补登记是空操作。提交时 `_implied_by_unique` 按"命中一行、该行有数据库态"免掉它：那一行的 VER 加上 unique 检查保证这个值上没有别的行，name 索引上不发 CNT，和只 get 一次时一样。
+  - `mark_absent` 留第一个快照的理由改成"get 返回的 None 是第一次读空得出的"：同一个点的快照现在可能不同（一次库里没有、一次读到本事务删改的行），说明两次读看到的库不同。
+- 按 id 读不受影响：本事务删掉的行在缓存里，`_cached_by_id` 直接返回 None，不登记读空记录。
+- **用例**：
+  - `test_backend_session_basic.py`：删掉 / 改走 × 之后是否插入同值，get 两次之后提交成功，name 索引上没有 CNT；
+  - `test_composite_index.py`：复合 unique 版，删掉之后 get 两次、再插入同组同值；
+  - `test_backend_idmap.py`：`absent_snapshot` 照抄读到的行，而且是拷贝（原观察之后被原地收窄不影响快照）。
+  - 修之前这些用例都失败，报错和下游的一致。

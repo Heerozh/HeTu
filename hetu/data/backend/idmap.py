@@ -84,8 +84,12 @@ class RangeObservation:
 
     def absent_snapshot(self, point: object) -> RangeObservation:
         """
-        unique 点查在库里读空时，读空记录存的观察：这个点上库里没有行。point 是读空记录的键
-        （`unique_key_of_query_`）。
+        unique 点查读空时，读空记录存的观察。point 是读空记录的键（`unique_key_of_query_`）。
+
+        读到的行照抄。库里读空时（`_range_read`、count 数到 0）本来就没有；get 读到的全是
+        本事务删掉、改走的行时（合并本事务的改动之后才读空）就是那些行：提交时它们还在库里，
+        本事务提交之后这个点上才没有行。清空成"库里没有行"的话，get 靠读空记录补登记它，提交时
+        那几行对不上 0 行，每次重试都一样，事务永远提交不了。
 
         拷一份而不是存这个对象本身：range 合并本事务的行时，截断读会把它原地收窄
         （`shrink_observation_`），收窄后的只校验到本事务那一行为止，读空记录说的却是整个点。
@@ -94,8 +98,8 @@ class RangeObservation:
         """
         return replace(
             self,
-            ids=[],
-            members=[],
+            ids=list(self.ids),
+            members=list(self.members),
             missing=[],
             point=point,
             rows_only=False,
@@ -609,7 +613,9 @@ class IdentityMap:
         obs 是那次读空的观察的快照（`RangeObservation.absent_snapshot`；unique 列读空有，按 id
         读空没有）。调用方可能没登记那次的观察（range / count 关掉了 phantom_check），get 靠
         这条记录返回 None 时要补登记，见 `absent_observation`。同一个值登记多次时留第一个不为
-        None 的：同一个点的读空快照彼此等价（整个点、期望 0 行，去重键也相同），留哪个都一样
+        None 的：之后 get 靠这条记录返回的 None 是第一次读空得出的，提交时校验的也该是它。同一个
+        点的快照一般都一样（整个点、读到的行相同，去重键也相同）；不一样（一次库里没有，一次读到
+        本事务删改的行）说明两次读看到的库不同，后来那次读的结果由它自己的观察管
         """
         absent = self._absent.setdefault(table_ref, {})
         key = (index_name, self._norm_value(value))

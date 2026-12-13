@@ -314,6 +314,28 @@ def test_absent_observation(mod_item_model):
     assert id_map.absent_observation(item_ref, "id", 7) is None
 
 
+def test_absent_snapshot():
+    """
+    读空记录存的快照：照抄读到的行（库里读空时本来就没有；get 读到的全是本事务删掉、改走的行时
+    就是那些行，提交时它们还在库里），但要拷一份：原观察之后被原地收窄不影响快照。count 数到 0
+    的观察换成等价的空区间观察
+    """
+    bounds, query = (b"[x", b"[x\xff"), (b"x", b"x\xff")
+    obs = RangeObservation("name", [3], bounds, [b"x\x003"], query, "x", key="k")
+    snap = obs.absent_snapshot("x")
+    assert (snap.ids, snap.members, snap.expected_rows) == ([3], [b"x\x003"], 1)
+    assert (snap.point, snap.absent, snap.rows_only) == ("x", True, False)
+    assert (snap.bounds, snap.query, snap.key) == (bounds, query, "k")
+    del obs.ids[:]  # 同 shrink_observation_ 的原地删
+    del obs.members[:]
+    assert (snap.ids, snap.members) == ([3], [b"x\x003"])
+
+    counted = RangeObservation("name", [], bounds, [], query, count=0)
+    snap = counted.absent_snapshot("x")
+    assert (snap.ids, snap.count, snap.expected_rows) == ([], None, 0)
+    assert snap.absent
+
+
 def test_exceptions(mod_item_model):
     """测试异常情况"""
     Item = mod_item_model  # noqa
