@@ -491,7 +491,7 @@ class SessionRepository:
             absent_key = unique_key_of_query_(value, group_values)
             if is_unique and idmap.observed_absent(self.ref, index_name, absent_key):
                 # 这条读空记录可能是 range / count 关掉 phantom_check 时登记的，那次读没有登记
-                # 观察。这里靠它返回 None，commit 时要和自己读空一样校验这个值上仍然没有行：
+                # 观察。这里靠它返回 None，commit 时要和自己读空一样校验这个值上仍然没有别的行：
                 # 把那次读空的观察登记上（已登记过的去重，正常路径不多一条 CNT）。同按 id 读
                 # 的 _cached_by_id 补 mark_absent_id
                 obs = idmap.absent_observation(self.ref, index_name, absent_key)
@@ -514,13 +514,14 @@ class SessionRepository:
                 group_values=group_values,
             )
             # 命中：get 的约定是"返回一行匹配的"，只保护这一行（VER），不校验有没有同值新行
-            # 排到它前面，省一次区间校验；读空：要校验这个值上仍然没有行
+            # 排到它前面，省一次区间校验；读空：要校验这个值上仍然没有别的行
             obs.rows_only = rows.shape[0] > 0
             idmap.add_range_observation(self.ref, obs)
             if rows.shape[0] > 0:
                 return rows[0]
             # 等值查询unique列读空：登记negative observation，供commit判定竞态。数据库读空时
-            # _range_read 已登记过；读到的都是本事务改走了的行时要在这里登记，带上刚登记的观察
+            # _range_read 已登记过；读到的都是本事务删掉、改走了的行时要在这里登记，带上刚登记
+            # 的观察的快照。快照照抄读到的那些行：提交时它们还在库里（见 absent_snapshot）
             if is_unique:
                 snapshot = obs.absent_snapshot(absent_key)
                 idmap.mark_absent(self.ref, index_name, absent_key, snapshot)

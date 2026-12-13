@@ -681,6 +681,58 @@ async def test_unique_absent_cnt_in_payload(item_ref, mod_auto_backend, case):
         assert on_name[0][3] == b"[" + name.encode() + b"\x00\xff"  # 到这个值的末尾
 
 
+@pytest.mark.parametrize("reinsert", [False, True])
+@pytest.mark.parametrize("how", ["delete", "move"])
+async def test_unique_get_twice_after_own_delete_commits(
+    item_ref, mod_auto_backend, how, reinsert
+):
+    """
+    本事务删掉或改走了库里 name=v 的那一行，再 get(name=v) 两次（第二次靠读空记录返回 None），
+    还可能再插入一行 v（删了重建）：提交成功。
+
+    第一次 get 读到的只有本事务删改的那一行，读空记录存的快照要留着它：提交时它还在库里，本事务
+    提交之后这个值上才没有行。原来快照清空成"库里没有行"，第二次 get 补登记它，提交时 1 行对不上
+    0 行，判竞态，每次重试都一样。那一行的 VER 加上 unique 检查已经保证这个值上没有别的行，
+    name 索引上不用发 CNT
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    base = 260 + 10 * int(reinsert) + (0 if how == "delete" else 5)
+    name = f"u{base}"
+    async with backend.session("pytest", 1) as s:
+        await s.using(comp).insert(_new_item(comp, -base, name, base))
+
+    captured, spy = _spy_cnt_checks(backend)
+    with spy:
+        async with backend.session("pytest", 1) as s:
+            s.only_master = True
+            repo = s.using(comp)
+            row = await repo.get(name=name)
+            assert row is not None
+            if how == "delete":
+                repo.delete(-base)
+            else:
+                row.name = f"m{base}"
+                await repo.update(row)
+            assert await repo.get(name=name) is None
+            observed = len(s.idmap.range_observations()[repo.ref])
+            # 靠读空记录返回 None：补登记的快照和上一次 get 登记的观察去重
+            assert await repo.get(name=name) is None
+            assert len(s.idmap.range_observations()[repo.ref]) == observed
+            if reinsert:
+                await repo.insert(_new_item(comp, -(base + 1), name, base + 1))
+
+    on_name = [chk for chk in captured[-1] if chk[1].endswith(b":index:name")]
+    assert on_name == []
+    async with backend.session("pytest", 1) as s:
+        s.only_master = True
+        got = await s.using(comp).get(name=name)
+        if reinsert:
+            assert got is not None and int(got.id) == -(base + 1)
+        else:
+            assert got is None
+
+
 async def test_upsert_none_value(item_ref, mod_auto_backend):
     """upsert 的查询值是 None：直接报 upsert 的错（原来要到里面调 get 时才报，报的是 get 的）"""
     backend: Backend = mod_auto_backend()

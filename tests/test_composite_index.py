@@ -885,6 +885,29 @@ async def test_group_absent_from_point_read_then_get_is_checked(
             await repo.insert(_slot(comp, owner=owner + 2))
 
 
+async def test_group_get_twice_after_own_delete_commits(slot_ref, mod_auto_backend):
+    """
+    组内 unique 版的"删掉之后 get 两次"（单列的见 test_backend_session_basic.py）：本事务删掉
+    (组, 值) 上的那一行，再 get 两次都是 None（第二次靠读空记录），插入同组同值的新行，提交成功
+    """
+    backend: Backend = mod_auto_backend()
+    comp = slot_ref.comp_cls
+    (row_id,) = await _insert(backend, comp, _slot(comp, owner=1741, slot=1))
+    refill = _slot(comp, owner=1741, slot=1)
+    async with backend.session("pytest", 1) as session:
+        session.only_master = True
+        repo = session.using(comp)
+        assert await repo.get(slot=1, owner=1741) is not None
+        repo.delete(row_id)
+        for _ in range(2):
+            assert await repo.get(slot=1, owner=1741) is None
+        await repo.insert(refill)
+    async with backend.session("pytest", 1) as session:
+        session.only_master = True
+        got = await session.using(comp).get(slot=1, owner=1741)
+        assert got is not None and int(got.id) == int(refill.id)
+
+
 async def test_move_unique_value_within_group(slot_ref, mod_auto_backend):
     """
     同一事务里在组内的行之间挪 unique 值（设计稿 §5.6，单列的见 test_unique_move.py）：挪走
