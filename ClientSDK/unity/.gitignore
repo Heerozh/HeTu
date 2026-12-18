@@ -1,0 +1,3 @@
+# Unity 7（MSBuild 编译）在每个 asmdef 旁生成的工程文件：按本机生成、编辑器会重写；按 file: 路径引用本包的工程也会写进这里
+*.gen.csproj
+*.gen.props
