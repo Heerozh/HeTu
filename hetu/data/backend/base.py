@@ -2075,6 +2075,8 @@ class MQClient:
     UPDATE_FREQUENCY = 10  # 控制客户端所有订阅的数据（如果有变动），每秒更新几次
     # 本地队列里超过这么多秒没被get_message取走的通知直接丢弃，防止堆积
     DROP_AFTER = 120
+    # 队头满一个 interval 后再多等这么多秒才弹出，让背靠背到的几条通知落在同一批（见 get_message）
+    BATCH_SLACK: float = 0.001
     # 栅栏（SubscriptionHub.fence_）隔多少秒才入队：给"commit 返回 → 它的通知进本 worker 的本地
     # 队列"留的余量，之后才到的通知栅栏不等。Redis 副本应用 + 经 pubsub 推到 worker 平时约 1ms
     # （设计稿 2026-10-10-rpcs-sync §4.6）
@@ -2199,6 +2201,9 @@ class MQClient:
         pop并返回之前pull()到本地的消息，只pop收到时间大于1/UPDATE_FREQUENCY的消息。
         留1/UPDATE_FREQUENCY时间是为了消息的合批。
 
+        队头到期后再多等 `BATCH_SLACK` 才弹：一次提交在行、索引等频道上各发一条通知，入队只差
+        几微秒，队头一到期就弹的话，后面几条还差这几微秒，会被拆到下一个 tick。
+
         返回 {channel名: payload}。行/索引频道的payload为None；
         表级频道的payload为这段时间内合并的变动row_id（str）集合。
 
@@ -2219,8 +2224,9 @@ class MQClient:
                 await self._arrived.wait()
                 continue
             # 只取收到超过interval的数据，这样可以减少频繁更新（合批）：队列按时间有序，
-            # 队头还没到时间就精确睡到那一刻，醒来再看一次队头（期间可能被 DROP_AFTER 清掉）
-            wait = dq[0][0] + interval - time.monotonic()
+            # 队头还没到时间就精确睡到那一刻，醒来再看一次队头（期间可能被 DROP_AFTER 清掉）。
+            # BATCH_SLACK 只推迟弹出，不放宽 cutoff：每条通知离读仍至少一个 interval
+            wait = dq[0][0] + interval + self.BATCH_SLACK - time.monotonic()
             if wait > 0:
                 await asyncio.sleep(wait)
                 continue

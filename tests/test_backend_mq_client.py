@@ -69,6 +69,28 @@ async def test_get_message_wakes_on_push_and_batches(sleep_calls):
     await hub.close()
 
 
+async def test_back_to_back_notifications_pop_in_one_batch():
+    """一次提交在行频道、索引频道上各发一条通知，入队只差几微秒，要在同一批弹出。队头一到期就弹的话，
+    后一条还差这几微秒、落到下一个 tick：行离开范围时会先推一次范围外的新值，下个 tick 才推 None"""
+    hub, _node = make_hub()
+    mq = RedisMQClient(hub)
+    interval = 1 / MQClient.UPDATE_FREQUENCY
+    mq.push_pulled_("row", None)
+    mq.push_pulled_("index", None)
+    # 拨到队头刚好到期、后一条还差 0.3ms 的时刻来取。uvloop 的定时器按毫秒取整，早醒之后空转到队头
+    # 到期，碰上的就是这一刻
+    gap = 0.0003
+    due = time.monotonic()
+    mq.pulled_deque[0] = (due - interval, "row")
+    mq.pulled_deque[1] = (due - interval + gap, "index")
+    async with asyncio.timeout(1):
+        assert await mq.get_message() == {"row": None, "index": None}
+    assert time.monotonic() >= due + gap, (
+        "后一条离读不足一个 interval（复制延迟的预算）"
+    )
+    await hub.close()
+
+
 async def test_get_message_loop_wakeups_scale_with_messages(sleep_calls):
     """连续取消息：醒来次数与消息数同量级，而不是与等待时长成正比"""
     hub, _node = make_hub()
@@ -174,6 +196,22 @@ async def test_merged_notification_old_enough_has_no_trailing_read():
     mq.push_pulled_("A", None)
     mq.push_pulled_("A", None)
     await asyncio.sleep(INTERVAL * 2.5)
+    async with asyncio.timeout(1):
+        assert await mq.get_message() == {"A": None}
+    await _expect_nothing(mq)
+    await hub.close()
+
+
+async def test_back_to_back_merge_has_no_trailing_read():
+    """改一次索引字段，索引频道背靠背收到 ZREM、ZADD 两条。合并后弹出时离后一条也该满一个 interval 了，
+    不能因为差几微秒就再重读一遍"""
+    hub, _node = make_hub()
+    mq = RedisMQClient(hub)
+    mq.push_pulled_("A", None)
+    mq.push_pulled_("A", None)
+    due = time.monotonic()  # 同 test_back_to_back_notifications_pop_in_one_batch
+    mq.pulled_deque[0] = (due - INTERVAL, "A")
+    mq._late["A"] = due - INTERVAL + 0.0003
     async with asyncio.timeout(1):
         assert await mq.get_message() == {"A": None}
     await _expect_nothing(mq)
