@@ -1,0 +1,3548 @@
+======== 种子 96 ========
+—— 第 1 个事务
+delete Unit 7
+    LookupError: Row not existing: not in cache or already deleted.
+upsert Unit(id=7)：zone=1；新建的还有 code=b'a\x00b' grade=2 key=34 kind='a' name='98' note=0 owner=2 rank=1.0 score=-0.0 slot=7 zone=0
+    HGETALL Unit 7
+delete Unit 7
+upsert Unit(key=37)：{}；新建的还有 code=b'\xff' grade=2 kind='' name='83' note=0 owner=2 rank=0.0 score=-2.5 slot=15 zone=1
+    ZRANGE Unit.key [37 .. 37] limit 2
+upsert Unit(id=7)：key=30；新建的还有 code=b'ab' grade=1 key=97 kind='é' name='103' note=2 owner=3 rank=1.0 score=1.5 slot=23 zone=2
+    ValueError: Unit 的行 id=7 已在本事务中删除，不能再用同一个 id insert；要改这行请直接 update，不要先删再插
+别的事务 Unit：写 -9223372036854775808 code=b'ab' grade=2 key=38 kind='a' name='59' note=1 owner=-1 rank=-inf score=1.5 slot=9 zone=1
+Unit.get(key=30, _group={})
+    AssertionError: Session must be used in `async with` block
+—— 第 2 个事务，只读 master
+Unit.get('id', 20)
+    master: HGETALL Unit 20
+Unit.get(id=7)
+    master: HGETALL Unit 7
+Unit.get_by_id(13)
+    master: HGETALL Unit 13
+conflicts Unit 13 code=b'(a' grade=-128 key=21 kind='é' name='13' note=1 owner=1 rank=2.5 score=0.0 slot=23 zone=2 False
+Unit.range(owner=(-inf, '(inf'), limit=5, phantom_check=0)
+    master: ZRANGE Unit.owner [-9223372036854775808 .. 9223372036854775807] limit 5
+    master: HGETALL Unit -9223372036854775808 2 11 -3
+insert Unit 8：code=b'ab' grade=-128 key=42 kind='' name='62' note=2 owner=-1 rank=-1.0 score=-2.5 slot=15 zone=2
+Unit.get(key=30)
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 20=1 7=1 13=1 -9223372036854775808=5 2=1 11=1 -3=1
+    NX Unit 8 UNIQUE 'Unit.id id=8 insert'
+    UNIQ Unit.id 8 UNIQUE 'Unit.id id=8 insert'
+    UNIQ Unit.key 42 UNIQUE 'Unit.key id=8 insert'
+    UNIQ Unit.name '62' UNIQUE 'Unit.name id=8 insert'
+    UNIQ Unit.slot[2] 15 UNIQUE 'Unit.slot(zone) id=8 insert'
+    HSET Unit 8 _version=? code=ab grade=-128 id=8 key=42 kind='' name=62 note=2 owner=-1 rank=-1.0 score=-2.5 slot=15 zone=2
+    ZADD Unit 8: code b'ab', grade -128, id 8, key 42, name '62', owner -1, rank['', 2] -1.0, score -2.5, slot[2] 15
+    PUBLISH Unit 8
+    PUBLISH Unit.owner -1
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=8 insert
+—— 第 3 个事务，只读 master
+edit Unit -3：name='91'
+    master: HGETALL Unit -3
+Unit.get_by_id(9223372036854775807)
+    master: HGETALL Unit 9223372036854775807
+别的事务 Unit：写 9223372036854775807 name='89'；写 -3 name='91'
+Unit.get_by_id(-3)
+Unit.range(name=('91', '91'), phantom_check=True, limit=2, desc=False)
+    master: ZRANGE Unit.name ['91' .. '91'] limit 3
+Unit.get(name='91')
+insert Unit 6：code=b'a' grade=127 key=105 kind='é' name='53' note=0 owner=3 rank=1.0 score=inf slot=17 zone=2
+别的事务 Unit：删 9223372036854775807
+同时：Unit.get_by_id(4)；Unit.range(code=(b'a', b'a'), desc=True)
+别的事务 Unit：写 -3 note=69
+commit
+    InconsistentRangeRead: RACE: Inconsistent range read Unit.name id=-3
+—— 第 4 个事务
+Entry.range(seq=('(-inf', inf), owner=2, limit=0)
+Entry.get('id', -3)
+    HGETALL Entry -3
+Entry.count(seq=(5, 5), owner=2, phantom_check=False)
+    ZLEXCOUNT Entry.seq[2] [5 .. 5]
+Entry.get(id=7)
+    HGETALL Entry 7
+Entry.get(seq=-3, owner=1)
+Entry.range('seq', 0, '[0', 2, False, True, owner=0)
+    ZRANGE Entry.seq[0] [0 .. 0] limit 2
+Entry.count('seq', '(-3', owner=1)  ZLEXCOUNT 之前插进：edit Entry -3：note=37；别的事务 Entry：删 9；写 -3 note=37 uid=31
+Entry.count(seq=(-3, '[-3'), owner=1, phantom_check=0)
+    ZLEXCOUNT Entry.seq[1] [-3 .. -3]
+Entry.count(seq=('(-inf', '[0'), owner=0)
+    ZLEXCOUNT Entry.seq[0] [-9223372036854775808 .. 0]
+Entry.range(owner=2, seq=(5, 5), limit=-1)
+    ZRANGE Entry.seq[2] [5 .. 5] limit -1
+    HGETALL Entry 9
+Entry.range(seq=(-inf, '(inf'), owner=2, limit=9223372036854775807, desc=True)
+    ZRANGE Entry.seq[2] [-9223372036854775808 .. 9223372036854775807] desc limit 9223372036854775807
+    HGETALL Entry 2 6 15 14 10
+Entry.count(id=(-inf, '(-3'))
+    ZLEXCOUNT Entry.id [-9223372036854775808 .. -4]
+别的事务 Entry：删 6
+commit
+—— 第 5 个事务
+drop Entry 16
+    HGETALL Entry 16
+insert Entry 11：note=1 owner=-1 uid=3
+Entry.range(uid=(3, 3), limit=1, phantom_check=False)
+    ZRANGE Entry.uid [3 .. 3] limit 1
+drop Entry 11
+Entry.get(uid=3)
+别的事务 Entry：写 13 note=2 owner=-1 uid=3
+edit Entry 9：uid=3
+    HGETALL Entry 9
+insert Entry 1：note=2 owner=0 uid=3
+    UniqueViolation: Insert failed: row.uid violates a unique index (duplicate within transaction)
+Entry.range(uid=(3, 3), limit=1, phantom_check=False)
+    ZRANGE Entry.uid [3 .. 3] limit 2
+drop Entry 1
+    HGETALL Entry 1
+Entry.get(uid=3)
+drop Entry 9
+别的事务 Entry：删 9；写 9223372036854775807 note=0 owner=0 uid=3
+    UniqueViolation: UNIQUE: Unique violation Entry.uid id=9223372036854775807 update
+Entry.get_by_id(13)
+    HGETALL Entry 13
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 9=2 13=11
+    NX Entry 1 RACE 'Entry.id id=1 observed absent'
+    NX Entry 16 RACE 'Entry.id id=16 observed absent'
+    CNT Entry.uid [3 .. 3] = 0 'Entry.uid observed absent'
+    ZREM Entry 9: id 9, owner 2, seq[2] 5, uid 48
+    DEL Entry 9
+    deleted 9
+    RaceCondition: RACE: Range changed Entry.uid observed absent
+—— 第 6 个事务
+Unit.count(name=('44', '93'))  ZLEXCOUNT 之后插进：drop Unit 2
+    ZLEXCOUNT Unit.name ['44' .. '93']
+    HGETALL Unit 2
+Unit.get('score', -0.0)
+    ZRANGE Unit.score [0.0 .. 0.0] limit 2
+    HGETALL Unit 1
+别的事务 Unit：写 3 key=95 note=52
+delete Unit np.int64(14)
+    LookupError: Row not existing: not in cache or already deleted.
+update Unit 1：slot=0
+Unit.range(score=(-0.0, '[-0.0'))  ZRANGE 之后插进：别的事务 Unit：写 2 grade=127 owner=1 note=32；写 3 key=73 zone=0 note=39
+    ZRANGE Unit.score [0.0 .. 0.0] limit 11
+    HGETALL Unit 3 18
+update Unit 1：zone=0 name='abc' rank=-1.0
+Unit.get(score=1.5)
+    ZRANGE Unit.score [1.5 .. 1.5] limit 2
+    HGETALL Unit -9223372036854775808
+Unit.get('score', 1.5, _group=None)
+delete Unit 2
+    LookupError: Row not existing: not in cache or already deleted.
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 1=1 2=1 3=3 18=1 -9223372036854775808=5
+    CNT Unit.name ['44' .. '93'] = 8 'Unit.name'
+    CNT Unit.score [0.0 .. 0.0] = 3 'Unit.score'
+    UNIQ Unit.name 'abc' UNIQUE 'Unit.name id=1 update'
+    UNIQ Unit.slot[0] 0 UNIQUE 'Unit.slot(zone) id=1 update'
+    HSET Unit 1 _version=2 name=abc rank=-1.0 slot=0 zone=0
+    ZREM Unit 1: name '93', rank['a', 1] 0.0, slot[1] 12
+    ZADD Unit 1: name 'abc', rank['a', 0] -1.0, slot[0] 0
+    ZREM Unit 2: code b'ab', grade 2, id 2, key 111, name '44', owner -1, rank['', 0] 1.0, score 1.5, slot[0] 12
+    DEL Unit 2
+    deleted 2
+    PUBLISH Unit 1 2
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:2 exp:1 got:2
+—— 第 7 个事务
+Unit.get_by_id(9)
+    HGETALL Unit 9
+别的事务 Unit：删 9
+delete Unit 9
+    LookupError: Row not existing: not in cache or already deleted.
+Unit.count(key=(43, 43), phantom_check=True)
+    ZLEXCOUNT Unit.key [43 .. 43]
+别的事务 Unit：写 5 code=b'(a' grade=-128 key=43 kind='é' name='24' note=0 owner=1 rank=2.5 score=-2.5 slot=3 zone=2
+—— 第 8 个事务
+Unit.get_by_id(-2**63)
+    HGETALL Unit -9223372036854775808
+Unit.get(key=92)
+    ZRANGE Unit.key [92 .. 92] limit 1
+    HGETALL Unit 4
+别的事务 Unit：写 0 code=b'\xff' grade=2 key=92 kind='a' name='47' note=0 owner=-1 rank=-inf score=inf slot=13 zone=2
+    UniqueViolation: UNIQUE: Unique violation Unit.key id=0 insert
+commit
+—— 第 9 个事务
+Pair.count(id=(13, 13), phantom_check=False)  ZLEXCOUNT 之后插进：insert Pair 10：a=1 b=5 note=0
+    ZLEXCOUNT Pair.id [13 .. 13]
+别的事务 Pair：写 10 a=1 b=18 note=1；写 13 a=2 note=38
+update Pair 10：note=2 b=11
+update Pair 10：a=0 b=19
+update Pair 10：改回原样
+    ValueError: No fields changed, cannot update.
+scribble Pair 10：a=0
+delete Pair 10
+update Pair 10：a=2
+    LookupError: Cannot update: row id not found in cache.
+update Pair 10：a=0 b=5
+    LookupError: Cannot update: row id not found in cache.
+update Pair 10：a=0
+    LookupError: Cannot update: row id not found in cache.
+update Pair 10：a=1
+    LookupError: Cannot update: row id not found in cache.
+update Pair 10：b=3
+    LookupError: Cannot update: row id not found in cache.
+upsert Pair(id=10)：{}；新建的还有 a=2 b=2 note=0
+    HGETALL Pair 10
+update Pair 10：{}
+    ValueError: Cannot update _version field.
+别的事务 Pair：写 10 a=0 b=18 note=0
+commit
+—— 第 10 个事务
+别的事务 Unit：删 3
+Rare.get(id=2)
+    HGETALL Rare 2
+delete Unit 3.0
+    LookupError: Row not existing: not in cache or already deleted.
+Unit.range('grade', -128, 0, _group=None, limit=-1, desc=True, phantom_check=True)  ZRANGE 之前插进：drop Unit 3
+    ZRANGE Unit.grade [-128 .. 0] desc limit -1
+    HGETALL Unit 3
+    HGETALL Unit 12 1 13 5
+Unit.range(grade=('[0', inf), limit=0, phantom_check=True)  ZRANGE 之后插进：别的事务 Unit：写 3 kind='é' note=14
+insert Unit 8：code=b'a' grade=0 key=73 kind='a' name='😀' note=0 owner=3 rank=-inf score=inf slot=19 zone=1
+Unit.get_by_id(8)
+delete Unit 8
+别的事务 Unit：删 5
+commit
+
+======== 种子 154 ========
+—— 第 1 个事务，只读 master
+Unit.get(id=17, _group={})
+    master: HGETALL Unit 17
+Unit.range(owner=(2, 2), limit=1, desc=True)  ZRANGE 之前插进：edit Unit 9：note=40；Unit.range(code=(b'[a\x00b', b'a\x00b'), limit=9223372036854775807)；Unit.get_by_id(9)
+    master: ZRANGE Unit.owner [2 .. 2] desc limit 1
+    master: HGETALL Unit 9
+    master: ZRANGE Unit.code [b'a\x00b' .. b'a\x00b'] limit 9223372036854775807
+    master: HGETALL Unit -9223372036854775808 13
+    master: HGETALL Unit 14
+scribble Unit 17：note=2
+delete Unit 14
+update Unit 9：rank=2.5
+Unit.range(kind='', zone=2, rank=(-inf, 2.5), limit=9223372036854775807, desc=True)  HGETALL 之前插进：别的事务 Unit：写 1 kind='é' note=5
+    master: ZRANGE Unit.rank['', 2] [-inf .. 2.5] desc limit -1
+    master: HGETALL Unit 1 15 7
+Unit.count(owner=('(-inf', 1))
+    master: ZLEXCOUNT Unit.owner [-9223372036854775808 .. 1]
+Unit.get(id=17)
+update Unit 17：grade=-128 zone=0
+别的事务 Unit：删 1
+Unit.count(code=(b'a\x00b', b'\xff'), phantom_check=0)
+    master: ZLEXCOUNT Unit.code [b'a\x00b' .. b'\xff']
+同时：Unit.range('code', b'[(a', b'[\xff', limit=2)；Unit.count(id=(13, '[13'))
+update Unit 7：slot=4 _version=5
+    ValueError: Cannot update _version field.
+scribble Unit 17：owner=3 name='84' slot=18
+commit
+    InconsistentRangeRead: RACE: Inconsistent range read Unit.rank id=1
+—— 第 2 个事务，id 都要自己给
+Rare.get(heat=-2.25)
+    ZRANGE Rare.heat [-2.25 .. -2.25] limit 1
+    HGETALL Rare 2
+Pair.range('a', '(-inf', b=18446744073709551615, limit=3, desc=True)
+update Rare 2：heat=1.5 uid=-57
+Rare.range('heat', 1.5, limit=9223372036854775807, desc=True)
+    ZRANGE Rare.heat [1.5 .. 1.5] desc limit -1
+    HGETALL Rare 9223372036854775807 20 18 15 13 8
+Rare.range(heat=(-inf, 0.0), limit=3)
+    ZRANGE Rare.heat [-inf .. 0.0] limit 4
+    HGETALL Rare 4 14 -9223372036854775808
+Rare.range(heat=(1.5, '(inf'), limit=9223372036854775807)  ZRANGE 之后插进：Rare.range(heat=(-2.25, 1.5), phantom_check=False)
+    ZRANGE Rare.heat [1.5 .. inf) limit -1
+    ZRANGE Rare.heat [-2.25 .. 1.5] limit 11
+    HGETALL Rare 16 9
+Rare.range(heat=(-inf, -2.25), limit=2, desc=True, phantom_check=None)
+    ZRANGE Rare.heat [-inf .. -2.25] desc limit 3
+update Rare 4：uid=17 note=0
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 2=3 4=3 9223372036854775807=3 20=3 18=3 15=3 13=3 8=3 14=3 -9223372036854775808=3 16=3 9=3
+    CNT Rare.heat [1.5 .. 1.5] = 6 'Rare.heat'
+    CNT Rare.heat [-inf .. 0.0#-9223372036854775808] = 4 'Rare.heat'
+    CNT Rare.heat [1.5 .. inf) = 6 'Rare.heat'
+    CNT Pair.a[18446744073709551615] [2147483647 .. -2147483648] = 0 'Pair.a'
+    UNIQ Rare.uid -57 UNIQUE 'Rare.uid id=2 update'
+    UNIQ Rare.uid 17 UNIQUE 'Rare.uid id=4 update'
+    HSET Rare 2 _version=4 heat=1.5 uid=-57
+    ZREM Rare 2: heat -2.25, uid 23
+    ZADD Rare 2: heat 1.5, uid -57
+    HSET Rare 4 _version=4 note=0 uid=17
+    ZREM Rare 4: uid -10
+    ZADD Rare 4: uid 17
+—— 第 3 个事务
+Unit.count(key=(34, 34), phantom_check=False)
+    ZLEXCOUNT Unit.key [34 .. 34]
+edit Unit 13：key=34
+    HGETALL Unit 13
+Unit.get(key=34)
+Unit.get_by_id(17)
+    HGETALL Unit 17
+别的事务 Unit：写 17 key=108；写 13 key=34
+Unit.get_by_id(13)
+Unit.range(key=(34, 34), phantom_check=True, limit=1, desc=False)
+    ZRANGE Unit.key [34 .. 34] limit 2
+别的事务 Unit：写 0 code=b'(a' grade=2 key=34 kind='' name='😀' note=0 owner=0 rank=1.0 score=1.5 slot=13 zone=1
+    UniqueViolation: UNIQUE: Unique violation Unit.key id=0 update
+commit
+    InconsistentRangeRead: RACE: Inconsistent range read Unit.key id=13
+—— 第 4 个事务
+edit Unit 14：key=62
+    HGETALL Unit 14
+    ValueError: No fields changed, cannot update.
+Unit.range(key=(62, 62), phantom_check=False, limit=-1, desc=False)
+insert Unit 18：code=b'' grade=0 key=62 kind='' name='62' note=2 owner=3 rank=1.0 score=0.0 slot=8 zone=0
+    UniqueViolation: Insert failed: row.key violates a unique index (duplicate within transaction)
+Unit.range(key=(62, 62), limit=1, phantom_check=False)
+drop Unit 18
+    HGETALL Unit 18
+—— 第 5 个事务
+Entry.range('seq', '(0', 3, owner=2, limit=2, phantom_check=True)
+    ZRANGE Entry.seq[2] [1 .. 3] limit 2
+Entry.range(owner=1, seq=(2, 2), phantom_check=False)
+    ZRANGE Entry.seq[1] [2 .. 2] limit 10
+    HGETALL Entry 9223372036854775807
+update Entry 9223372036854775807：seq=7 uid=56
+    ValueError: Entry.seq 是提交序号列（commit_seq），号由提交时发，不能修改
+Entry.range(owner=(1, 1))
+    ZRANGE Entry.owner [1 .. 1] limit 10
+    HGETALL Entry 7 12 20
+update Entry 12：uid=59 note=2
+delete Entry 19
+    LookupError: Row not existing: not in cache or already deleted.
+Rare.range(heat=(1.5, 1.5))
+    ZRANGE Rare.heat [1.5 .. 1.5] limit 10
+    HGETALL Rare 2 8 13 15 18 20 9223372036854775807
+Entry.range('seq', -inf, inf, owner=1, limit=-1, desc=True)
+    ZRANGE Entry.seq[1] [-9223372036854775808 .. 9223372036854775807] desc limit -1
+Entry.range('uid', 37, '(56', limit=2)  HGETALL 之前插进：别的事务 Entry：写 18 note=89；删 -9223372036854775808；删 5；edit Entry 18：note=89；别的事务 Entry：写 -9223372036854775808 note=20；删 12
+    ZRANGE Entry.uid [37 .. 55] limit 3
+    HGETALL Entry 18 8
+    HGETALL Entry 18
+    ValueError: No fields changed, cannot update.
+update Entry 18：uid=-15 note=0
+Entry.count(seq=('(4', 4), owner=1)  ZLEXCOUNT 之后插进：Entry.range('seq', 0, 4, _group={'owner': 1}, limit=-1, desc=True)；edit Entry 20：note=58
+别的事务 Rare：写 2 note=67
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 12=2147483647 18=1 9223372036854775807=2147483647 7=2147483647 20=2147483647 8=2147483647
+    VER Rare 2=4 8=3 13=3 15=3 18=3 20=3 9223372036854775807=3
+    CNT Entry.seq[2] [1 .. 3] = 0 'Entry.seq'
+    CNT Entry.owner [1 .. 1] = 4 'Entry.owner'
+    CNT Entry.seq[1] [-9223372036854775808 .. 9223372036854775807] = 4 'Entry.seq'
+    CNT Entry.uid [37 .. 50#8] = 2 'Entry.uid'
+    CNT Entry.seq[1] [9223372036854775807 .. -9223372036854775808] = 0 'Entry.seq'
+    CNT Rare.heat [1.5 .. 1.5] = 7 'Rare.heat'
+    UNIQ Entry.uid 59 UNIQUE 'Entry.uid id=12 update'
+    UNIQ Entry.uid -15 UNIQUE 'Entry.uid id=18 update'
+    HSET Entry 12 _version=1 note=2 uid=59
+    ZREM Entry 12: uid 14
+    ZADD Entry 12: uid 59
+    HSET Entry 18 _version=2 note=0 uid=-15
+    ZREM Entry 18: uid 37
+    ZADD Entry 18: uid -15
+    RaceCondition: RACE: Version mismatch Entry:{CLU1}:id:12 exp:2147483647 got:false
+—— 第 6 个事务
+Entry.count(id=(7, 7), _group={})
+    ZLEXCOUNT Entry.id [7 .. 7]
+Entry.range(id=(7, 10), desc=True, phantom_check=False)  HGETALL 之前插进：edit Entry 10：note=92
+    ZRANGE Entry.id [7 .. 10] desc limit 10
+    HGETALL Entry 10 8 7
+    HGETALL Entry 10
+Entry.get('id', 20)
+    HGETALL Entry 20
+Entry.range(id=(10, inf), limit=1, desc=True, phantom_check=0)
+    ZRANGE Entry.id [10 .. 9223372036854775807] desc limit 1
+    HGETALL Entry 9223372036854775807
+Entry.range(id=(10, 9223372036854775807))
+    ZRANGE Entry.id [10 .. 9223372036854775807] limit 10
+    HGETALL Entry 13 14 18
+insert Entry 0：note=2 owner=3 uid=-33
+update Entry 0：{}
+    ValueError: No fields changed, cannot update.
+upsert Entry(uid=55)：note=0 uid=-33；新建的还有 note=1 owner=0
+    UniqueViolation: Update failed: row.uid violates a unique index (duplicate within transaction)
+Entry.range(id=(2, 2), limit=3, desc=True)
+    ZRANGE Entry.id [2 .. 2] desc limit 3
+Rare.get_by_id(18)
+    HGETALL Rare 18
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 10=2147483647 8=2147483647 7=2147483647 20=2147483647 9223372036854775807=2147483647 13=2147483647 14=2147483647 18=1
+    VER Rare 18=3
+    CNT Entry.id [7 .. 7] = 1 'Entry.id'
+    CNT Entry.id [10 .. 9223372036854775807] = 6 'Entry.id'
+    CNT Entry.id [2 .. 2] = 0 'Entry.id'
+    NX Entry 0 UNIQUE 'Entry.id id=0 insert'
+    UNIQ Entry.id 0 UNIQUE 'Entry.id id=0 insert'
+    UNIQ Entry.uid -33 UNIQUE 'Entry.uid id=0 insert'
+    HSET Entry 0 _version=? id=0 note=2 owner=3 uid=-33 seq='' 发第 1 组的号，加进 Entry.seq[3]
+    ZADD Entry 0: id 0, owner 3, uid -33
+    HSET Entry 10 _version=1 note=92
+    INCRBY Entry.seq[3] 1
+—— 第 7 个事务，只读 master
+Unit.count('slot', 9, zone=2)
+    master: ZLEXCOUNT Unit.slot[2] [9 .. 9]
+Unit.get_by_id(2)
+    master: HGETALL Unit 2
+Unit.get_by_id(2)
+别的事务 Unit：删 2
+delete Unit 2
+    LookupError: Row not existing: not in cache or already deleted.
+Unit.count(key=(56, 56), phantom_check=True)
+    master: ZLEXCOUNT Unit.key [56 .. 56]
+insert Unit 19：code=b'a' grade=2 key=56 kind='a' name='76' note=1 owner=3 rank=1.0 score=0.0 slot=9 zone=0
+Unit.range(key=(56, 56), limit=1, phantom_check=False)
+    master: ZRANGE Unit.key [56 .. 56] limit 1
+drop Unit 19
+Unit.get(key=56)
+Unit.get_by_id(2)
+Unit.get_by_id(16)
+    master: HGETALL Unit 16
+别的事务 Unit：写 -3 code=b'(a' grade=2 key=56 kind='a' name='83' note=1 owner=0 rank=-1.0 score=1.5 slot=20 zone=0
+commit
+—— 第 8 个事务，只读 master
+Unit.get(zone=2, slot=5)
+    master: ZRANGE Unit.slot[2] [5 .. 5] limit 1
+    master: HGETALL Unit 17
+Unit.count(slot=(22, 22), zone=1)
+    master: ZLEXCOUNT Unit.slot[1] [22 .. 22]
+commit
+—— 第 9 个事务
+Pair.range(a=(1, 1), b=2**63, limit=-1, desc=True, phantom_check=False)  ZRANGE 之后插进：edit Pair 18：note=59
+    ZRANGE Pair.a[9223372036854775808] [1 .. 1] desc limit -1
+    HGETALL Pair 18
+upsert Pair(b=11, a=0)：b=0；新建的还有 note=2
+    ValueError: Pair 的 upsert 条件 ['a', 'b'] 同时匹配了 ['b', 'a'] 几个 unique 索引，无法区分
+upsert Pair(id=8)：b=14 note=1；新建的还有 a=2 b=14 note=2
+    HGETALL Pair 8
+别的事务 Pair：写 8 a=2 b=18446744073709551615 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 18=2 8=2
+    UNIQ Pair.a[14] 0 UNIQUE 'Pair.a(b) id=8 update'
+    UNIQ Pair.b[0] 14 UNIQUE 'Pair.b(a) id=8 update'
+    HSET Pair 18 _version=3 note=59
+    HSET Pair 8 _version=3 b=14 note=1
+    ZREM Pair 8: a[5] 0, b[0] 5
+    ZADD Pair 8: a[14] 0, b[0] 14
+    RaceCondition: RACE: Version mismatch Pair:{CLU1}:id:8 exp:2 got:3
+—— 第 10 个事务
+insert Unit 19：code=b'a' grade=-128 key=80 kind='' name='82' note=0 owner=1 rank=1.0 score=inf slot=22 zone=0
+Unit.range(slot=(22, 22), zone=0, limit=1, phantom_check=False)
+    ZRANGE Unit.slot[0] [22 .. 22] limit 1
+    HGETALL Unit 9
+drop Unit 19
+Unit.get(zone=0, slot=22)
+Unit.get_by_id(13)
+    HGETALL Unit 13
+别的事务 Unit：删 13
+delete Unit 13
+Unit.count(slot=(22, 22), zone=0, phantom_check=False)
+    ZLEXCOUNT Unit.slot[0] [22 .. 22]
+insert Unit 19：code=b'ab' grade=2 key=89 kind='a' name='55' note=2 owner=3 rank=1.0 score=0.0 slot=22 zone=0
+    UniqueViolation: Insert failed: row.slot violates a unique index (duplicate within transaction)
+Unit.range(slot=(22, 22), zone=0, limit=1, phantom_check=False)
+drop Unit 19
+    HGETALL Unit 19
+Unit.get(zone=0, slot=22)
+edit Unit 7：zone=1
+    HGETALL Unit 7
+Unit.range(slot=(22, 22), zone=1, phantom_check=False, limit=2, desc=True)
+    ZRANGE Unit.slot[1] [22 .. 22] desc limit 4
+别的事务 Unit：写 9 note=81
+
+======== 种子 190 ========
+—— 第 1 个事务
+Entry.get(id=7)
+    HGETALL Entry 7
+update Entry 7：note=0 uid=41
+insert Entry 2：note=0 owner=1 uid=40
+Entry.get(id=2)
+update Entry 7：uid=-45 note=2
+别的事务 Entry：写 2 note=0 owner=-1 uid=-33
+—— 第 2 个事务
+Unit.get_by_id(10)
+    HGETALL Unit 10
+别的事务 Unit：删 10
+delete Unit 10
+    LookupError: Row not existing: not in cache or already deleted.
+Unit.count(name=('103', '103'), phantom_check=False)
+    ZLEXCOUNT Unit.name ['103' .. '103']
+Unit.get(name='103')
+Unit.get(name='103')
+conflicts Unit 17 code=b'(a' grade=1 key=74 kind='' name='103' note=0 owner=2 rank=2.5 score=nan slot=11 zone=1 True
+upsert Entry(uid=-21)：uid=-25 owner=0 note=2；新建的还有 note=2 owner=-1
+    ZRANGE Entry.uid [-21 .. -21] limit 1
+    HGETALL Entry 18
+drop Unit 10
+Unit.get(name='79')
+    ZRANGE Unit.name ['79' .. '79'] limit 1
+    HGETALL Unit 12
+Unit.get_by_id(10)
+别的事务 Unit：删 10
+delete Unit 10
+    LookupError: Row not existing: not in cache or already deleted.
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 18=2
+    VER Unit 12=1
+    NX Unit 10 RACE 'Unit.id id=10 observed absent'
+    CNT Unit.name ['103' .. '103'] = 0 'Unit.name observed absent'
+    UNIQ Entry.uid -25 UNIQUE 'Entry.uid id=18 update'
+    HSET Entry 18 _version=3 note=2 owner=0 uid=-25
+    ZREM Entry 18: owner 3, seq[3] 0, uid -21
+    ZADD Entry 18: owner 0, seq[0] 0, uid -25
+—— 第 3 个事务，只读 master
+Unit.get('name', '91')
+    master: ZRANGE Unit.name ['91' .. '91'] limit 1
+    master: HGETALL Unit 18
+delete Entry 7
+    LookupError: Row not existing: not in cache or already deleted.
+别的事务 Unit：删 18
+commit
+—— 第 4 个事务
+Unit.range(id=(2, 2), phantom_check=True, limit=1, desc=False)
+    ZRANGE Unit.id [2 .. 2] limit 1
+    HGETALL Unit 2
+别的事务 Unit：写 2 code=b'a' grade=-128 key=63 kind='a' name='10' note=2 owner=-1 rank=0.0 score=-0.0 slot=0 zone=2
+commit
+—— 第 5 个事务
+Unit.count('score', 0.0)
+    ZLEXCOUNT Unit.score [0.0 .. 0.0]
+Unit.count(id=(18, 18), phantom_check=False)
+    ZLEXCOUNT Unit.id [18 .. 18]
+Unit.range(id=(18, 18), phantom_check=False, limit=2, desc=False)
+    ZRANGE Unit.id [18 .. 18] limit 2
+commit
+—— 第 6 个事务
+别的事务 Unit：写 18 key=95；写 14 code=b'a\x00b' grade=1 key=58 kind='' name='44' note=0 owner=2 rank=-inf score=0.0 slot=16 zone=1
+别的事务 Unit：写 18 key=62
+Unit.range(grade=(2, 2), desc=True)
+    ZRANGE Unit.grade [2 .. 2] desc limit 10
+    HGETALL Unit 16 12 7
+commit
+—— 第 7 个事务
+drop Unit 4
+    HGETALL Unit 4
+别的事务 Unit：删 4
+Unit.count(slot=(5, 5), zone=0, phantom_check=False)
+    ZLEXCOUNT Unit.slot[0] [5 .. 5]
+upsert Unit(zone=0, slot=5)：slot=1 zone=2 kind=''；新建的还有 code=b'a\x00b' grade=1 key=70 kind='a' name='52' note=0 owner=3 rank=2.5 score=0.0
+Unit.get_by_id(4)
+别的事务 Unit：删 4
+commit
+    master: 提交，和 Unit 1 同一个节点
+    NX Unit 4 RACE 'Unit.id id=4 observed absent'
+    CNT Unit.slot[0] [5 .. 5] = 0 'Unit.slot observed absent'
+    NX Unit 1000001 UNIQUE 'Unit.id id=1000001 insert'
+    UNIQ Unit.id 1000001 UNIQUE 'Unit.id id=1000001 insert'
+    UNIQ Unit.key 70 UNIQUE 'Unit.key id=1000001 insert'
+    UNIQ Unit.name '52' UNIQUE 'Unit.name id=1000001 insert'
+    UNIQ Unit.slot[2] 1 UNIQUE 'Unit.slot(zone) id=1000001 insert'
+    HSET Unit 1000001 _version=? code='a\x00b' grade=1 id=1000001 key=70 kind='' name=52 note=0 owner=3 rank=2.5 score=0.0 slot=1 zone=2
+    ZADD Unit 1000001: code b'a\x00b', grade 1, id 1000001, key 70, name '52', owner 3, rank['', 2] 2.5, score 0.0, slot[2] 1
+    PUBLISH Unit 1000001
+    PUBLISH Unit.owner 3
+—— 第 8 个事务
+Unit.get(id=8)
+    HGETALL Unit 8
+Unit.count(id=(-2**63, -2**63))
+    ZLEXCOUNT Unit.id [-9223372036854775808 .. -9223372036854775808]
+Unit.count('name', '(', phantom_check=None)
+别的事务 Unit：写 -3 code=b'' grade=127 key=5 kind='' name='60' note=0 owner=1 rank=1.0 score=-0.0 slot=6 zone=0
+—— 第 9 个事务
+Entry.range(uid=('(-31', '[8'), _group={}, limit=2, desc=True)
+    ZRANGE Entry.uid [-30 .. 8] desc limit 2
+    HGETALL Entry 3 7
+update Entry 3：note=0 uid=27
+update Entry 7：uid=58
+delete Entry 7
+Entry.range(owner=('[0', '[inf'), limit=1)
+    ZRANGE Entry.owner [0 .. 2147483647] limit 2
+    HGETALL Entry 18
+Entry.count(owner=(-inf, 0), phantom_check=None)
+    ZLEXCOUNT Entry.owner [-2147483648 .. 0]
+insert Entry 7：note=1 owner=0 uid=-21
+    ValueError: Entry 的行 id=7 已在本事务中删除，不能再用同一个 id insert；要改这行请直接 update，不要先删再插
+update Entry 3：note=2 uid=1
+scribble Entry 7：uid=-38 note=0
+update Entry 7：note=0 uid=-52
+    LookupError: Cannot update: row id not found in cache.
+update Entry 3：uid=41
+upsert Entry(id=7)：uid=21 note=2；新建的还有 note=2 owner=0 uid=31
+    ValueError: Entry 的行 id=7 已在本事务中删除，不能再用同一个 id insert；要改这行请直接 update，不要先删再插
+Entry.get(id=7)
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 3=2 7=2 18=3
+    CNT Entry.uid [7#7 .. 8] = 2 'Entry.uid'
+    CNT Entry.owner [0 .. 0#18] = 2 'Entry.owner'
+    UNIQ Entry.uid 41 UNIQUE 'Entry.uid id=3 update'
+    HSET Entry 3 _version=3 uid=41
+    ZREM Entry 3: uid 8
+    ZADD Entry 3: uid 41
+    ZREM Entry 7: id 7, owner 0, seq[0] 1, uid 7
+    DEL Entry 7
+    deleted 7
+—— 第 10 个事务
+Unit.count(grade=(2, '(2'))
+Unit.range(name=('(85', '(85'), desc=True)
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+conflicts Unit 7 code=b'ab' grade=0 key=42 kind='a' name='[a' note=2 owner=3 rank=1.0 score=nan slot=3 zone=1 True
+conflicts Unit 7 code=b'' grade=0 key=4 kind='a' name='89' note=0 owner=3 rank=2.5 score=0.5 slot=2 zone=2 False
+Unit.get(id=7)
+别的事务 Rare：写 4 heat=nan note=69；写 -3 note=10
+conflicts Unit 0 code=b'\xff' grade=1 key=81 kind='a' name='85' note=2 owner=2 rank=1.0 score=0.0 slot=11 zone=1 False
+别的事务 Unit：写 0 note=46
+
+======== 种子 293 ========
+—— 第 1 个事务，只读 master
+别的事务 Unit：删 14
+别的事务 Unit：
+Unit.range(name=('52', '52'), phantom_check=True, limit=1, desc=False)
+    master: ZRANGE Unit.name ['52' .. '52'] limit 1
+别的事务 Unit：写 0 code=b'' grade=2 key=45 kind='a' name='53' note=2 owner=-1 rank=-1.0 score=1.5 slot=21 zone=2
+commit
+—— 第 2 个事务
+Unit.get_by_id(12)
+    HGETALL Unit 12
+别的事务 Unit：写 12 key=13；写 22 key=95
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=12 insert
+commit
+—— 第 3 个事务，只读 master，id 都要自己给
+同时：Rare.range(id=(50, 50))；Rare.count(heat=(1.5, 1.5))
+update Rare 50：note=0
+    ValueError: No fields changed, cannot update.
+delete Rare 50
+update Rare 50：note=1
+    LookupError: Cannot update: row id not found in cache.
+update Rare 50：note=2 uid=-13 owner=1
+    LookupError: Cannot update: row id not found in cache.
+use_master True
+scribble Rare 50：note=0
+别的事务 Rare：写 50 note=97
+commit
+    RaceCondition: RACE: Version mismatch Rare:{CLU1}:id:50 exp:2147483647 got:1
+—— 第 4 个事务
+Entry.get(seq=1, owner=-1)  ZRANGE 之前插进：edit Entry 66：note=53
+    ZRANGE Entry.seq[-1] [1 .. 1] limit 1
+    HGETALL Entry 66
+    HGETALL Entry 33
+Entry.get(id=23, _group={})
+    HGETALL Entry 23
+Entry.range(id=(-inf, inf), limit=-1, desc=False)  HGETALL 之前插进：别的事务 Entry：删 33
+    ZRANGE Entry.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Entry -9223372036854775808 -3 0 2 3 6 7 8 9 10 11 14 15 16 18 20 21 22 29 30 31 32 34 35 36 37 40 41 42 49 50 53 54 58 60 61 62 63 67 68 69 9223372036854775807
+别的事务 Entry：写 62 note=59
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 66=1 33=1 23=1 -9223372036854775808=1 -3=1 0=1 2=1 3=1 6=1 7=1 8=1 9=1 10=1 11=1 14=1 15=1 16=1 18=1 20=1 21=1 22=1 29=1 30=1 31=1 32=1 34=1 35=1 36=1 37=1 40=1 41=1 42=1 49=1 50=1 53=1 54=1 58=1 60=1 61=1 62=1 63=1 67=1 68=1 69=1 9223372036854775807=1
+    CNT Entry.id [-9223372036854775808 .. 9223372036854775807] = 45 'Entry.id'
+    HSET Entry 66 _version=2 note=53
+    RaceCondition: RACE: Version mismatch Entry:{CLU1}:id:33 exp:1 got:false
+—— 第 5 个事务
+Pair.get_by_id(23)
+    HGETALL Pair 23
+Pair.get(id=23)
+commit
+—— 第 6 个事务，只读 master
+insert Entry 44：note=2 owner=-1 uid=19
+scribble Entry 44：note=0
+别的事务 Entry：写 44 note=1 owner=-1 uid=18
+commit
+    master: 提交，和 Entry 1 同一个节点
+    NX Entry 44 UNIQUE 'Entry.id id=44 insert'
+    UNIQ Entry.id 44 UNIQUE 'Entry.id id=44 insert'
+    UNIQ Entry.uid 19 UNIQUE 'Entry.uid id=44 insert'
+    HSET Entry 44 _version=? id=44 note=2 owner=-1 uid=19 seq='' 发第 1 组的号，加进 Entry.seq[-1]
+    ZADD Entry 44: id 44, owner -1, uid 19
+    INCRBY Entry.seq[-1] 1
+    UniqueViolation: UNIQUE: Key already exists Entry.id id=44 insert
+Unit.range(code=(b'', b'ab'), limit=0, desc=True)
+    AssertionError: Session must be used in `async with` block
+—— 第 7 个事务，只读 master
+mass Unit 40 None
+    master: ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    master: HGETALL Unit -9223372036854775808 -3 0 3 6 7 9 10 11 13 15 18 22 25 26 27 28 29 30 32 33 34 36 37 39 41 42 44 46 48 50 52 53 54 55 57 58 59 61 62 65 66 67 69 9223372036854775807
+Unit.range(id=(7, inf), limit=5)
+    master: ZRANGE Unit.id [7 .. 9223372036854775807] limit 40
+delete Unit 36
+    LookupError: Row not existing: not in cache or already deleted.
+Unit.get(name='71')
+    master: ZRANGE Unit.name ['71' .. '71'] limit 2
+Unit.get(id=36)
+Unit.get(grade=2)  ZRANGE 之前插进：别的事务 Unit：写 32 grade=127 rank=0.0 note=96；写 36 zone=2 score=-2.5 note=31；删 52；写 7 zone=0 note=68；别的事务 Unit：写 7 grade=127 note=65；edit Unit 36：note=14
+—— 第 8 个事务，只读 master，id 都要自己给
+Unit.get(id=44)
+    master: HGETALL Unit 44
+insert Unit 44：code=b'(a' grade=2 key=3 kind='a' name='111' note=0 owner=1 rank=0.0 score=-2.5 slot=15 zone=1 id=44
+    AssertionError: session中已存在该row id(44)，插入操作必须没有旧数据。
+别的事务 Unit：删 44
+commit
+Unit.get_by_id(44)
+    AssertionError: Session must be used in `async with` block
+—— 第 9 个事务，只读 master
+Rare.get_by_id(13)
+    master: HGETALL Rare 13
+Rare.range(uid=('[-inf', '(-14'), limit=1, desc=1, phantom_check=None)
+    master: ZRANGE Rare.uid [-9223372036854775808 .. -15] desc limit 1
+    master: HGETALL Rare 32
+update Rare 32：{}
+    ValueError: No fields changed, cannot update.
+Rare.range(id=(40, '[45'))
+    master: ZRANGE Rare.id [40 .. 45] limit 10
+    master: HGETALL Rare 40 41 42 43 44 45
+conflicts Rare 8 heat=0.0 note=0 owner=3 uid=51 False
+insert Rare 7：heat=nan note=2 owner=3 uid=8
+Rare.range(uid=(-inf, -43), limit=1)
+    master: ZRANGE Rare.uid [-9223372036854775808 .. -43] limit 1
+    master: HGETALL Rare 0
+Rare.get(heat=-2.25)
+update Rare 13：owner=-1
+upsert Rare(id=32)：owner=-1 uid=41 note=1；新建的还有 heat=0.0 note=0 owner=2 uid=23
+Unit.get(key=19)
+    master: ZRANGE Unit.key [19 .. 19] limit 1
+    master: HGETALL Unit 46
+别的事务 Unit：写 46 note=26
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 13=2147483647 32=2147483647 40=2147483647 41=2147483647 42=2147483647 43=2147483647 44=2147483647 45=2147483647 8=2147483647 0=2147483647
+    VER Unit 46=2147483647
+    CNT Rare.id [40 .. 45] = 6 'Rare.id'
+    CNT Rare.uid [-9223372036854775808 .. -54#0] = 1 'Rare.uid'
+    NX Rare 7 UNIQUE 'Rare.id id=7 insert'
+    UNIQ Rare.id 7 UNIQUE 'Rare.id id=7 insert'
+    UNIQ Rare.uid 8 UNIQUE 'Rare.uid id=7 insert'
+    UNIQ Rare.uid 41 UNIQUE 'Rare.uid id=32 update'
+    HSET Rare 7 _version=? heat=nan id=7 note=2 owner=3 uid=8
+    ZADD Rare 7: heat nan, id 7, owner 3, uid 8
+    HSET Rare 13 _version=1 owner=-1
+    ZREM Rare 13: owner 3
+    ZADD Rare 13: owner -1
+    HSET Rare 32 _version=1 owner=-1 uid=41
+    ZREM Rare 32: owner 3, uid -17
+    ZADD Rare 32: owner -1, uid 41
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:46 exp:2147483647 got:1
+—— 第 10 个事务
+upsert Unit(key=35)：score=0.0 rank=1.0；新建的还有 code=b'' grade=127 kind='é' name='26' note=1 owner=2 rank=-inf score=0.0 slot=14 zone=2
+    ZRANGE Unit.key [35 .. 35] limit 1
+upsert Unit(id=30)：key=109；新建的还有 code=b'' grade=1 key=67 kind='a' name='77' note=0 owner=-1 rank=-1.0 score=-2.5 slot=6 zone=0
+    HGETALL Unit 30
+upsert Unit(slot=5, zone=0)：grade=2；新建的还有 code=b'a' grade=127 key=23 kind='' name='14' note=2 owner=1 rank=2.5 score=-0.0
+    ZRANGE Unit.slot[0] [5 .. 5] limit 1
+    HGETALL Unit 18
+upsert Entry(id=40)：{}；新建的还有 note=2 owner=0 uid=-58
+    HGETALL Entry 40
+别的事务 Unit：写 51 code=b'a\x00b' grade=127 key=35 kind='é' name='74' note=0 owner=0 rank=1.0 score=0.5 slot=16 zone=2
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 35 RACE 'Unit.key id=1000001 insert'
+    VER Unit 30=2147483647 18=2147483647
+    VER Entry 40=1
+    NX Unit 1000001 UNIQUE 'Unit.id id=1000001 insert'
+    UNIQ Unit.id 1000001 UNIQUE 'Unit.id id=1000001 insert'
+    UNIQ Unit.name '26' UNIQUE 'Unit.name id=1000001 insert'
+    UNIQ Unit.slot[2] 14 UNIQUE 'Unit.slot(zone) id=1000001 insert'
+    UNIQ Unit.key 109 UNIQUE 'Unit.key id=30 update'
+    HSET Unit 1000001 _version=? code='' grade=127 id=1000001 key=35 kind=é name=26 note=1 owner=2 rank=1.0 score=0.0 slot=14 zone=2
+    ZADD Unit 1000001: code b'', grade 127, id 1000001, key 35, name '26', owner 2, rank['é', 2] 1.0, score 0.0, slot[2] 14
+    HSET Unit 30 _version=1 key=109
+    ZREM Unit 30: key 63
+    ZADD Unit 30: key 109
+    PUBLISH Unit 1000001 30
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.key id=1000001 insert
+
+======== 种子 375 ========
+—— 第 1 个事务，只读 master
+Unit.get_by_id(17)
+    master: HGETALL Unit 17
+use_master True
+Unit.range(code=(b'a', b'a\x00b'), limit=5)
+    master: ZRANGE Unit.code [b'a' .. b'a\x00b'] limit 5
+    master: HGETALL Unit 9 -9223372036854775808 3 8 13
+Entry.get(id=5)
+    master: HGETALL Entry 5
+别的事务 Unit：写 9 score=nan slot=12 note=17
+update Entry 5：note=0
+    ValueError: No fields changed, cannot update.
+别的事务 Unit：写 8 kind='a' note=81；写 5 code=b'a' grade=2 key=65 kind='é' name='105' note=2 owner=0 rank=-1.0 score=nan slot=5 zone=0
+Unit.range(owner=(1, '[1'), limit=9223372036854775807, phantom_check=0)
+    master: ZRANGE Unit.owner [1 .. 1] limit 9223372036854775807
+    master: HGETALL Unit 12
+别的事务 Unit：删 3
+commit
+—— 第 2 个事务，只读 master
+Entry.get_by_id(3)
+    master: HGETALL Entry 3
+Entry.range(seq=(1, inf), owner=0, limit=2, desc=True)
+    master: ZRANGE Entry.seq[0] [1 .. 9223372036854775807] desc limit 2
+    master: HGETALL Entry 20
+Entry.count(id=(3, 3), phantom_check=False)
+    master: ZLEXCOUNT Entry.id [3 .. 3]
+别的事务 Entry：写 3 note=1 owner=3 uid=-27
+    ValueError: Entry.owner 是提交序号列 seq 的分组列，这一行已经有号（5），不能改分组列：搬到别的组会和那一组的号重复
+drop Entry 3
+upsert Entry(id=3)：{}；新建的还有 note=2 owner=2 uid=40
+    ValueError: Entry 的行 id=3 已在本事务中删除，不能再用同一个 id insert；要改这行请直接 update，不要先删再插
+Entry.count(id=(3, 3), phantom_check=True)
+    master: ZLEXCOUNT Entry.id [3 .. 3]
+Entry.count(owner=0, seq=(-inf, inf), phantom_check=0)
+    master: ZLEXCOUNT Entry.seq[0] [-9223372036854775808 .. 9223372036854775807]
+别的事务 Entry：删 3
+Unit.range(rank=(0.0, 1.0), kind='', zone=2, desc=True)
+    AssertionError: Session must be used in `async with` block
+—— 第 3 个事务，只读 master
+同时：Unit.get_by_id(14)；Unit.get(id=13)
+update Unit 14：grade=127
+insert Unit 14：code=b'(a' grade=2 key=114 kind='' name='36' note=2 owner=0 rank=-inf score=-2.5 slot=23 zone=0
+    AssertionError: session中已存在该row id(14)，插入操作必须没有旧数据。
+use_master False
+update Unit 13：owner=0
+    ValueError: No fields changed, cannot update.
+insert Unit None：code=b'a' grade=1 key=9 kind='é' name='64' note=1 owner=1 rank=0.0 score=1.5 slot=1 zone=1
+    UniqueViolation: Insert failed: row.key violates a unique index (duplicate within transaction)
+insert Unit 18：code=b'a\x00b' grade=2 key=40 kind='a' name='62' note=1 owner=0 rank=-1.0 score=0.0 slot=20 zone=2
+insert Unit 15：code=b'\xff' grade=1 key=64 kind='a' name='41' note=1 owner=3 rank=2.5 score=-0.0 slot=17 zone=2
+insert Unit 6：code=b'(a' grade=0 key=59 kind='' name='19' note=2 owner=-1 rank=0.0 score=-0.0 slot=12 zone=2
+insert Unit 16：code=b'ab' grade=127 key=93 kind='é' name='33' note=1 owner=3 rank=0.0 score=0.0 slot=13 zone=2
+insert Unit -9223372036854775808：code=b'(a' grade=2 key=53 kind='é' name='85' note=1 owner=-1 rank=-1.0 score=1.5 slot=2 zone=0
+insert Unit 7：code=b'(a' grade=127 key=68 kind='' name='49' note=2 owner=1 rank=1.0 score=nan slot=9 zone=0
+update Unit -9223372036854775808：score=1.5 name='27' slot=1
+use_master True
+别的事务 Unit：写 6 code=b'' grade=127 key=111 kind='a' name='23' note=2 owner=2 rank=0.0 score=inf slot=23 zone=2
+commit
+    UniqueViolation: UNIQUE: Key already exists Unit.id id=6 insert
+—— 第 4 个事务
+insert Entry -3：note=2 owner=-1 uid=-12
+Entry.range(id=array([15, 15]), limit=2)  HGETALL 之后插进：别的事务 Entry：写 9 note=12 uid=5；写 15 uid=-6 note=49
+    ZRANGE Entry.id [15 .. 15] limit 2
+    HGETALL Entry 15
+Unit.get_by_id(10)
+    HGETALL Unit 10
+Entry.range(owner=(3, '(3'), limit=-1)  HGETALL 之后插进：别的事务 Entry：写 9 owner=-1 note=86；写 9223372036854775807 uid=-37 owner=3 note=90
+Entry.range(id=(-inf, inf), limit=-1, desc=False)  HGETALL 之前插进：别的事务 Entry：写 -3 uid=11 note=5
+    ZRANGE Entry.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Entry 5 9 10 12 13 14 17 19 20 9223372036854775807
+Entry.count(id=('[15', 15))
+    ZLEXCOUNT Entry.id [15 .. 15]
+Entry.count(id=('(9223372036854775807', 9223372036854775807))  ZLEXCOUNT 之前插进：drop Entry 9223372036854775807
+Entry.range(index_name='id', _left=-2**63, _right=inf, limit=-1, desc=True, phantom_check=None)  ZRANGE 之前插进：edit Entry 9：note=96
+    ZRANGE Entry.id [-9223372036854775808 .. 9223372036854775807] desc limit -1
+Entry.count(uid=(-12, -12))
+    ZLEXCOUNT Entry.uid [-12 .. -12]
+Entry.get_by_id(15)
+Entry.get(id=9)
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid -12 RACE 'Entry.uid id=-3 insert'
+    VER Entry 9=1 15=2147483647 5=2147483647 10=2147483647 12=2147483647 13=2147483647 14=2147483647 17=2147483647 19=2147483647 20=2147483647 9223372036854775807=2147483647
+    VER Unit 10=1
+    CNT Entry.owner [2147483647 .. -2147483648] = 0 'Entry.owner'
+    CNT Entry.id [-9223372036854775808 .. 9223372036854775807] = 11 'Entry.id'
+    CNT Entry.id [15 .. 15] = 1 'Entry.id'
+    CNT Entry.id [9223372036854775807 .. -9223372036854775808] = 0 'Entry.id'
+    CNT Entry.uid [-12 .. -12] = 0 'Entry.uid'
+    NX Entry -3 UNIQUE 'Entry.id id=-3 insert'
+    UNIQ Entry.id -3 UNIQUE 'Entry.id id=-3 insert'
+    HSET Entry -3 _version=? id=-3 note=2 owner=-1 uid=-12 seq='' 发第 1 组的号，加进 Entry.seq[-1]
+    ZADD Entry -3: id -3, owner -1, uid -12
+    HSET Entry 9 _version=2 note=96
+    INCRBY Entry.seq[-1] 1
+    RaceCondition: RACE: Version mismatch Entry:{CLU1}:id:15 exp:2147483647 got:1
+—— 第 5 个事务
+Entry.range('uid', 11, '[19', _group=None, limit=1, phantom_check=0)  ZRANGE 之后插进：Entry.range('uid', 44, 44, limit=9223372036854775807, desc=True)；edit Entry 20：note=38
+    ZRANGE Entry.uid [11 .. 19] limit 1
+    ZRANGE Entry.uid [44 .. 44] desc limit 9223372036854775807
+    HGETALL Entry 20
+    HGETALL Entry -3
+Entry.get_by_id(19)  第 2 条 HGETALL 之后插进：insert Entry 2：note=0 owner=2 uid=-2
+    HGETALL Entry 19
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 20=2147483647 -3=12 19=2147483647
+    CNT Entry.uid [44 .. 44] = 0 'Entry.uid'
+    HSET Entry 20 _version=1 note=38
+—— 第 6 个事务，只读 master
+同时：Unit.range(owner=('[0', 1), limit=-1)；Unit.get(owner=2)
+insert Unit -3：code=b'' grade=2 key=102 kind='' name='86' note=2 owner=0 rank=2.5 score=nan slot=18 zone=0
+delete Unit 6
+delete Rare 3
+    LookupError: Row not existing: not in cache or already deleted.
+insert Unit 2：code=b'a' grade=127 key=69 kind='é' name='é中' note=2 owner=-1 rank=0.0 score=-2.5 slot=21 zone=0
+delete Rare 3
+    LookupError: Row not existing: not in cache or already deleted.
+insert Unit 15：code=b'a' grade=127 key=46 kind='' name='42' note=1 owner=-1 rank=2.5 score=inf slot=18 zone=2
+insert Unit 3：code=b'ab' grade=-128 key=107 kind='a' name='44' note=0 owner=-1 rank=0.0 score=0.5 slot=20 zone=2
+scribble Unit 5：kind='é' key=0 zone=0
+update Unit 2：score=nan slot=8
+commit
+—— 第 7 个事务
+Entry.get_by_id(5)
+    HGETALL Entry 5
+别的事务 Entry：删 5
+delete Entry 5
+Entry.count(id=(5, 5), phantom_check=True)
+    ZLEXCOUNT Entry.id [5 .. 5]
+别的事务 Entry：删 5
+Entry.range(id=(5, 5), phantom_check=True, limit=1, desc=False)
+    ZRANGE Entry.id [5 .. 5] limit 2
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 5=2147483647
+    CNT Entry.id [5 .. 5] = 0 'Entry.id'
+    ZREM Entry 5: id 5, owner 3, seq[3] 3, uid -1
+    DEL Entry 5
+    deleted 5
+    RaceCondition: RACE: Version mismatch Entry:{CLU1}:id:5 exp:2147483647 got:false
+—— 第 8 个事务，只读 master
+Entry.count('uid', '[-6', -6, phantom_check=0)
+    master: ZLEXCOUNT Entry.uid [-6 .. -6]
+Entry.get('id', 15)  第 2 条 HGETALL 之后插进：insert Entry -9223372036854775808：note=0 owner=1 uid=-43
+    master: HGETALL Entry 15
+Entry.get(id=-2**63)
+    master: HGETALL Entry -9223372036854775808
+Entry.get(id=15)  HGETALL 之前插进：别的事务 Entry：删 15
+Entry.range(uid=(-inf, '(-6'), limit=1)
+    master: ZRANGE Entry.uid [-9223372036854775808 .. -7] limit 1
+    master: HGETALL Entry 13
+Entry.count(uid=(-inf, inf), phantom_check=None)
+    master: ZLEXCOUNT Entry.uid [-9223372036854775808 .. 9223372036854775807]
+commit
+—— 第 9 个事务，只读 master
+别的事务 Unit：删 11；删 -9223372036854775808；写 20 code=b'\xff' note=32
+Unit.get(id=-2**63)
+    master: HGETALL Unit -9223372036854775808
+Unit.get(key=84)
+    master: ZRANGE Unit.key [84 .. 84] limit 1
+别的事务 Unit：写 20 zone=0 key=101 note=48
+Unit.get_by_id(11)
+    master: HGETALL Unit 11
+Unit.range('rank', -inf, inf, kind='', zone=2, desc=True)
+    master: ZRANGE Unit.rank['', 2] [-inf .. inf] desc limit 10
+    master: HGETALL Unit 15
+update Unit 15：owner=2
+update Unit 15：code=b'(a'
+update Unit 15：改回原样
+update Unit 15：name='62'
+update Unit 15：rank=1.0 id=5
+    LookupError: Cannot update: row id not found in cache.
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 15=15
+    NX Unit -9223372036854775808 RACE 'Unit.id id=-9223372036854775808 observed absent'
+    NX Unit 11 RACE 'Unit.id id=11 observed absent'
+    CNT Unit.key [84 .. 84] = 0 'Unit.key'
+    CNT Unit.rank['', 2] [-inf .. inf] = 1 'Unit.rank'
+    UNIQ Unit.name '62' UNIQUE 'Unit.name id=15 update'
+    HSET Unit 15 _version=16 name=62
+    ZREM Unit 15: name '42'
+    ZADD Unit 15: name '62'
+    PUBLISH Unit 15
+—— 第 10 个事务
+Pair.get_by_id(-2**63)
+    HGETALL Pair -9223372036854775808
+Pair.get_by_id(20)
+    HGETALL Pair 20
+edit Pair -9223372036854775808：a=1
+    UniqueViolation: Update failed: row.? violates a unique index (duplicate within transaction)
+drop Pair 15
+    HGETALL Pair 15
+Pair.count(b=17, a=('[0', 2))  ZLEXCOUNT 之前插进：drop Pair 3；edit Pair 3：note=15；Pair.count('a', 0, inf, _group={'b': 1})
+    ZLEXCOUNT Pair.a[17] [0 .. 2]
+    HGETALL Pair 3
+    ZLEXCOUNT Pair.a[1] [0 .. 2147483647]
+drop Pair 15
+insert Pair 14：a=0 b=17 note=2
+Pair.range(b=(17, 17), a=0, limit=1, phantom_check=False)
+    ZRANGE Pair.b[0] [17 .. 17] limit 3
+drop Pair 14
+Pair.get(a=0, b=17)
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个索引，请用 index_name、_group 参数指定
+Pair.get_by_id(20)
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 15=2 3=2 -9223372036854775808=2 20=2
+    CNT Pair.a[1] [0 .. 2147483647] = 2 'Pair.a'
+    CNT Pair.a[17] [0 .. 2] = 1 'Pair.a'
+    ZREM Pair 15: a[17] 0, b[0] 17, id 15
+    DEL Pair 15
+    ZREM Pair 3: a[6] 2, b[2] 6, id 3
+    DEL Pair 3
+    deleted 15 3
+
+======== 种子 399 ========
+—— 第 1 个事务，只读 master
+upsert Entry(id=6)：uid=51；新建的还有 note=2 owner=0 uid=-7
+    master: HGETALL Entry 6
+Unit.get(key=57)
+    master: ZRANGE Unit.key [57 .. 57] limit 1
+    master: HGETALL Unit 8
+update Entry 6：uid=-3 note=2
+Unit.get(index_name='id', query_value=8)
+别的事务 Unit：写 8 key=99 code=b'' note=39
+Unit.range('name', '48')
+别的事务 Unit：写 8 code=b'a' grade=0 key=4 kind='é' name='abc' note=0 owner=2 rank=2.5 score=1.5 slot=12 zone=1
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 6=2
+    VER Unit 8=1
+    UNIQ Entry.uid -3 UNIQUE 'Entry.uid id=6 update'
+    HSET Entry 6 _version=3 note=2 uid=-3
+    ZREM Entry 6: uid 52
+    ZADD Entry 6: uid -3
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:8 exp:1 got:3
+—— 第 2 个事务
+Entry.get_by_id(2)
+    HGETALL Entry 2
+Entry.get_by_id(2)
+commit
+—— 第 3 个事务，只读 master
+Unit.get('key', 61, _group=None)
+    master: ZRANGE Unit.key [61 .. 61] limit 1
+    master: HGETALL Unit 2
+delete Unit 2**70
+    LookupError: Row not existing: not in cache or already deleted.
+upsert Unit(slot=20, zone=0)：rank=-1.0 grade=2 zone=0；新建的还有 code=b'ab' grade=1 key=106 kind='' name='51' note=2 owner=3 rank=2.5 score=inf
+    master: ZRANGE Unit.slot[0] [20 .. 20] limit 1
+    master: HGETALL Unit 6
+别的事务 Unit：删 2
+—— 第 4 个事务
+Entry.get(id=5)
+    HGETALL Entry 5
+Unit.get(id=8)
+    HGETALL Unit 8
+update Entry 5：owner=-1 uid=-38 note=2
+    ValueError: Entry.owner 是提交序号列 seq 的分组列，这一行已经有号（1），不能改分组列：搬到别的组会和那一组的号重复
+Unit.range(score=(-2.5, 0.5), limit=2)
+    ZRANGE Unit.score [-2.5 .. 0.5] limit 2
+    HGETALL Unit -3 1
+update Unit 1：key=13
+别的事务 Unit：写 1 note=86
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Unit 1=1
+    VER Entry 5=2
+    VER Unit 8=3 -3=1
+    CNT Unit.score [-2.5 .. -2.5#1] = 2 'Unit.score'
+    UNIQ Unit.key 13 UNIQUE 'Unit.key id=1 update'
+    HSET Unit 1 _version=2 key=13
+    ZREM Unit 1: key 76
+    ZADD Unit 1: key 13
+    PUBLISH Unit 1
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:1 exp:1 got:2
+Unit.count(id=(0, 0), _group={})
+    AssertionError: Session must be used in `async with` block
+—— 第 5 个事务
+别的事务 Unit：写 1 note=64；删 9223372036854775807
+Unit.get(slot=4, zone=2)
+    ZRANGE Unit.slot[2] [4 .. 4] limit 1
+Unit.get(id=9)
+    HGETALL Unit 9
+Unit.get(score=-0.0)
+Unit.get_by_id(1)
+    HGETALL Unit 1
+Unit.get(grade=1)
+Rare.get(heat=-2.25)
+    ZRANGE Rare.heat [-2.25 .. -2.25] limit 1
+    HGETALL Rare 0
+delete Rare 0
+update Unit 9：note=1
+Unit.range('slot', 19, 19, 2, False, True, zone=1)
+    ZRANGE Unit.slot[1] [19 .. 19] limit 2
+Unit.range(slot=(4, 4), zone=1, limit=1)
+Unit.count(score=('(-inf', inf))
+    ZLEXCOUNT Unit.score (-inf .. inf]
+delete Unit 9
+update Unit 9：改回原样
+    LookupError: Cannot update: row id not found in cache.
+别的事务 Rare：删 0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 9=1
+    VER Rare 0=4
+    VER Unit 1=3
+    CNT Unit.slot[2] [4 .. 4] = 0 'Unit.slot'
+    CNT Unit.slot[1] [19 .. 19] = 0 'Unit.slot'
+    CNT Unit.score (-inf .. inf] = 10 'Unit.score'
+    ZREM Unit 9: code b'ab', grade 1, id 9, key 67, name '84', owner -1, rank['é', 1] 2.5, score 0.0, slot[1] 1
+    DEL Unit 9
+    ZREM Rare 0: heat -2.25, id 0, owner 0, uid -29
+    DEL Rare 0
+    deleted 9 0
+    PUBLISH Unit 9
+    RaceCondition: RACE: Version mismatch Rare:{CLU1}:id:0 exp:4 got:false
+Unit.get(grade=1)
+    AssertionError: Session must be used in `async with` block
+—— 第 6 个事务
+别的事务 Unit：删 8
+Unit.get(id=8)
+    HGETALL Unit 8
+别的事务 Unit：写 8 code=b'\xff' grade=0 key=14 kind='é' name='19' note=0 owner=-1 rank=-inf score=-0.0 slot=15 zone=0
+conflicts Unit 8 code=b'ab' grade=2 key=16 kind='' name='98' note=1 owner=1 rank=2.5 score=-0.0 slot=19 zone=1 False
+    AssertionError: row id(8)在session中未寻到，更新操作必须有旧数据。
+drop Unit 8
+Unit.get_by_id(14)
+    HGETALL Unit 14
+Unit.get(id=8)  HGETALL 之前插进：别的事务 Unit：删 8
+别的事务 Unit：写 14 code=b'(a' grade=1 key=37 kind='a' name='82' note=2 owner=3 rank=0.0 score=0.5 slot=13 zone=1
+commit
+—— 第 7 个事务，只读 master
+upsert Rare(id=3)：note=0 owner=1 uid=59；新建的还有 heat=1.5 note=1 owner=0 uid=-9
+    master: HGETALL Rare 3
+Rare.range(id=(-inf, 17), limit=2, desc=True, phantom_check=True)  HGETALL 之前插进：别的事务 Rare：删 17
+    master: ZRANGE Rare.id [-9223372036854775808 .. 17] desc limit 2
+    master: HGETALL Rare 17 16
+Rare.get(id=3)
+Rare.get_by_id(3)
+别的事务 Rare：删 3
+delete Rare 3
+Rare.count(id=(3, 3), phantom_check=True)
+    master: ZLEXCOUNT Rare.id [3 .. 3]
+别的事务 Rare：写 3 heat=0.0 note=0 owner=2 uid=-1
+Rare.get(id=3)
+delete Rare 3
+    LookupError: Row not existing: not in cache or already deleted.
+别的事务 Rare：写 2 heat=0.0 note=0 owner=-1 uid=-47
+commit
+Unit.range(id=(9, '(9'), limit=0)
+    AssertionError: Session must be used in `async with` block
+—— 第 8 个事务
+delete Unit 1
+    LookupError: Row not existing: not in cache or already deleted.
+Unit.count(grade=(2, inf))
+    ZLEXCOUNT Unit.grade [2 .. 127]
+Unit.range(grade=('[1', 2), limit=2)
+    ZRANGE Unit.grade [1 .. 2] limit 2
+    HGETALL Unit 9 14
+Unit.count(grade=(2, 2))
+    ZLEXCOUNT Unit.grade [2 .. 2]
+delete Unit 1
+    LookupError: Row not existing: not in cache or already deleted.
+别的事务 Unit：写 9223372036854775807 code=b'a\x00b' grade=1 key=60 kind='a' name='102' note=1 owner=0 rank=-inf score=1.5 slot=17 zone=2
+commit
+—— 第 9 个事务
+Rare.get('id', 2)
+    HGETALL Rare 2
+Rare.range(id=(-inf, inf), limit=-1, desc=False)  HGETALL 之前插进：别的事务 Rare：删 20
+    ZRANGE Rare.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Rare 3 5 8 10 11 12 13 16 19 20 9223372036854775807
+别的事务 Rare：写 11 note=20
+commit
+—— 第 10 个事务
+Entry.get('owner', 2)
+    ZRANGE Entry.owner [2 .. 2] limit 1
+    HGETALL Entry 6
+conflicts Entry 0 uid=52 owner=3 False
+insert Entry None：note=2 owner=-1 uid=-34
+Entry.range('owner', -1, '(-1', limit=2, desc=True)
+Entry.get(id=3)
+    HGETALL Entry 3
+delete Entry 6
+Entry.range(owner=(-inf, 2), limit=-1, phantom_check=False)
+    ZRANGE Entry.owner [-2147483648 .. 2] limit -1
+    HGETALL Entry -3 11 18 -9223372036854775808 5 14 7 19
+Entry.get_by_id(3)
+Entry.get(owner=1)
+insert Entry 19：note=2 owner=2 uid=27
+    AssertionError: session中已存在该row id(19)，插入操作必须没有旧数据。
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 6=2 0=2 3=2 -3=2 11=2 18=2 -9223372036854775808=2 5=2 14=2 7=2 19=2
+    CNT Entry.owner [2147483647 .. -2147483648] = 0 'Entry.owner'
+    NX Entry 1000001 UNIQUE 'Entry.id id=1000001 insert'
+    UNIQ Entry.id 1000001 UNIQUE 'Entry.id id=1000001 insert'
+    UNIQ Entry.uid -34 UNIQUE 'Entry.uid id=1000001 insert'
+    HSET Entry 1000001 _version=? id=1000001 note=2 owner=-1 uid=-34 seq='' 发第 1 组的号，加进 Entry.seq[-1]
+    ZADD Entry 1000001: id 1000001, owner -1, uid -34
+    ZREM Entry 6: id 6, owner 2, seq[2] 3, uid 52
+    DEL Entry 6
+    deleted 6
+    INCRBY Entry.seq[-1] 1
+
+======== 种子 606 ========
+—— 第 1 个事务，只读 master
+Pair.range(a=(-inf, inf), b=18, limit=-7)
+    master: ZRANGE Pair.a[18] [-2147483648 .. 2147483647] limit -7
+    master: HGETALL Pair 2 11
+update Pair 2：note=1
+scribble Pair 11：a=2 b=4 note=1
+update Pair 2：note=1 a=1 b=11
+update Pair 2：b=2 note=0 a=2
+update Pair 11：a=0 id=5
+    LookupError: Cannot update: row id not found in cache.
+Pair.count(id=('[5', 5))
+    master: ZLEXCOUNT Pair.id [5 .. 5]
+别的事务 Pair：写 11 a=1 b=4 note=2
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 2=3 11=3
+    CNT Pair.a[18] [-2147483648 .. 2147483647] = 2 'Pair.a'
+    CNT Pair.id [5 .. 5] = 0 'Pair.id'
+    UNIQ Pair.a[2] 2 UNIQUE 'Pair.a(b) id=2 update'
+    UNIQ Pair.b[2] 2 UNIQUE 'Pair.b(a) id=2 update'
+    HSET Pair 2 _version=4 a=2 b=2
+    ZREM Pair 2: a[18] 1, b[1] 18
+    ZADD Pair 2: a[2] 2, b[2] 2
+    RaceCondition: RACE: Version mismatch Pair:{CLU1}:id:11 exp:3 got:4
+—— 第 2 个事务
+Unit.range(rank=(-1.0, -1.0), kind='a', zone=2, limit=-1)
+    ZRANGE Unit.rank['a', 2] [-1.0 .. -1.0] limit -1
+    HGETALL Unit -9223372036854775808
+Unit.get(name='45')  ZRANGE 之前插进：edit Unit 11：note=53
+    ZRANGE Unit.name ['45' .. '45'] limit 1
+    HGETALL Unit 11
+delete Unit 17.0
+    LookupError: Row not existing: not in cache or already deleted.
+Unit.count(zone=0, slot=(15, 15))
+    ZLEXCOUNT Unit.slot[0] [15 .. 15]
+Unit.get('grade', 2)
+Unit.get('slot', 2, _group={'zone': 1})  ZRANGE 之后插进：Unit.range(owner=('(-inf', 0), limit=1)
+    ZRANGE Unit.slot[1] [2 .. 2] limit 1
+    ZRANGE Unit.owner [-9223372036854775808 .. 0] limit 1
+    HGETALL Unit 3
+    HGETALL Unit 17
+Unit.count('owner', -1, -1)
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+Unit.range(id=(-inf, inf), limit=-1, desc=False)  HGETALL 之前插进：别的事务 Unit：删 -3
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -3 2 5 12 14 15 16 18
+Unit.count(code=(b'((a', b'(a'), phantom_check=False)
+    ZLEXCOUNT Unit.code (b'(a' .. b'a')
+Unit.count(slot=(-inf, '(20'), zone=1)
+    ZLEXCOUNT Unit.slot[1] [0 .. 19]
+commit
+    InconsistentRangeRead: RACE: Inconsistent range read Unit.id id=-3
+—— 第 3 个事务
+Unit.range(key=(72, 72), phantom_check=True, limit=1, desc=False)
+    ZRANGE Unit.key [72 .. 72] limit 1
+drop Unit 7
+    HGETALL Unit 7
+Unit.get(key=72)
+别的事务 Unit：写 11 code=b'\xff' grade=127 key=72 kind='é' name='88' note=1 owner=1 rank=0.0 score=nan slot=0 zone=0
+Unit.get_by_id(11)
+    HGETALL Unit 11
+upsert Unit(key=72)：grade=0；新建的还有 code=b'\xff' grade=-128 kind='a' name='21' note=1 owner=3 rank=2.5 score=0.0 slot=23 zone=2
+别的事务 Unit：写 10 code=b'a\x00b' grade=0 key=72 kind='a' name='19' note=2 owner=-1 rank=2.5 score=nan slot=22 zone=0
+    UniqueViolation: UNIQUE: Unique violation Unit.key id=10 insert
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 11=2
+    NX Unit 7 RACE 'Unit.id id=7 observed absent'
+    CNT Unit.key [72 .. 72] = 0 'Unit.key'
+    HSET Unit 11 _version=3 grade=0
+    ZREM Unit 11: grade 127
+    ZADD Unit 11: grade 0
+    PUBLISH Unit 11
+    RaceCondition: RACE: Range changed Unit.key
+—— 第 4 个事务
+Entry.count(uid=('(-32', '[-32'), phantom_check=None)
+Unit.get(id=11)
+    HGETALL Unit 11
+Unit.get_by_id(11)
+Unit.range('owner', 1, inf, _group=None, limit=1, phantom_check=0)
+    ZRANGE Unit.owner [1 .. 9223372036854775807] limit 1
+    HGETALL Unit 2
+Unit.count('name', '17')
+    ZLEXCOUNT Unit.name ['17' .. '17']
+Unit.range(owner=(1, 1), limit=-1, desc=True)
+    ZRANGE Unit.owner [1 .. 1] desc limit -1
+    HGETALL Unit 14 5
+commit
+—— 第 5 个事务
+Pair.range(a=('(-inf', inf), _group={'b': 13}, limit=1, desc=True)
+    ZRANGE Pair.a[13] [-2147483648 .. 2147483647] desc limit 1
+    HGETALL Pair 18
+Pair.get(id=18)  HGETALL 之前插进：Pair.range(b=('(13', inf), _group={'a': 2}, limit=1000)
+Entry.range(owner=(0, 2), limit=1, desc=True)
+    ZRANGE Entry.owner [0 .. 2] desc limit 1
+    HGETALL Entry 9223372036854775807
+Pair.count(a=(2, 2), _group={'b': 0})
+    ZLEXCOUNT Pair.a[0] [2 .. 2]
+Pair.get(b=13, a=2)
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['b', 'a'] 几个索引，请用 index_name、_group 参数指定
+conflicts Pair 18 a=0 b=23 note=2 False
+Pair.range(id=('[18', 18), limit=2, phantom_check=False)
+Pair.get_by_id(18)
+Pair.range(id=('[3', inf), limit=2, desc=True)
+    ZRANGE Pair.id [3 .. 9223372036854775807] desc limit 2
+    HGETALL Pair 9223372036854775807
+Pair.range('id', -inf)
+别的事务 Pair：写 18 b=23 note=44；写 6 a=0 note=42
+    UniqueViolation: UNIQUE: Unique violation Pair.a(b) id=18 update
+Pair.get(id=18)
+commit
+—— 第 6 个事务
+Unit.get_by_id(14)
+    HGETALL Unit 14
+别的事务 Unit：删 14
+delete Unit 14
+Unit.count(name=('106', '106'), phantom_check=False)
+    ZLEXCOUNT Unit.name ['106' .. '106']
+insert Unit 13：code=b'(a' grade=127 key=31 kind='' name='106' note=1 owner=2 rank=-1.0 score=-2.5 slot=17 zone=0
+别的事务 Unit：写 8 code=b'' grade=0 key=31 kind='é' name='106' note=1 owner=0 rank=-1.0 score=1.5 slot=13 zone=1
+Unit.get(name='106')
+Unit.get_by_id(8)
+    HGETALL Unit 8
+别的事务 Unit：删 8
+delete Unit 8
+别的事务 Unit：写 13 code=b'ab' grade=1 key=87 kind='' name='15' note=0 owner=-1 rank=0.0 score=-2.5 slot=19 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name '106' RACE 'Unit.name id=13 insert'
+    VER Unit 14=1 8=11
+    NX Unit 13 UNIQUE 'Unit.id id=13 insert'
+    UNIQ Unit.id 13 UNIQUE 'Unit.id id=13 insert'
+    UNIQ Unit.key 31 UNIQUE 'Unit.key id=13 insert'
+    UNIQ Unit.slot[0] 17 UNIQUE 'Unit.slot(zone) id=13 insert'
+    HSET Unit 13 _version=? code='(a' grade=127 id=13 key=31 kind='' name=106 note=1 owner=2 rank=-1.0 score=-2.5 slot=17 zone=0
+    ZADD Unit 13: code b'(a', grade 127, id 13, key 31, name '106', owner 2, rank['', 0] -1.0, score -2.5, slot[0] 17
+    ZREM Unit 14: code b'ab', grade 2, id 14, key 85, name '106', owner 1, rank['', 0] -1.0, score 0.0, slot[0] 15
+    DEL Unit 14
+    ZREM Unit 8: code b'', grade 0, id 8, key 31, name '106', owner 0, rank['é', 1] -1.0, score 1.5, slot[1] 13
+    DEL Unit 8
+    deleted 14 8
+    PUBLISH Unit 13 14 8
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:14 exp:1 got:false
+—— 第 7 个事务，只读 master
+Rare.get(id=7)
+    master: HGETALL Rare 7
+Rare.range(heat=(-inf, -2.25), limit=2, phantom_check=False)
+    master: ZRANGE Rare.heat [-inf .. -2.25] limit 2
+    master: HGETALL Rare 10
+Rare.range('heat', -2.25, -2.25, limit=9223372036854775807, desc=True)  HGETALL 之前插进：别的事务 Rare：写 7 heat=0.0 note=5
+    master: ZRANGE Rare.heat [-2.25 .. -2.25] desc limit 9223372036854775807
+Rare.get(id=7)
+commit
+—— 第 8 个事务
+别的事务 Entry：写 15 uid=46
+别的事务 Entry：写 10 note=1 owner=1 uid=0
+别的事务 Entry：写 2 note=2 owner=3 uid=0
+    UniqueViolation: UNIQUE: Unique violation Entry.uid id=2 insert
+insert Entry 6：note=0 owner=0 uid=0
+commit
+    master: 提交，和 Entry 1 同一个节点
+    NX Entry 6 UNIQUE 'Entry.id id=6 insert'
+    UNIQ Entry.id 6 UNIQUE 'Entry.id id=6 insert'
+    UNIQ Entry.uid 0 UNIQUE 'Entry.uid id=6 insert'
+    HSET Entry 6 _version=? id=6 note=0 owner=0 uid=0 seq='' 发第 1 组的号，加进 Entry.seq[0]
+    ZADD Entry 6: id 6, owner 0, uid 0
+    INCRBY Entry.seq[0] 1
+    UniqueViolation: UNIQUE: Unique violation Entry.uid id=6 insert
+—— 第 9 个事务
+Rare.get(owner=2)
+    ZRANGE Rare.owner [2 .. 2] limit 1
+    HGETALL Rare 2
+update Rare 2：note=2
+Rare.range(owner=(-inf, 0), limit=2)
+    ZRANGE Rare.owner [-2147483648 .. 0] limit 2
+    HGETALL Rare 4 1
+Unit.count(name=('30', '67'))
+    ZLEXCOUNT Unit.name ['30' .. '67']
+delete Rare 2
+insert Rare None：heat=1.5 note=1 owner=1 uid=42
+别的事务 Rare：写 4 heat=1.5 note=0 owner=1 uid=-55
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 2=4 4=4 1=4
+    CNT Rare.owner [-2147483648 .. 0#1] = 2 'Rare.owner'
+    CNT Unit.name ['30' .. '67'] = 2 'Unit.name'
+    NX Rare 1000001 UNIQUE 'Rare.id id=1000001 insert'
+    UNIQ Rare.id 1000001 UNIQUE 'Rare.id id=1000001 insert'
+    UNIQ Rare.uid 42 UNIQUE 'Rare.uid id=1000001 insert'
+    HSET Rare 1000001 _version=? heat=1.5 id=1000001 note=1 owner=1 uid=42
+    ZADD Rare 1000001: heat 1.5, id 1000001, owner 1, uid 42
+    ZREM Rare 2: heat nan, id 2, owner 2, uid 49
+    DEL Rare 2
+    deleted 2
+    RaceCondition: RACE: Version mismatch Rare:{CLU1}:id:4 exp:4 got:5
+—— 第 10 个事务，只读 master
+Unit.count(key=(41, 41), phantom_check=True)
+    master: ZLEXCOUNT Unit.key [41 .. 41]
+Unit.get(key=41)
+    master: ZRANGE Unit.key [41 .. 41] limit 1
+    master: HGETALL Unit 2
+Unit.get_by_id(2)
+别的事务 Unit：写 2 key=27；写 11 key=41
+commit
+
+======== 种子 607 ========
+—— 第 1 个事务，只读 master
+Unit.range(id=(-inf, inf), limit=-1, desc=False)  HGETALL 之前插进：别的事务 Unit：删 20
+    master: ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    master: HGETALL Unit -9223372036854775808 1 2 3 4 5 6 8 11 17 20 9223372036854775807
+scribble Unit -9223372036854775808：zone=1 kind='é' name='ab'
+Unit.range(key=('(8', 28), _group={}, limit=3, desc=True)
+    master: ZRANGE Unit.key [9 .. 28] desc limit 3
+Unit.get(rank=-inf, kind='a', zone=0)
+insert Unit 9：code=b'(a' grade=0 key=109 kind='a' name='112' note=1 owner=1 rank=-1.0 score=-0.0 slot=0 zone=2
+    UniqueViolation: Insert failed: row.name violates a unique index (duplicate within transaction)
+update Unit 3：rank=1.0 owner=1
+别的事务 Unit：写 6 code=b'' grade=127 key=108 kind='a' name='89' note=1 owner=2 rank=-1.0 score=-2.5 slot=10 zone=0
+commit
+    InconsistentRangeRead: RACE: Inconsistent range read Unit.id id=20
+—— 第 2 个事务，只读 master
+Rare.range(uid=(-24, -24), limit=-1)
+    master: ZRANGE Rare.uid [-24 .. -24] limit -1
+    master: HGETALL Rare 15
+别的事务 Rare：删 15
+Rare.get(owner=-1, _group={})
+    master: ZRANGE Rare.owner [-1 .. -1] limit 1
+    master: HGETALL Rare 7
+Rare.get(heat=1.5)
+Rare.get_by_id(-2**63)
+    master: HGETALL Rare -9223372036854775808
+Rare.get('owner', -1)
+commit
+—— 第 3 个事务，只读 master
+Pair.get(id=13)
+    master: HGETALL Pair 13
+别的事务 Pair：写 13 note=25 a=1 b=18
+Pair.count(b=(-inf, inf), a=0)  ZLEXCOUNT 之前插进：Pair.get(b=15, a=0)；drop Pair 13；Pair.get_by_id(13)
+    master: ZLEXCOUNT Pair.b[0] [0 .. 18446744073709551615]
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['b', 'a'] 几个索引，请用 index_name、_group 参数指定
+Pair.get(id=3)  HGETALL 之前插进：别的事务 Pair：写 3 b=20 note=5
+    master: HGETALL Pair 3
+    UniqueViolation: UNIQUE: Unique violation Pair.a(b) id=3 update
+update Pair 13：b=21 _version=5
+    LookupError: Cannot update: row id not found in cache.
+delete Pair 3
+scribble Pair 3：b=1
+upsert Pair(a=0, b=15)：a=1 b=21；新建的还有 note=2
+    ValueError: Pair 的 upsert 条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个 unique 索引，无法区分
+别的事务 Pair：写 13 b=6 note=18
+别的事务 Pair：写 4 b=11 a=2 note=77；删 13
+update Pair 13：note=2 b=1
+    LookupError: Cannot update: row id not found in cache.
+use_master True
+别的事务 Pair：删 13
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 13=3 3=3
+    CNT Pair.b[0] [0 .. 18446744073709551615] = 6 'Pair.b'
+    ZREM Pair 13: a[15] 0, b[0] 15, id 13
+    DEL Pair 13
+    ZREM Pair 3: a[1] 0, b[0] 1, id 3
+    DEL Pair 3
+    deleted 13 3
+    RaceCondition: RACE: Version mismatch Pair:{CLU1}:id:13 exp:3 got:false
+Unit.range(grade=(0, '[127'), limit=1)
+    AssertionError: Session must be used in `async with` block
+—— 第 4 个事务
+Unit.get_by_id(5)
+    HGETALL Unit 5
+Unit.get_by_id(5)
+edit Unit 5：zone=2
+    ValueError: No fields changed, cannot update.
+Unit.range(slot=(13, 13), zone=2, phantom_check=True, limit=1, desc=False)
+Unit.get_by_id(11)
+    HGETALL Unit 11
+Unit.get_by_id(5)
+edit Unit 11：zone=2
+    UniqueViolation: Update failed: row.slot violates a unique index (duplicate within transaction)
+edit Unit 5：zone=2 slot=13
+    ValueError: No fields changed, cannot update.
+Unit.get_by_id(3)
+    HGETALL Unit 3
+commit
+—— 第 5 个事务
+Unit.get_by_id(4)
+    HGETALL Unit 4
+insert Unit None：code=b'a\x00b' grade=2 key=116 kind='é' name='69' note=2 owner=-1 rank=1.0 score=-0.0 slot=0 zone=2
+    UniqueViolation: Insert failed: row.name violates a unique index (duplicate within transaction)
+upsert Unit(key=62)：{}；新建的还有 code=b'(a' grade=127 kind='é' name='76' note=0 owner=3 rank=2.5 score=0.5 slot=21 zone=0
+    ZRANGE Unit.key [62 .. 62] limit 1
+delete Unit 17
+    LookupError: Row not existing: not in cache or already deleted.
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 62 RACE 'Unit.key id=1000002 insert'
+    VER Unit 4=1
+    NX Unit 1000002 UNIQUE 'Unit.id id=1000002 insert'
+    UNIQ Unit.id 1000002 UNIQUE 'Unit.id id=1000002 insert'
+    UNIQ Unit.name '76' UNIQUE 'Unit.name id=1000002 insert'
+    UNIQ Unit.slot[0] 21 UNIQUE 'Unit.slot(zone) id=1000002 insert'
+    HSET Unit 1000002 _version=? code='(a' grade=127 id=1000002 key=62 kind=é name=76 note=0 owner=3 rank=2.5 score=0.5 slot=21 zone=0
+    ZADD Unit 1000002: code b'(a', grade 127, id 1000002, key 62, name '76', owner 3, rank['é', 0] 2.5, score 0.5, slot[0] 21
+    PUBLISH Unit 1000002
+    PUBLISH Unit.owner 3
+—— 第 6 个事务
+Unit.get_by_id(8)  HGETALL 之前插进：别的事务 Unit：写 8 owner=3 note=5
+    HGETALL Unit 8
+Unit.get(zone=1, slot=16)
+别的事务 Unit：写 18 code=b'' grade=0 key=43 kind='' name='32' note=0 owner=2 rank=-1.0 score=-0.0 slot=16 zone=1
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=18 insert
+Unit.get_by_id(8)
+别的事务 Unit：删 8
+delete Unit 8
+Unit.count(slot=(16, 16), zone=1, phantom_check=False)
+    ZLEXCOUNT Unit.slot[1] [16 .. 16]
+Unit.get_by_id(18)
+    HGETALL Unit 18
+drop Unit 8
+upsert Unit(key=21)：{}；新建的还有 code=b'' grade=0 kind='é' name='26' note=1 owner=0 rank=-1.0 score=0.0 slot=0 zone=1
+    ZRANGE Unit.key [21 .. 21] limit 2
+别的事务 Unit：写 11 code=b'(a' grade=127 key=93 kind='é' name='13' note=2 owner=2 rank=1.0 score=1.5 slot=16 zone=1
+insert Unit 14：code=b'\xff' grade=0 key=63 kind='' name='72' note=1 owner=2 rank=1.0 score=1.5 slot=16 zone=1
+同时：Unit.range(owner=(-1, -1), limit=3, desc=True, phantom_check=True)；Unit.get(grade=1)；Unit.get('key', 83)；Unit.get(id=1)
+commit
+    RaceCondition: RACE: Unique violation Unit.slot(zone) id=14 insert
+—— 第 7 个事务，只读 master
+insert Unit 9：code=b'' grade=-128 key=37 kind='a' name='(a' note=1 owner=1 rank=-inf score=1.5 slot=7 zone=2
+Unit.range(key=(37, 37), limit=1, phantom_check=False)
+    master: ZRANGE Unit.key [37 .. 37] limit 1
+drop Unit 9
+Unit.get(key=37)
+Unit.range(key=(37, 37), phantom_check=True, limit=2, desc=False)
+    master: ZRANGE Unit.key [37 .. 37] limit 2
+Unit.get(key=37)
+Unit.get_by_id(20)
+    master: HGETALL Unit 20
+别的事务 Unit：删 20
+delete Unit 20
+    LookupError: Row not existing: not in cache or already deleted.
+Unit.count(key=(37, 37), phantom_check=True)
+    master: ZLEXCOUNT Unit.key [37 .. 37]
+Unit.get_by_id(20)
+commit
+—— 第 8 个事务，只读 master
+Unit.range(key=(113, 113), phantom_check=False, limit=1, desc=False)
+    master: ZRANGE Unit.key [113 .. 113] limit 1
+upsert Unit(key=113)：grade=2 slot=12；新建的还有 code=b'a\x00b' grade=1 kind='a' name='96' note=1 owner=2 rank=1.0 score=-0.0 slot=7 zone=1
+别的事务 Unit：删 0
+edit Unit 0：key=101
+    master: HGETALL Unit 0
+别的事务 Unit：写 0 key=97；写 20 code=b'(a' grade=1 key=113 kind='' name='52' note=1 owner=1 rank=0.0 score=inf slot=6 zone=0
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=0 insert
+conflicts Unit 0 code=b'(a' grade=-128 key=113 kind='a' name='32' note=0 owner=3 rank=2.5 score=1.5 slot=17 zone=1 False
+    AssertionError: row id(0)在session中未寻到，更新操作必须有旧数据。
+edit Unit 0：key=113
+Unit.range(key=(113, 113), phantom_check=False, limit=2, desc=True)  ZRANGE 之前插进：别的事务 Unit：写 -3 code=b'(a' grade=2 key=113 kind='é' name='中' note=0 owner=0 rank=2.5 score=-2.5 slot=6 zone=2
+    master: ZRANGE Unit.key [113 .. 113] desc limit 2
+    master: HGETALL Unit -3
+upsert Unit(key=113)：{}；新建的还有 code=b'a\x00b' grade=127 kind='a' name='32' note=1 owner=0 rank=0.0 score=nan slot=4 zone=2
+Unit.get_by_id(1000002)
+    master: HGETALL Unit 1000002
+Unit.get_by_id(20)
+    master: HGETALL Unit 20
+别的事务 Unit：删 20
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 113 RACE 'Unit.key id=1000004 insert'
+    VER Unit -3=21 1000002=13
+    NX Unit 0 RACE 'Unit.id id=0 observed absent'
+    NX Unit 20 RACE 'Unit.id id=20 observed absent'
+    NX Unit 1000004 UNIQUE 'Unit.id id=1000004 insert'
+    UNIQ Unit.id 1000004 UNIQUE 'Unit.id id=1000004 insert'
+    UNIQ Unit.name '32' UNIQUE 'Unit.name id=1000004 insert'
+    UNIQ Unit.slot[2] 4 UNIQUE 'Unit.slot(zone) id=1000004 insert'
+    HSET Unit 1000004 _version=? code='a\x00b' grade=127 id=1000004 key=113 kind=a name=32 note=1 owner=0 rank=0.0 score=nan slot=4 zone=2
+    ZADD Unit 1000004: code b'a\x00b', grade 127, id 1000004, key 113, name '32', owner 0, rank['a', 2] 0.0, score nan, slot[2] 4
+    PUBLISH Unit 1000004
+    PUBLISH Unit.owner 0
+    RaceCondition: RACE: Unique violation Unit.key id=1000004 insert
+—— 第 9 个事务
+Rare.range(id=(-2**63, 7))
+    ZRANGE Rare.id [-9223372036854775808 .. 7] limit 10
+    HGETALL Rare -9223372036854775808 -3 1 6 7
+insert Rare 18：heat=1.5 note=1 owner=1 uid=20
+Rare.get(heat=nan)
+    ZRANGE Rare.heat [nan .. nan] limit 1
+    ZRANGE Rare.heat [nan .. nan] limit 3
+Rare.count(id=(-2**63, inf))
+    ZLEXCOUNT Rare.id [-9223372036854775808 .. 9223372036854775807]
+别的事务 Rare：写 17 note=19
+insert Entry 9223372036854775807：note=2 owner=1 uid=-23
+update Entry 9223372036854775807：uid=51 note=2
+Pair.get_by_id(9223372036854775807)
+    HGETALL Pair 9223372036854775807
+别的事务 Rare：写 0 heat=nan note=0 owner=2 uid=-12
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare -9223372036854775808=4 -3=4 1=4 6=4 7=4
+    VER Pair 9223372036854775807=3
+    CNT Rare.id [-9223372036854775808 .. 7] = 5 'Rare.id'
+    CNT Rare.id [-9223372036854775808 .. 9223372036854775807] = 11 'Rare.id'
+    NX Rare 18 UNIQUE 'Rare.id id=18 insert'
+    CNT Rare.heat [nan .. nan] = 0 'Rare.heat'
+    NX Rare 18 UNIQUE 'Rare.id id=18 insert'
+    UNIQ Rare.id 18 UNIQUE 'Rare.id id=18 insert'
+    UNIQ Rare.uid 20 UNIQUE 'Rare.uid id=18 insert'
+    NX Entry 9223372036854775807 UNIQUE 'Entry.id id=9223372036854775807 insert'
+    UNIQ Entry.id 9223372036854775807 UNIQUE 'Entry.id id=9223372036854775807 insert'
+    UNIQ Entry.uid 51 UNIQUE 'Entry.uid id=9223372036854775807 insert'
+    HSET Rare 18 _version=? heat=1.5 id=18 note=1 owner=1 uid=20
+    ZADD Rare 18: heat 1.5, id 18, owner 1, uid 20
+    HSET Entry 9223372036854775807 _version=? id=9223372036854775807 note=2 owner=1 uid=51 seq='' 发第 1 组的号，加进 Entry.seq[1]
+    ZADD Entry 9223372036854775807: id 9223372036854775807, owner 1, uid 51
+    INCRBY Entry.seq[1] 1
+    RaceCondition: RACE: Range changed Rare.id
+—— 第 10 个事务
+Unit.get(key=18)
+    ZRANGE Unit.key [18 .. 18] limit 1
+    HGETALL Unit 3
+Unit.count(key=(18, 18), phantom_check=False)
+    ZLEXCOUNT Unit.key [18 .. 18]
+别的事务 Unit：写 3 note=60
+commit
+
+======== 种子 886 ========
+—— 第 1 个事务
+Entry.get(uid=29)
+    ZRANGE Entry.uid [29 .. 29] limit 1
+别的事务 Entry：删 -3
+别的事务 Entry：删 -3
+别的事务 Entry：写 9223372036854775807 uid=-49 note=52；写 5 note=13
+同时：Entry.get(id=5, _group={})；Entry.get(id=20)；Entry.get(seq=3, owner=1)
+update Entry 5：uid=53
+update Entry 5：{}
+    ValueError: No fields changed, cannot update.
+insert Entry 14：note=0 owner=0 uid=49
+update Entry 14：uid=16 note=0
+update Entry 14：owner=0
+    ValueError: No fields changed, cannot update.
+update Entry 14：note=2
+update Entry 5：uid=-56 note=0
+别的事务 Entry：写 8 note=2 owner=3 uid=29
+commit
+    RaceCondition: RACE: Range changed Entry.uid
+—— 第 2 个事务
+edit Unit 7：key=35
+    HGETALL Unit 7
+Unit.get(key=35)
+upsert Unit(key=35)：grade=-128；新建的还有 code=b'(a' grade=0 kind='é' name='81' note=0 owner=3 rank=-inf score=inf slot=6 zone=2
+Unit.get(key=35)
+insert Unit 0：code=b'ab' grade=1 key=116 kind='' name='101' note=0 owner=3 rank=-inf score=0.5 slot=6 zone=0
+Unit.range(key=(35, 35), phantom_check=False, limit=-1, desc=True)
+    ZRANGE Unit.key [35 .. 35] desc limit -1
+Unit.get_by_id(7)
+别的事务 Unit：删 7
+delete Unit 7
+Unit.count(key=(35, 35), phantom_check=True)
+    ZLEXCOUNT Unit.key [35 .. 35]
+Unit.count(key=(35, 35), phantom_check=True)
+    ZLEXCOUNT Unit.key [35 .. 35]
+Unit.count(key=(35, 35), phantom_check=True)
+    ZLEXCOUNT Unit.key [35 .. 35]
+conflicts Unit 7 code=b'(a' grade=1 key=35 kind='a' name='115' note=1 owner=1 rank=0.0 score=-0.0 slot=15 zone=2 False
+    AssertionError: row id(7)在session中未寻到，更新操作必须有旧数据。
+Unit.get_by_id(7)
+别的事务 Unit：写 13 code=b'\xff' grade=2 key=35 kind='' name='57' note=2 owner=1 rank=2.5 score=1.5 slot=15 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 7=1
+    CNT Unit.key [35 .. 35] = 0 'Unit.key'
+    NX Unit 0 UNIQUE 'Unit.id id=0 insert'
+    UNIQ Unit.id 0 UNIQUE 'Unit.id id=0 insert'
+    UNIQ Unit.key 116 UNIQUE 'Unit.key id=0 insert'
+    UNIQ Unit.name '101' UNIQUE 'Unit.name id=0 insert'
+    UNIQ Unit.slot[0] 6 UNIQUE 'Unit.slot(zone) id=0 insert'
+    HSET Unit 0 _version=? code=ab grade=1 id=0 key=116 kind='' name=101 note=0 owner=3 rank=-inf score=0.5 slot=6 zone=0
+    ZADD Unit 0: code b'ab', grade 1, id 0, key 116, name '101', owner 3, rank['', 0] -inf, score 0.5, slot[0] 6
+    ZREM Unit 7: code b'', grade 0, id 7, key 70, name '90', owner 0, rank['é', 1] 1.0, score 1.5, slot[1] 23
+    DEL Unit 7
+    deleted 7
+    PUBLISH Unit 0 7
+    PUBLISH Unit.owner 3
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:7 exp:1 got:false
+—— 第 3 个事务
+Entry.count(owner=(-inf, inf))
+    ZLEXCOUNT Entry.owner [-2147483648 .. 2147483647]
+Entry.get(seq=2, owner=-1)  ZRANGE 之后插进：edit Entry 5：note=21
+    ZRANGE Entry.seq[-1] [2 .. 2] limit 1
+    HGETALL Entry 5
+    HGETALL Entry 19
+Entry.range(uid=(23, 23), _group={})  ZRANGE 之后插进：edit Entry -9223372036854775808：note=84
+    ZRANGE Entry.uid [23 .. 23] limit 10
+    HGETALL Entry -9223372036854775808
+insert Entry 0：note=2 owner=2 uid=40
+delete Entry 0
+update Entry 5：uid=-3 _version=5
+    ValueError: Cannot update _version field.
+delete Entry 19
+update Entry 19：uid=33
+    LookupError: Cannot update: row id not found in cache.
+别的事务 Entry：写 -3 note=2 owner=-1 uid=-38
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 5=3 -9223372036854775808=2 19=2
+    CNT Entry.owner [-2147483648 .. 2147483647] = 12 'Entry.owner'
+    HSET Entry 5 _version=4 note=21
+    HSET Entry -9223372036854775808 _version=3 note=84
+    ZREM Entry 19: id 19, owner -1, seq[-1] 2, uid 45
+    DEL Entry 19
+    deleted 19
+    RaceCondition: RACE: Range changed Entry.owner
+—— 第 4 个事务
+Entry.range('uid', 5, 1, limit=1)
+    ValueError: 区间的下界大于上界：下界=5，上界=1（desc=True 时也按 (下界, 上界) 传）
+upsert Entry(id=20)：note=0 uid=17；新建的还有 note=0 owner=2 uid=17
+    HGETALL Entry 20
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 20=2
+    UNIQ Entry.uid 17 UNIQUE 'Entry.uid id=20 update'
+    HSET Entry 20 _version=3 uid=17
+    ZREM Entry 20: uid 1
+    ZADD Entry 20: uid 17
+—— 第 5 个事务，id 都要自己给
+Unit.get_by_id(-2**63)
+    HGETALL Unit -9223372036854775808
+Unit.get_by_id(-2**63)
+别的事务 Unit：写 -9223372036854775808 slot=13；写 4 zone=2 slot=11
+Unit.get_by_id(4)
+    HGETALL Unit 4
+Unit.range(slot=(11, 11), zone=2, phantom_check=True, limit=2, desc=False)
+别的事务 Unit：写 -9223372036854775808 code=b'' grade=2 key=50 kind='' name='65' note=0 owner=3 rank=-inf score=1.5 slot=5 zone=0
+commit
+—— 第 6 个事务，id 都要自己给
+Entry.get(seq=-3, owner=3)
+    ZRANGE Entry.seq[3] [-3 .. -3] limit 1
+    HGETALL Entry 3
+Entry.range('id', 3, 3, 10, False, True)
+update Entry 3：owner=0
+Entry.count(owner=0, seq=('[-3', '[-3'))
+    ZLEXCOUNT Entry.seq[0] [-3 .. -3]
+delete Entry 3
+upsert Entry(uid=5)：note=0 uid=5；新建的还有 note=0 owner=0
+    ZRANGE Entry.uid [5 .. 5] limit 2
+    LookupError: Entry.uid=5 不存在：本 Session 不发雪花号，upsert 只允许命中已有行，或改用 upsert(id=...) 显式给出 id
+update Entry 3：改回原样
+    LookupError: Cannot update: row id not found in cache.
+update Entry 3：uid=-13 note=0
+    LookupError: Cannot update: row id not found in cache.
+Entry.range(id=(3, 11), limit=1, desc=True)  HGETALL 之前插进：别的事务 Entry：写 11 uid=-13 note=5
+    ZRANGE Entry.id [3 .. 11] desc limit 2
+    HGETALL Entry 11
+Entry.count(owner=('[0', '[0'))
+    ZLEXCOUNT Entry.owner [0 .. 0]
+update Entry 3：note=2 uid=-18
+    LookupError: Cannot update: row id not found in cache.
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 3=2 11=3
+    CNT Entry.seq[0] [-3 .. -3] = 0 'Entry.seq'
+    CNT Entry.id [11#11 .. 11] = 1 'Entry.id'
+    CNT Entry.owner [0 .. 0] = 0 'Entry.owner'
+    ZREM Entry 3: id 3, owner 3, seq[3] -3, uid 5
+    DEL Entry 3
+    deleted 3
+—— 第 7 个事务，只读 master
+Unit.range(name=('19', '73'), limit=1, desc=True)
+    master: ZRANGE Unit.name ['19' .. '73'] desc limit 1
+    master: HGETALL Unit 14
+Unit.range(name=('45', '45'), limit=-1, desc=True)  ZRANGE 之前插进：edit Unit 18：note=27
+    master: ZRANGE Unit.name ['45' .. '45'] desc limit -1
+    master: HGETALL Unit 18
+Unit.range(name=('89', '89'), limit=2)
+    master: ZRANGE Unit.name ['89' .. '89'] limit 2
+    master: HGETALL Unit 4
+Unit.range(name=('(72', '89'), limit=-1, desc=True, phantom_check=False)
+    master: ZRANGE Unit.name ('72' .. '89'] desc limit -1
+    master: HGETALL Unit 15 8
+Unit.range('name', '89', '89', limit=3, phantom_check=0)
+Rare.count(owner=(-inf, '[1'))
+    master: ZLEXCOUNT Rare.owner [-2147483648 .. 1]
+别的事务 Unit：写 0 code=b'(a' grade=-128 key=98 kind='é' name='89' note=2 owner=0 rank=0.0 score=1.5 slot=6 zone=2
+    UniqueViolation: UNIQUE: Unique violation Unit.name id=0 insert
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 18=1 14=1 4=2 15=1 8=1
+    CNT Unit.name ['72'#14 .. '73'] = 1 'Unit.name'
+    CNT Unit.name ['45' .. '45'] = 0 'Unit.name'
+    CNT Rare.owner [-2147483648 .. 1] = 6 'Rare.owner'
+    HSET Unit 18 _version=2 note=27
+    PUBLISH Unit 18
+—— 第 8 个事务，只读 master
+Unit.get(rank=-inf, kind='', zone=0)
+    master: ZRANGE Unit.rank['', 0] [-inf .. -inf] limit 1
+    master: HGETALL Unit -9223372036854775808
+Unit.range(rank=('(-inf', 2.5), kind='', zone=2, limit=5, phantom_check=True)
+    master: ZRANGE Unit.rank['', 2] (-inf .. 2.5] limit 5
+    master: HGETALL Unit 16
+Unit.count(rank=('[-inf', -inf), kind='', zone=2)
+    master: ZLEXCOUNT Unit.rank['', 2] [-inf .. -inf]
+scribble Unit 16：score=0.5
+同时：Unit.count(id=(14, 14))；Unit.count(rank=('(-inf', '[-inf'), kind='', zone=0)；Unit.range(rank=('(-inf', -inf), _group={'kind': '', 'zone': 0}, desc=True)；Unit.get(id=14)
+insert Pair 9223372036854775807：a=0 b=9 note=1
+delete Unit 14
+update Unit -9223372036854775808：name='69' kind='é' rank=-1.0
+别的事务 Unit：写 16 code=b'ab' grade=127 key=105 kind='é' name='39' note=2 owner=0 rank=2.5 score=0.5 slot=13 zone=0
+commit
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:16 exp:1 got:2
+—— 第 9 个事务，只读 master
+insert Unit 1：code=b'a\x00b' grade=2 key=82 kind='é' name='28' note=1 owner=0 rank=-inf score=-0.0 slot=6 zone=0
+Unit.range(id=(-inf, inf), limit=-1, desc=True)  HGETALL 之前插进：别的事务 Unit：删 15
+    master: ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] desc limit -1
+    master: HGETALL Unit 18 17 16 15 14 13 10 8 6 4 2 -3 -9223372036854775808
+Unit.count(code=(b'a\x00b', b'a\x00b'), _group={})  ZLEXCOUNT 之前插进：edit Unit 15：note=65
+    master: ZLEXCOUNT Unit.code [b'a\x00b' .. b'a\x00b']
+    master: HGETALL Unit 15
+delete Unit 15
+    LookupError: Row not existing: not in cache or already deleted.
+delete Unit 15
+    LookupError: Row not existing: not in cache or already deleted.
+Unit.range(score=(-inf, 1.5), limit=-1, desc=1)
+    master: ZRANGE Unit.score [-inf .. 1.5] desc limit -1
+Unit.get(score=-2.5)  HGETALL 之前插进：edit Unit 17：note=43；edit Unit 17：note=39；别的事务 Unit：写 17 slot=13 key=30 note=45；写 15 owner=-1 note=13
+Unit.get(id=17)  HGETALL 之前插进：别的事务 Unit：写 17 owner=-1 code=b'(a' name='48' note=5
+update Unit 8：slot=17
+delete Unit 8
+Unit.get_by_id(1)
+别的事务 Unit：写 9223372036854775807 code=b'ab' grade=127 key=41 kind='' name='ab' note=2 owner=1 rank=0.0 score=1.5 slot=4 zone=0
+commit
+    InconsistentRangeRead: RACE: Inconsistent range read Unit.id id=15
+—— 第 10 个事务
+Pair.get('id', 9223372036854775807)
+    HGETALL Pair 9223372036854775807
+Unit.range(id=('[-inf', inf), limit=1, phantom_check=False)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit 1
+    HGETALL Unit -9223372036854775808
+别的事务 Pair：删 2
+Pair.range('b', 4, a=0, limit=-1, desc=True, phantom_check=False)  ZRANGE 之后插进：Pair.get(a=2, b=20)；Pair.get(id=2)
+    ZRANGE Pair.b[0] [4 .. 4] desc limit -1
+    HGETALL Pair 2
+    HGETALL Pair 5
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个索引，请用 index_name、_group 参数指定
+update Unit -9223372036854775808：{}
+    ValueError: No fields changed, cannot update.
+insert Pair 6：a=0 b=0 note=1
+update Pair 5：a=2 note=2
+Pair.range(b=5, a=(-inf, 2), limit=-1)  HGETALL 之前插进：drop Pair 5
+    ZRANGE Pair.a[5] [-2147483648 .. 2] limit -1
+Pair.range(a=(2, inf), b=20)
+    ZRANGE Pair.a[20] [2 .. 2147483647] limit 11
+    HGETALL Pair 18
+update Pair 6：b=6 note=1
+conflicts Pair 5 b=15 a=1 True
+    AssertionError: session中已存在该row id(5)，插入操作必须没有旧数据。
+update Pair 18：改回原样
+    ValueError: No fields changed, cannot update.
+upsert Pair(a=1, b=18446744073709551615)：note=0；新建的还有 note=2
+    ValueError: Pair 的 upsert 条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个 unique 索引，无法区分
+别的事务 Pair：写 9223372036854775807 a=0 b=2 note=2
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Pair 5=3
+    VER Unit -9223372036854775808=14
+    VER Pair 18=3
+    NX Pair 2 RACE 'Pair.id id=2 observed absent'
+    NX Pair 9223372036854775807 RACE 'Pair.id id=9223372036854775807 observed absent'
+    CNT Pair.a[5] [-2147483648 .. 2] = 0 'Pair.a'
+    CNT Pair.a[20] [2 .. 2147483647] = 1 'Pair.a'
+    NX Pair 6 UNIQUE 'Pair.id id=6 insert'
+    UNIQ Pair.a[6] 0 UNIQUE 'Pair.a(b) id=6 insert'
+    UNIQ Pair.b[0] 6 UNIQUE 'Pair.b(a) id=6 insert'
+    UNIQ Pair.id 6 UNIQUE 'Pair.id id=6 insert'
+    UNIQ Pair.a[4] 2 UNIQUE 'Pair.a(b) id=5 update'
+    UNIQ Pair.b[2] 4 UNIQUE 'Pair.b(a) id=5 update'
+    HSET Pair 6 _version=? a=0 b=6 id=6 note=1
+    ZADD Pair 6: a[6] 0, b[0] 6, id 6
+    HSET Pair 5 _version=4 a=2
+    ZREM Pair 5: a[4] 0, b[0] 4
+    ZADD Pair 5: a[4] 2, b[2] 4
+    RaceCondition: RACE: Key already exists Pair.id id=9223372036854775807 observed absent
+Unit.count(name=('40', '51'), _group={})
+    AssertionError: Session must be used in `async with` block
+
+======== 种子 1078 ========
+—— 第 1 个事务，只读 master
+Unit.get(slot=5, zone=1)
+    master: ZRANGE Unit.slot[1] [5 .. 5] limit 1
+    master: HGETALL Unit 14
+Unit.range(id=(-inf, inf), limit=-1, desc=True)  HGETALL 之前插进：别的事务 Unit：删 14
+    master: ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] desc limit -1
+    master: HGETALL Unit 20 16 15 13 11 9 7 5 4 3 2
+update Unit 16：score=-0.0
+delete Unit 13
+别的事务 Unit：写 16 key=8 note=96；写 20 zone=1 note=23
+delete Rare -2**63
+    LookupError: Row not existing: not in cache or already deleted.
+别的事务 Unit：写 20 code=b'ab' grade=2 key=42 kind='' name='99' note=0 owner=-1 rank=1.0 score=0.5 slot=9 zone=2
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 16=1 13=1 14=1 20=1 15=1 11=1 9=1 7=1 5=1 4=1 3=1 2=1
+    CNT Unit.id [-9223372036854775808 .. 9223372036854775807] = 12 'Unit.id'
+    HSET Unit 16 _version=2 score=-0.0
+    ZREM Unit 16: score inf
+    ZADD Unit 16: score 0.0
+    ZREM Unit 13: code b'a\x00b', grade 2, id 13, key 21, name '44', owner 0, rank['é', 0] -1.0, score 0.5, slot[0] 16
+    DEL Unit 13
+    deleted 13
+    PUBLISH Unit 16 13
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:16 exp:1 got:2
+—— 第 2 个事务
+Unit.range(key=(21, 21), limit=1, desc=True)
+    ZRANGE Unit.key [21 .. 21] desc limit 1
+    HGETALL Unit 13
+update Unit 13：score=-0.0 owner=3 name='94'
+update Unit 13：rank=-inf
+update Unit 13：zone=2
+Entry.range(uid=(-18, -18), limit=3, desc=True)
+    ZRANGE Entry.uid [-18 .. -18] desc limit 3
+    HGETALL Entry 8
+别的事务 Unit：写 13 code=b'a' grade=1 key=2 kind='é' name='10' note=1 owner=-1 rank=-1.0 score=1.5 slot=13 zone=1
+—— 第 3 个事务
+Entry.get_by_id(16)
+    HGETALL Entry 16
+upsert Entry(uid=43)：{}；新建的还有 note=2 owner=-1
+    ZRANGE Entry.uid [43 .. 43] limit 1
+Entry.get(uid=43)
+upsert Entry(id=9)：uid=-4；新建的还有 note=1 owner=2 uid=4
+    HGETALL Entry 9
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 43 RACE 'Entry.uid id=1000001 insert'
+    VER Entry 9=2
+    NX Entry 16 RACE 'Entry.id id=16 observed absent'
+    NX Entry 1000001 UNIQUE 'Entry.id id=1000001 insert'
+    UNIQ Entry.id 1000001 UNIQUE 'Entry.id id=1000001 insert'
+    UNIQ Entry.uid -4 UNIQUE 'Entry.uid id=9 update'
+    HSET Entry 1000001 _version=? id=1000001 note=2 owner=-1 uid=43 seq='' 发第 1 组的号，加进 Entry.seq[-1]
+    ZADD Entry 1000001: id 1000001, owner -1, uid 43
+    HSET Entry 9 _version=3 uid=-4
+    ZREM Entry 9: uid -49
+    ZADD Entry 9: uid -4
+    INCRBY Entry.seq[-1] 1
+—— 第 4 个事务
+Pair.get_by_id(20)
+    HGETALL Pair 20
+Pair.get_by_id(9223372036854775807)
+    HGETALL Pair 9223372036854775807
+别的事务 Pair：删 9223372036854775807
+commit
+—— 第 5 个事务，id 都要自己给
+Unit.get_by_id(16)
+    HGETALL Unit 16
+Unit.range(key=(-inf, '[79'), limit=-1, desc=True)
+    ZRANGE Unit.key [-2147483648 .. 79] desc limit -1
+    HGETALL Unit 7 3 5 20 11 9 2 4 15 13
+update Unit 20：owner=1 code=b'a\x00b' slot=20 _version=5
+    ValueError: Cannot update _version field.
+upsert Unit(slot=8, zone=1)：kind='a' note=0 rank=0.0；新建的还有 code=b'a' grade=-128 key=7 kind='é' name='79' note=2 owner=1 rank=0.0 score=nan
+Unit.count(key=(116, inf))  ZLEXCOUNT 之前插进：别的事务 Unit：写 2 slot=17 note=53；删 20；写 7 slot=11 note=78
+    ZLEXCOUNT Unit.key [116 .. 2147483647]
+Unit.range(name=('(20', '20'), limit=1, desc=True)  HGETALL 之前插进：Unit.range(kind='é', zone=1, rank=(0.0, 0.0), desc=True)；edit Unit 7：note=48；Unit.get_by_id(5)
+commit
+—— 第 6 个事务
+Rare.count('uid', -6)
+    ZLEXCOUNT Rare.uid [-6 .. -6]
+Rare.count(uid=(-59, -59))
+    ZLEXCOUNT Rare.uid [-59 .. -59]
+Pair.range(b=(18446744073709551615, '[18446744073709551615'), a=0, limit=1)
+    ZRANGE Pair.b[0] [18446744073709551615 .. 18446744073709551615] limit 1
+    HGETALL Pair 20
+update Pair 20：改回原样
+    ValueError: No fields changed, cannot update.
+update Pair 20：b=5
+Rare.range(heat=(-2.25, -2.25), _group={}, limit=2, desc=True)
+    ZRANGE Rare.heat [-2.25 .. -2.25] desc limit 2
+    HGETALL Rare 20 14
+update Rare 20：改回原样
+    ValueError: No fields changed, cannot update.
+Rare.get(id=8)
+    HGETALL Rare 8
+insert Rare 0：heat=nan note=0 owner=-1 uid=-59
+update Rare 0：uid=-44
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 20=3
+    VER Rare 20=2147483647 14=2147483647 8=2147483647
+    CNT Rare.uid [-6 .. -6] = 1 'Rare.uid'
+    CNT Rare.uid [-59 .. -59] = 1 'Rare.uid'
+    CNT Rare.heat [-2.25#14 .. -2.25] = 2 'Rare.heat'
+    UNIQ Pair.a[5] 0 UNIQUE 'Pair.a(b) id=20 update'
+    UNIQ Pair.b[0] 5 UNIQUE 'Pair.b(a) id=20 update'
+    NX Rare 0 UNIQUE 'Rare.id id=0 insert'
+    UNIQ Rare.id 0 UNIQUE 'Rare.id id=0 insert'
+    UNIQ Rare.uid -44 UNIQUE 'Rare.uid id=0 insert'
+    HSET Pair 20 _version=4 b=5
+    ZREM Pair 20: a[18446744073709551615] 0, b[0] 18446744073709551615
+    ZADD Pair 20: a[5] 0, b[0] 5
+    HSET Rare 0 _version=? heat=nan id=0 note=0 owner=-1 uid=-44
+    ZADD Rare 0: heat nan, id 0, owner -1, uid -44
+Unit.count(score=(0.0, 0.0))
+    AssertionError: Session must be used in `async with` block
+—— 第 7 个事务
+Unit.get_by_id(3)
+    HGETALL Unit 3
+Unit.get(id=15)
+    HGETALL Unit 15
+Unit.count('slot', 12, zone=2, phantom_check=False)
+    ZLEXCOUNT Unit.slot[2] [12 .. 12]
+Unit.range(slot=(-inf, inf), zone=0, limit=1)
+    ZRANGE Unit.slot[0] [0 .. 255] limit 1
+    HGETALL Unit 9
+update Unit 3：zone=1 key=118
+Entry.get(id=17)
+    HGETALL Entry 17
+Unit.get(id=3)
+Unit.range(slot=('(4', 12), zone=2)
+    ZRANGE Unit.slot[2] [5 .. 12] limit 11
+Unit.get(slot=5, zone=1)
+    ZRANGE Unit.slot[1] [5 .. 5] limit 2
+update Unit 3：zone=2
+别的事务 Unit：删 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=1 15=1 9=1
+    VER Entry 17=2
+    CNT Unit.slot[0] [0 .. 5#9] = 1 'Unit.slot'
+    CNT Unit.slot[2] [5 .. 12] = 1 'Unit.slot'
+    CNT Unit.slot[1] [5 .. 5] = 0 'Unit.slot'
+    UNIQ Unit.key 118 UNIQUE 'Unit.key id=3 update'
+    HSET Unit 3 _version=2 key=118
+    ZREM Unit 3: key 47
+    ZADD Unit 3: key 118
+    PUBLISH Unit 3
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:3 exp:1 got:false
+—— 第 8 个事务
+别的事务 Entry：写 17 note=0 owner=3 uid=53
+insert Entry 17：note=0 owner=2 uid=0 id=17
+Entry.range(id=(17, 17), phantom_check=True, limit=1, desc=False)
+    ZRANGE Entry.id [17 .. 17] limit 1
+    ZRANGE Entry.id [17 .. 17] limit 3
+Entry.count(id=(17, 17), phantom_check=True)
+    ZLEXCOUNT Entry.id [17 .. 17]
+Entry.count(id=(17, 17), phantom_check=True)  ZLEXCOUNT 之后插进：Entry.range(id=(17, 17), phantom_check=True, limit=2, desc=True)
+    ZLEXCOUNT Entry.id [17 .. 17]
+    ZRANGE Entry.id [17 .. 17] desc limit 2
+Entry.range(index_name='owner', _left=3, _right=3, limit=-1)
+    ZRANGE Entry.owner [3 .. 3] limit -1
+    HGETALL Entry 2 5 6
+Entry.range(id=(17, 17), phantom_check=False, limit=-1, desc=True)  HGETALL 之前插进：别的事务 Entry：删 17
+    ZRANGE Entry.id [17 .. 17] desc limit -1
+Entry.get_by_id(17)
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 2=2 5=2 6=2
+    CNT Entry.id [17 .. 17] = 1 'Entry.id'
+    NX Entry 17 UNIQUE 'Entry.id id=17 insert'
+    CNT Entry.id [17 .. 17] = 0 'Entry.id'
+    NX Entry 17 UNIQUE 'Entry.id id=17 insert'
+    CNT Entry.owner [3 .. 3] = 3 'Entry.owner'
+    NX Entry 17 UNIQUE 'Entry.id id=17 insert'
+    UNIQ Entry.id 17 UNIQUE 'Entry.id id=17 insert'
+    UNIQ Entry.uid 0 UNIQUE 'Entry.uid id=17 insert'
+    HSET Entry 17 _version=? id=17 note=0 owner=2 uid=0 seq='' 发第 1 组的号，加进 Entry.seq[2]
+    ZADD Entry 17: id 17, owner 2, uid 0
+    INCRBY Entry.seq[2] 1
+    UniqueViolation: UNIQUE: Key already exists Entry.id id=17 insert
+—— 第 9 个事务，只读 master
+drop Entry 2
+    master: HGETALL Entry 2
+Entry.count(id=(2, 2), phantom_check=False)
+    master: ZLEXCOUNT Entry.id [2 .. 2]
+insert Entry 2：note=0 owner=-1 uid=-50 id=2
+    ValueError: Entry 的行 id=2 已在本事务中删除，不能再用同一个 id insert；要改这行请直接 update，不要先删再插
+Entry.range(id=(2, 2), limit=1, phantom_check=False)
+    master: ZRANGE Entry.id [2 .. 2] limit 2
+drop Entry 2
+Entry.get(id=2)
+Entry.get_by_id(2)
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 2=2
+    ZREM Entry 2: id 2, owner 3, seq[3] 3, uid -13
+    DEL Entry 2
+    deleted 2
+—— 第 10 个事务
+edit Unit 11：key=38
+    HGETALL Unit 11
+Unit.get(key=31)
+    ZRANGE Unit.key [31 .. 31] limit 2
+conflicts Unit 18 code=b'' grade=2 key=31 kind='' name='91' note=2 owner=2 rank=1.0 score=0.5 slot=18 zone=2 True
+delete Unit 15
+    LookupError: Row not existing: not in cache or already deleted.
+别的事务 Unit：删 11
+Unit.get_by_id(11)
+别的事务 Unit：写 11 key=117；写 15 key=31
+Unit.get_by_id(15)
+    HGETALL Unit 15
+Unit.range(key=(31, 31), phantom_check=False, limit=-1, desc=False)
+insert Unit 19：code=b'ab' grade=-128 key=31 kind='a' name='40' note=1 owner=1 rank=0.0 score=nan slot=12 zone=2
+    UniqueViolation: Insert failed: row.key violates a unique index (duplicate within transaction)
+insert Unit 19：code=b'' grade=-128 key=31 kind='é' name='37' note=0 owner=0 rank=0.0 score=0.5 slot=18 zone=2
+    UniqueViolation: Insert failed: row.key violates a unique index (duplicate within transaction)
+insert Unit 1：code=b'(a' grade=-128 key=31 kind='é' name='106' note=1 owner=-1 rank=1.0 score=-0.0 slot=22 zone=2
+    UniqueViolation: Insert failed: row.key violates a unique index (duplicate within transaction)
+别的事务 Unit：删 15
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 11=1 15=2
+    UNIQ Unit.key 38 UNIQUE 'Unit.key id=11 update'
+    HSET Unit 11 _version=2 key=38
+    ZREM Unit 11: key 31
+    ZADD Unit 11: key 38
+    PUBLISH Unit 11
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:11 exp:1 got:16
+
+======== 种子 1147 ========
+—— 第 1 个事务，id 都要自己给
+别的事务 Unit：写 8 slot=0 key=106 note=69
+Pair.range(b=(-inf, inf), a=2)
+    ZRANGE Pair.b[2] [0 .. 18446744073709551615] limit 10
+    HGETALL Pair 3 11 19 18
+update Pair 18：a=0
+update Pair 3：b=17 a=1
+别的事务 Rare：写 13 owner=0 note=63
+update Pair 19：改回原样
+    ValueError: No fields changed, cannot update.
+update Pair 3：a=2 note=2 b=2**63
+别的事务 Pair：写 19 note=71
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 3=2 18=2 11=2 19=2
+    CNT Pair.b[2] [0 .. 18446744073709551615] = 4 'Pair.b'
+    UNIQ Pair.a[9223372036854775808] 2 UNIQUE 'Pair.a(b) id=3 update'
+    UNIQ Pair.b[2] 9223372036854775808 UNIQUE 'Pair.b(a) id=3 update'
+    UNIQ Pair.a[22] 0 UNIQUE 'Pair.a(b) id=18 update'
+    UNIQ Pair.b[0] 22 UNIQUE 'Pair.b(a) id=18 update'
+    HSET Pair 3 _version=3 b=9223372036854775808 note=2
+    ZREM Pair 3: a[5] 2, b[2] 5
+    ZADD Pair 3: a[9223372036854775808] 2, b[2] 9223372036854775808
+    HSET Pair 18 _version=3 a=0
+    ZREM Pair 18: a[22] 2, b[2] 22
+    ZADD Pair 18: a[22] 0, b[0] 22
+    RaceCondition: RACE: Version mismatch Pair:{CLU1}:id:19 exp:2 got:3
+—— 第 2 个事务，只读 master
+Pair.get(id=3)
+    master: HGETALL Pair 3
+Pair.range(id=(14, 14), limit=-1, desc=True)
+    master: ZRANGE Pair.id [14 .. 14] desc limit -1
+    master: HGETALL Pair 14
+Pair.count(a=1, b=(9, '(9'))  ZLEXCOUNT 之后插进：drop Pair 19
+update Pair 3：b=21
+Pair.get_by_id(12)
+    master: HGETALL Pair 12
+别的事务 Pair：删 12
+别的事务 Rare：删 12；写 4 uid=-55 heat=nan note=64
+Pair.range('id', 12, '[12', limit=2)
+别的事务 Pair：写 9223372036854775807 a=1 b=2**63 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 3=2 14=2 12=2
+    CNT Pair.b[1] [18446744073709551615 .. 0] = 0 'Pair.b'
+    UNIQ Pair.a[21] 2 UNIQUE 'Pair.a(b) id=3 update'
+    UNIQ Pair.b[2] 21 UNIQUE 'Pair.b(a) id=3 update'
+    HSET Pair 3 _version=3 b=21
+    ZREM Pair 3: a[5] 2, b[2] 5
+    ZADD Pair 3: a[21] 2, b[2] 21
+    RaceCondition: RACE: Version mismatch Pair:{CLU1}:id:12 exp:2 got:false
+—— 第 3 个事务
+Entry.range(uid=(-7, -7), phantom_check=True, limit=1, desc=False)
+    ZRANGE Entry.uid [-7 .. -7] limit 1
+Entry.range(uid=(-7, -7), phantom_check=False, limit=1, desc=False)  HGETALL 之前插进：别的事务 Entry：删 -3
+    ZRANGE Entry.uid [-7 .. -7] limit 1
+upsert Entry(uid=-7)：{}；新建的还有 note=0 owner=0
+edit Entry -3：uid=23
+    HGETALL Entry -3
+Entry.range(uid=(23, 23), phantom_check=True, limit=1, desc=True)
+    ZRANGE Entry.uid [23 .. 23] desc limit 1
+insert Entry 10：note=1 owner=3 uid=-7
+    UniqueViolation: Insert failed: row.uid violates a unique index (duplicate within transaction)
+edit Entry 10：uid=-15
+    HGETALL Entry 10
+Entry.count(uid=(-15, -15), phantom_check=False)
+    ZLEXCOUNT Entry.uid [-15 .. -15]
+Entry.get_by_id(10)
+Entry.get_by_id(10)
+别的事务 Entry：删 10
+delete Entry 10
+    LookupError: Row not existing: not in cache or already deleted.
+Entry.count(uid=(-7, -7), phantom_check=False)
+    ZLEXCOUNT Entry.uid [-7 .. -7]
+别的事务 Entry：写 10 note=2 owner=0 uid=15
+—— 第 4 个事务
+conflicts Entry 9 note=2 owner=2 uid=-46 True
+Entry.get(index_name='owner', query_value=-1)
+    ZRANGE Entry.owner [-1 .. -1] limit 1
+    HGETALL Entry 18
+update Entry 18：note=0 uid=55
+delete Entry 18
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 18=1
+    ZREM Entry 18: id 18, owner -1, seq[-1] 1, uid 28
+    DEL Entry 18
+    deleted 18
+—— 第 5 个事务
+Entry.range(seq=('(1', 1), owner=3)
+Entry.get(id=11)
+    HGETALL Entry 11
+commit
+—— 第 6 个事务，只读 master
+Entry.count('seq', -inf, owner=3, phantom_check=False)
+Unit.count(grade=(-128, -128))
+    master: ZLEXCOUNT Unit.grade [-128 .. -128]
+Entry.range(seq=(-inf, '(6'), owner=0, limit=-1)
+    master: ZRANGE Entry.seq[0] [-9223372036854775808 .. 5] limit -1
+    master: HGETALL Entry 7 15 3 9 17
+commit
+—— 第 7 个事务
+Unit.get(slot=0, _group={'zone': 0})
+    ZRANGE Unit.slot[0] [0 .. 0] limit 1
+Unit.range(slot=(13, 13), zone=1, limit=1000)
+    ZRANGE Unit.slot[1] [13 .. 13] limit 1000
+Unit.get(id=17)
+    HGETALL Unit 17
+Unit.range(slot=(0, 12), zone=2)  ZRANGE 之后插进：Unit.get(slot=0, _group={'zone': 2})；Unit.get('id', 20)；别的事务 Unit：写 17 key=39 note=49；写 20 slot=20 name='75' note=40
+    ZRANGE Unit.slot[2] [0 .. 12] limit 10
+    ZRANGE Unit.slot[2] [0 .. 0] limit 1
+    HGETALL Unit 20
+    HGETALL Unit 9 19
+    UniqueViolation: UNIQUE: Unique violation Unit.key id=17 update
+update Unit 20：zone=1 id=5
+    LookupError: Cannot update: row id not found in cache.
+scribble Unit 9：code=b'\xff'
+Unit.range(slot=(6, '[6'), zone=0, limit=np.int64(2))
+Unit.get(slot=0, zone=2)
+Unit.get(slot=0, zone=2)
+delete Unit 5
+    LookupError: Row not existing: not in cache or already deleted.
+Entry.get(id=17)
+    HGETALL Entry 17
+delete Entry 11
+    LookupError: Row not existing: not in cache or already deleted.
+upsert Unit(name='41')：zone=1；新建的还有 code=b'\xff' grade=2 key=78 kind='a' note=2 owner=1 rank=-1.0 score=-2.5 slot=1 zone=2
+Unit.get(zone=1, slot=0)
+    ZRANGE Unit.slot[1] [0 .. 0] limit 2
+    HGETALL Unit 8
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 17=2147483647 20=2147483647 9=2147483647 19=2147483647 8=1
+    VER Entry 17=1
+    CNT Unit.slot[0] [0 .. 0] = 0 'Unit.slot'
+    CNT Unit.slot[1] [13 .. 13] = 0 'Unit.slot'
+    CNT Unit.slot[2] [0 .. 12] = 3 'Unit.slot'
+    UNIQ Unit.slot[1] 6 UNIQUE 'Unit.slot(zone) id=17 update'
+    HSET Unit 17 _version=1 zone=1
+    ZREM Unit 17: rank['a', 0] -1.0, slot[0] 6
+    ZADD Unit 17: rank['a', 1] -1.0, slot[1] 6
+    PUBLISH Unit 17
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=17 update
+—— 第 8 个事务
+Unit.range(name=('24', '46'), limit=-1)
+    ZRANGE Unit.name ['24' .. '46'] limit -1
+    HGETALL Unit 20 9 17 0
+Unit.range(id=(-inf, inf), limit=-1, desc=True)  HGETALL 之前插进：别的事务 Unit：删 18
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] desc limit -1
+    HGETALL Unit 19 18 15 12 8 5 2 1
+Unit.count(score=(nan, inf), phantom_check=0)
+    ZLEXCOUNT Unit.score [nan .. inf]
+Unit.get(id=0)
+别的事务 Unit：写 5 code=b'(a' grade=2 key=1 kind='' name='26' note=1 owner=1 rank=2.5 score=1.5 slot=5 zone=2
+commit
+—— 第 9 个事务，只读 master
+别的事务 Entry：写 1 uid=-1 note=98
+Rare.range(uid=('[-55', 14), limit=1)
+    master: ZRANGE Rare.uid [-55 .. 14] limit 1
+    master: HGETALL Rare 4
+别的事务 Entry：写 9 uid=7 note=79；删 20
+update Rare 4：note=0 uid=59
+update Rare 4：owner=1 heat=1.5 note=2
+Entry.count(owner=1, seq=array([1, 6]), phantom_check=0)  ZLEXCOUNT 之前插进：Entry.get(seq=2, owner=1)
+    master: ZLEXCOUNT Entry.seq[1] [1 .. 6]
+    master: ZRANGE Entry.seq[1] [2 .. 2] limit 1
+Entry.get(owner=1, seq=2)  ZRANGE 之后插进：edit Entry 1：note=94
+    master: ZRANGE Entry.seq[1] [2 .. 2] limit 1
+    master: HGETALL Entry 1
+Unit.count(score=(nan, '(inf'), phantom_check=None)  ZLEXCOUNT 之前插进：edit Unit 17：note=16
+    master: ZLEXCOUNT Unit.score [nan .. inf)
+    master: HGETALL Unit 17
+别的事务 Entry：删 20；写 12 uid=-20 note=81
+update Rare 4：heat=1.5
+    ValueError: No fields changed, cannot update.
+Pair.range(a=(0, 1), b=15)  ZRANGE 之前插进：Pair.range(a=(1, 1), b=5, limit=-1)
+    master: ZRANGE Pair.a[15] [0 .. 1] limit 10
+    master: ZRANGE Pair.a[5] [1 .. 1] limit -1
+    master: HGETALL Pair 14
+    master: HGETALL Pair 5
+upsert Entry(uid=6)：note=1 owner=-1 uid=-40；新建的还有 note=1 owner=1
+    master: ZRANGE Entry.uid [6 .. 6] limit 1
+Entry.range(uid=('(-40', 10), limit=2)  ZRANGE 之后插进：edit Entry 1：note=81；Entry.range(seq=('(2', '[2'), owner=1)
+    master: ZRANGE Entry.uid [-39 .. 10] limit 2
+    master: HGETALL Entry 2 15
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 4=4
+    VER Entry 1=2
+    VER Unit 17=2147483647
+    VER Entry 2=1 15=1
+    VER Pair 14=2 5=2
+    CNT Rare.uid [-55 .. -55#4] = 1 'Rare.uid'
+    CNT Entry.seq[1] [2 .. 2] = 0 'Entry.seq'
+    CNT Entry.uid [6 .. 6] = 0 'Entry.uid'
+    CNT Entry.seq[1] [9223372036854775807 .. -9223372036854775808] = 0 'Entry.seq'
+    CNT Entry.uid [-39 .. -33#15] = 2 'Entry.uid'
+    CNT Pair.a[15] [0 .. 1] = 1 'Pair.a'
+    UNIQ Rare.uid 59 UNIQUE 'Rare.uid id=4 update'
+    NX Entry 1000002 UNIQUE 'Entry.id id=1000002 insert'
+    UNIQ Entry.id 1000002 UNIQUE 'Entry.id id=1000002 insert'
+    UNIQ Entry.uid -40 UNIQUE 'Entry.uid id=1000002 insert'
+    HSET Rare 4 _version=5 heat=1.5 note=2 owner=1 uid=59
+    ZREM Rare 4: heat nan, owner 2, uid -55
+    ZADD Rare 4: heat 1.5, owner 1, uid 59
+    HSET Entry 1000002 _version=? id=1000002 note=1 owner=-1 uid=-40 seq='' 发第 1 组的号，加进 Entry.seq[-1]
+    ZADD Entry 1000002: id 1000002, owner -1, uid -40
+    HSET Entry 1 _version=3 note=81
+    HSET Unit 17 _version=1 note=16
+    PUBLISH Unit 17
+    INCRBY Entry.seq[-1] 1
+—— 第 10 个事务，只读 master
+upsert Rare(id=1)：uid=-36；新建的还有 heat=1.5 note=1 owner=-1 uid=-55
+    master: HGETALL Rare 1
+insert Pair 6：a=2 b=21 note=2
+upsert Pair(id=6)：{}；新建的还有 a=1 b=9223372036854775807 note=0
+delete Pair 6
+update Pair 6：note=2 b=10
+    LookupError: Cannot update: row id not found in cache.
+update Pair 6：b=3
+    LookupError: Cannot update: row id not found in cache.
+use_master True
+upsert Pair(id=6)：b=20 note=2 a=0；新建的还有 a=2 b=17 note=1
+    master: HGETALL Pair 6
+upsert Pair(a=2, b=20)：note=1；新建的还有 note=0
+    ValueError: Pair 的 upsert 条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个 unique 索引，无法区分
+别的事务 Pair：删 9223372036854775807
+update Pair 6：{}
+    ValueError: No fields changed, cannot update.
+别的事务 Pair：写 14 note=16
+Pair.range(id=(6, '[6'), limit=-1)
+    master: ZRANGE Pair.id [6 .. 6] limit -1
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 1=3
+    NX Pair 6 RACE 'Pair.id id=6 insert'
+    UNIQ Pair.id 6 RACE 'Pair.id id=6 insert'
+    UNIQ Rare.uid -36 UNIQUE 'Rare.uid id=1 update'
+    UNIQ Pair.a[20] 0 UNIQUE 'Pair.a(b) id=6 insert'
+    UNIQ Pair.b[0] 20 UNIQUE 'Pair.b(a) id=6 insert'
+    HSET Rare 1 _version=4 uid=-36
+    ZREM Rare 1: uid -18
+    ZADD Rare 1: uid -36
+    HSET Pair 6 _version=? a=0 b=20 id=6 note=2
+    ZADD Pair 6: a[20] 0, b[0] 20, id 6
+
+======== 种子 1227 ========
+—— 第 1 个事务
+Unit.get(id=20)
+    HGETALL Unit 20
+Unit.get(id=8)
+    HGETALL Unit 8
+Unit.range(name=('20', '(20'), desc=True)
+别的事务 Unit：写 8 note=43
+commit
+—— 第 2 个事务
+Unit.range(name=('36', '😀'), limit=5)
+    ZRANGE Unit.name ['36' .. '😀'] limit 5
+    HGETALL Unit 9 5 20 11 15
+别的事务 Unit：写 9 name='88' note=64
+Unit.range(score=(inf, inf), _group={}, limit=3, desc=True)
+    ZRANGE Unit.score [inf .. inf] desc limit 3
+    HGETALL Unit 18
+Unit.get(name='36')
+Unit.count('owner', '[0', phantom_check=False)
+    ZLEXCOUNT Unit.owner [0 .. 0]
+Unit.count(name=('36', '36'), phantom_check=None)
+    ZLEXCOUNT Unit.name ['36' .. '36']
+别的事务 Unit：写 6 code=b'a\x00b' grade=127 key=78 kind='a' name='36' note=1 owner=-1 rank=2.5 score=1.5 slot=23 zone=1
+commit
+—— 第 3 个事务，只读 master
+别的事务 Unit：写 4 key=116
+Unit.get(key=82)
+    master: ZRANGE Unit.key [82 .. 82] limit 1
+Unit.get_by_id(4)
+    master: HGETALL Unit 4
+别的事务 Unit：写 4 key=72；写 11 key=82
+Unit.get_by_id(11)
+    master: HGETALL Unit 11
+Unit.range(key=(82, 82), phantom_check=False, limit=2, desc=False)
+别的事务 Unit：写 -3 code=b'' grade=1 key=83 kind='' name='13' note=1 owner=1 rank=-inf score=nan slot=5 zone=2
+commit
+—— 第 4 个事务，id 都要自己给
+insert Unit 14：code=b'\xff' grade=127 key=117 kind='a' name='99' note=1 owner=-1 rank=1.0 score=0.5 slot=6 zone=0
+Unit.range(name=('99', '99'), limit=1, phantom_check=False)
+    ZRANGE Unit.name ['99' .. '99'] limit 1
+drop Unit 14
+Unit.get(name='99')
+    ZRANGE Unit.name ['99' .. '99'] limit 1
+    HGETALL Unit 18
+insert Unit 14：code=b'' grade=-128 key=119 kind='é' name='99' note=2 owner=2 rank=0.0 score=-2.5 slot=11 zone=1
+    UniqueViolation: Insert failed: row.name violates a unique index (duplicate within transaction)
+Unit.range(name=('99', '99'), limit=1, phantom_check=False)
+commit
+—— 第 5 个事务，只读 master
+conflicts Unit -3 rank=1.0 key=45 False
+同时：Unit.range(score=('[nan', nan), phantom_check=False)；Unit.range(rank=(-inf, '(-1.0'), kind='', zone=2, limit=9223372036854775807, desc=True)；Unit.get(id=-3)；Unit.range(owner=(1, inf), limit=np.int64(2))
+update Unit -3：改回原样
+    ValueError: No fields changed, cannot update.
+update Unit -3：改回原样
+    ValueError: No fields changed, cannot update.
+scribble Unit -3：owner=2 slot=21 grade=0
+insert Unit 2：code=b'' grade=1 key=3 kind='a' name='47' note=0 owner=2 rank=2.5 score=0.5 slot=5 zone=0
+update Unit -3：rank=0.0 name='104'
+update Unit -9223372036854775808：score=nan
+update Unit -3：改回原样
+use_master False
+update Unit -3：key=40
+update Unit 0：改回原样
+    ValueError: No fields changed, cannot update.
+delete Unit -3
+别的事务 Unit：写 7 note=16
+commit
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:7 exp:1 got:2
+—— 第 6 个事务
+Unit.get_by_id(1)
+    HGETALL Unit 1
+drop Unit 1
+edit Unit 19：zone=1 slot=14
+    HGETALL Unit 19
+edit Unit 0：zone=1 slot=14
+    HGETALL Unit 0
+别的事务 Unit：写 0 slot=9
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=0 update
+Unit.count(owner=('[-1', '(-1'))  ZLEXCOUNT 之前插进：别的事务 Unit：删 0；写 10 grade=2 note=72；写 5 name='98' zone=0 note=98；写 6 owner=2 note=31；drop Unit 0；Unit.range(owner=(3, 3), limit=-1, desc=0)
+upsert Unit(zone=1, slot=14)：{}；新建的还有 code=b'(a' grade=0 key=13 kind='a' name='80' note=0 owner=3 rank=-inf score=0.5
+别的事务 Unit：写 9223372036854775807 code=b'' grade=1 key=98 kind='a' name='91' note=1 owner=3 rank=-1.0 score=0.5 slot=13 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 0=1 1=1
+    NX Unit 19 RACE 'Unit.id id=19 observed absent'
+    CNT Unit.owner [9223372036854775807 .. -9223372036854775808] = 0 'Unit.owner'
+    UNIQ Unit.slot[1] 14 UNIQUE 'Unit.slot(zone) id=0 update'
+    HSET Unit 0 _version=2 slot=14
+    ZREM Unit 0: slot[1] 8
+    ZADD Unit 0: slot[1] 14
+    ZREM Unit 1: code b'(a', grade 127, id 1, key 32, name '90', owner -1, rank['', 1] -1.0, score nan, slot[1] 14
+    DEL Unit 1
+    deleted 1
+    PUBLISH Unit 0 1
+—— 第 7 个事务，只读 master
+Unit.count(kind='', zone=2, rank=('(-inf', 0.0))
+    master: ZLEXCOUNT Unit.rank['', 2] (-inf .. 0.0]
+Unit.range(id=(-3, '(inf'), limit=3)
+    master: ZRANGE Unit.id [-3 .. 9223372036854775807] limit 3
+    master: HGETALL Unit -3 0 4
+scribble Unit 0：note=1 key=11
+Unit.range(code=(b'', b'(\xff'), limit=0)  HGETALL 之后插进：edit Unit 6：note=65
+Unit.get(code=b'a\x00b')
+Unit.get(id=-3)
+delete Unit 4
+update Unit -3：zone=2
+    ValueError: No fields changed, cannot update.
+delete Unit 0
+update Unit -3：note=1 _version=5
+    ValueError: Cannot update _version field.
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 0=2 4=8 -3=9
+    CNT Unit.rank['', 2] (-inf .. 0.0] = 1 'Unit.rank'
+    CNT Unit.id [-3 .. 4#4] = 3 'Unit.id'
+    ZREM Unit 0: code b'a\x00b', grade 0, id 0, key 89, name '109', owner 3, rank['é', 1] 2.5, score nan, slot[1] 14
+    DEL Unit 0
+    ZREM Unit 4: code b'', grade 0, id 4, key 72, name '', owner 0, rank['', 0] 0.0, score 0.0, slot[0] 0
+    DEL Unit 4
+    deleted 0 4
+    PUBLISH Unit 0 4
+—— 第 8 个事务
+Pair.range(id=(19, 19), phantom_check=False, limit=1, desc=False)
+    ZRANGE Pair.id [19 .. 19] limit 1
+insert Pair 19：a=2 b=14 note=0 id=19
+Pair.range(id=(19, 19), limit=1, phantom_check=False)
+    ZRANGE Pair.id [19 .. 19] limit 1
+别的事务 Pair：写 19 a=0 b=7 note=0
+—— 第 9 个事务
+Pair.range(b=(2**63, '[9223372036854775808'), a=1, limit=0)
+别的事务 Pair：写 1 note=20；写 11 a=0 note=13
+Pair.get(id=14)
+    HGETALL Pair 14
+delete Pair 14
+Entry.get('uid', -53)
+    ZRANGE Entry.uid [-53 .. -53] limit 1
+    HGETALL Entry -3
+Pair.range(b=(-inf, inf), _group={'a': 2}, limit=3, desc=True)
+    ZRANGE Pair.b[2] [0 .. 18446744073709551615] desc limit 4
+    HGETALL Pair -9223372036854775808 9 1
+别的事务 Entry：写 -3 note=26
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 14=3 -9223372036854775808=3 9=3 1=4
+    VER Entry -3=2
+    CNT Pair.b[2] [6#1 .. 18446744073709551615] = 3 'Pair.b'
+    ZREM Pair 14: a[9223372036854775808] 1, b[1] 9223372036854775808, id 14
+    DEL Pair 14
+    deleted 14
+    RaceCondition: RACE: Version mismatch Entry:{CLU1}:id:-3 exp:2 got:3
+—— 第 10 个事务，只读 master
+Unit.get(code=b'')
+    master: ZRANGE Unit.code [b'' .. b''] limit 1
+    master: HGETALL Unit -3
+update Unit -3：key=53
+Unit.range(id=(-inf, 10), desc=True)
+    master: ZRANGE Unit.id [-9223372036854775808 .. 10] desc limit 10
+    master: HGETALL Unit 10 9 8 7 6 5 -9223372036854775808
+delete Pair 14
+    LookupError: Row not existing: not in cache or already deleted.
+update Unit -3：改回原样
+Unit.get(id=9223372036854775807)
+    master: HGETALL Unit 9223372036854775807
+delete Unit 9223372036854775807
+别的事务 Unit：写 10 rank=2.5 note=74
+别的事务 Unit：删 9223372036854775807；写 5 kind='' name='101' note=44；写 7 slot=4 note=30
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=7 update
+delete Unit 8
+别的事务 Unit：写 8 note=47
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 8=2 9223372036854775807=13 10=1 9=2 7=2 6=6 5=1 -9223372036854775808=1 -3=9
+    CNT Unit.id [-9223372036854775808 .. 10] = 8 'Unit.id'
+    ZREM Unit 8: code b'(a', grade 127, id 8, key 69, name '20', owner -1, rank['', 1] -inf, score 1.5, slot[1] 1
+    DEL Unit 8
+    ZREM Unit 9223372036854775807: code b'', grade 1, id 9223372036854775807, key 98, name '91', owner 3, rank['a', 1] -1.0, score 0.5, slot[1] 13
+    DEL Unit 9223372036854775807
+    deleted 8 9223372036854775807
+    PUBLISH Unit 8 9223372036854775807
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:8 exp:2 got:3
+
+======== 种子 1346 ========
+—— 第 1 个事务，只读 master
+别的事务 Entry：删 38
+insert Entry 1：note=2 owner=2 uid=46
+Entry.range(uid=(46, 46), limit=1, phantom_check=False)
+    master: ZRANGE Entry.uid [46 .. 46] limit 1
+drop Entry 1
+Entry.get(uid=46)
+Entry.get_by_id(38)
+    master: HGETALL Entry 38
+别的事务 Entry：删 38
+delete Entry 38
+    LookupError: Row not existing: not in cache or already deleted.
+Entry.count(uid=(46, 46), phantom_check=True)
+    master: ZLEXCOUNT Entry.uid [46 .. 46]
+Entry.range(uid=(46, 46), phantom_check=False, limit=2, desc=True)
+    master: ZRANGE Entry.uid [46 .. 46] desc limit 2
+别的事务 Entry：删 38
+Entry.count(seq=(-3, -3), _group={'owner': 2})
+    master: ZLEXCOUNT Entry.seq[2] [-3 .. -3]
+别的事务 Entry：写 60 note=1 owner=3 uid=46
+Entry.range(uid=(46, 46), phantom_check=False, limit=-1, desc=True)
+    master: ZRANGE Entry.uid [46 .. 46] desc limit -1
+    master: HGETALL Entry 60
+别的事务 Entry：写 60 note=0 owner=1 uid=48
+    ValueError: Entry.owner 是提交序号列 seq 的分组列，这一行已经有号（5），不能改分组列：搬到别的组会和那一组的号重复
+commit
+Unit.get(score=nan)
+    AssertionError: Session must be used in `async with` block
+—— 第 2 个事务
+Rare.get(id=12)
+    HGETALL Rare 12
+Rare.get(id=12)
+Rare.get(id=12)
+conflicts Rare 12 heat=0.0 note=0 owner=3 uid=-9 False
+insert Rare 12：heat=1.5 note=0 owner=-1 uid=-54 id=12
+    AssertionError: session中已存在该row id(12)，插入操作必须没有旧数据。
+Rare.range(id=(12, 12), limit=1, phantom_check=False)
+drop Rare 12
+Rare.get(id=12)
+update Rare 12：uid=-15
+    LookupError: Cannot update: row id not found in cache.
+Rare.get_by_id(12)
+Rare.get(id=12)
+Rare.range(id=(12, 12), phantom_check=False, limit=1, desc=False)
+    ZRANGE Rare.id [12 .. 12] limit 2
+Rare.count(id=(12, 12), phantom_check=True)
+    ZLEXCOUNT Rare.id [12 .. 12]
+insert Rare 12：heat=0.0 note=1 owner=1 uid=-7 id=12
+    ValueError: Rare 的行 id=12 已在本事务中删除，不能再用同一个 id insert；要改这行请直接 update，不要先删再插
+Rare.get_by_id(12)
+别的事务 Rare：写 15 heat=1.5 note=1 owner=3 uid=19
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 12=2
+    CNT Rare.id [12 .. 12] = 1 'Rare.id'
+    ZREM Rare 12: heat 0.0, id 12, owner 1, uid 7
+    DEL Rare 12
+    deleted 12
+—— 第 3 个事务
+Rare.count(owner=(-inf, inf))
+    ZLEXCOUNT Rare.owner [-2147483648 .. 2147483647]
+upsert Rare(id=11)：note=0 uid=-43；新建的还有 heat=nan note=0 owner=2 uid=0
+    HGETALL Rare 11
+update Rare 11：uid=-28
+同时：Rare.get(id=30)；Rare.get(uid=-43)
+update Rare 11：{}
+    ValueError: No fields changed, cannot update.
+update Rare 30：uid=45 owner=0 note=1
+update Rare 30：heat=1.5 owner=-1
+scribble Rare 11：uid=-28 note=1
+update Rare 11：note=1 heat=1.5
+scribble Rare 11：owner=0 heat=-2.25 uid=-57
+delete Rare 30
+update Rare 30：改回原样
+    LookupError: Cannot update: row id not found in cache.
+commit
+Unit.get(slot=17, zone=1)
+    AssertionError: Session must be used in `async with` block
+—— 第 4 个事务，只读 master
+Unit.range(name=('119', '49'), limit=-1)
+    master: ZRANGE Unit.name ['119' .. '49'] limit -1
+    master: HGETALL Unit 54 55 63 69 21 24 42 33 6 0 43 17 10 20 32 -9223372036854775808 28 65
+别的事务 Unit：删 34；写 54 zone=0 note=73
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=54 update
+delete Unit 55
+scribble Unit 69：zone=1
+delete Unit 69
+use_master True
+conflicts Unit 34 name='75' False
+delete Unit 54
+别的事务 Unit：删 55
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 54=2147483647 55=2147483647 69=2147483647 63=2147483647 21=2147483647 24=2147483647 42=2147483647 33=2147483647 6=2147483647 0=2147483647 43=2147483647 17=2147483647 10=2147483647 20=2147483647 32=2147483647 -9223372036854775808=2147483647 28=2147483647 65=2147483647 34=2147483647
+    CNT Unit.name ['119' .. '49'] = 18 'Unit.name'
+    ZREM Unit 54: code b'\xff', grade 0, id 54, key 16, name '119', owner 1, rank['', 2] -1.0, score -2.5, slot[2] 23
+    DEL Unit 54
+    ZREM Unit 55: code b'ab', grade 1, id 55, key 32, name '12', owner 3, rank['', 0] 1.0, score 0.5, slot[0] 22
+    DEL Unit 55
+    ZREM Unit 69: code b'a\x00b', grade 1, id 69, key 17, name '19', owner -1, rank['a', 0] -inf, score 1.5, slot[0] 7
+    DEL Unit 69
+    deleted 54 55 69
+    PUBLISH Unit 54 55 69
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:55 exp:2147483647 got:false
+—— 第 5 个事务，只读 master
+Entry.count('uid', -28, '(50', _group=None, phantom_check=False)
+    master: ZLEXCOUNT Entry.uid [-28 .. 49]
+Entry.get(owner=3, _group={})
+    master: ZRANGE Entry.owner [3 .. 3] limit 1
+    master: HGETALL Entry 17
+Entry.get(id=49)
+    master: HGETALL Entry 49
+Entry.get(id=22)
+    master: HGETALL Entry 22
+Entry.count(id=(-inf, 55))
+    master: ZLEXCOUNT Entry.id [-9223372036854775808 .. 55]
+commit
+—— 第 6 个事务，只读 master
+Unit.range(score=(nan, '[nan'), _group={})
+    master: ZRANGE Unit.score [nan .. nan] limit 10
+    master: HGETALL Unit 10 21 43 51 58 64
+Unit.get(score=0.0)
+    master: ZRANGE Unit.score [0.0 .. 0.0] limit 1
+    master: HGETALL Unit -3
+Unit.get('score', nan)
+    master: ZRANGE Unit.score [nan .. nan] limit 1
+commit
+—— 第 7 个事务
+Rare.get_by_id(59)
+    HGETALL Rare 59
+别的事务 Rare：写 59 uid=53；写 59 uid=49
+Rare.get_by_id(59)
+Rare.range(uid=(49, 49), phantom_check=False, limit=1, desc=True)
+Rare.range(uid=(49, 49), phantom_check=True, limit=2, desc=False)  ZRANGE 之后插进：Rare.count(uid=(49, 49), phantom_check=True)
+drop Rare 59
+Rare.range(uid=(49, 49), phantom_check=False, limit=1, desc=False)
+    ZRANGE Rare.uid [49 .. 49] limit 2
+use_master False
+别的事务 Rare：写 59 uid=30
+Rare.count(uid=(49, 49), phantom_check=True)
+    ZLEXCOUNT Rare.uid [49 .. 49]
+别的事务 Rare：写 39 heat=0.0 note=2 owner=3 uid=49
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 59=2
+    CNT Rare.uid [49 .. 49] = 0 'Rare.uid'
+    ZREM Rare 59: heat nan, id 59, owner -1, uid 49
+    DEL Rare 59
+    deleted 59
+    RaceCondition: RACE: Version mismatch Rare:{CLU1}:id:59 exp:2 got:3
+—— 第 8 个事务
+Unit.range(name=('[106', '21'), _group={}, limit=-7)
+    ZRANGE Unit.name ['106' .. '21'] limit -7
+    HGETALL Unit 25 11 54 63 69 21
+upsert Pair(a=0, b=23)：b=3 note=1；新建的还有 note=2
+    ValueError: Pair 的 upsert 条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个 unique 索引，无法区分
+mass Pair 17 note=9
+    ZRANGE Pair.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Pair -3 0 5 7 8 9 10 11 12 13 15 16 18 20 23 24 25 26 27 29 30 32 33 35 36 37 39 40 44 45 47 49 50 51 53 54 55 57 58 59 63 64 68 69 9223372036854775807
+Pair.range(id=(6, inf), limit=1)
+    ZRANGE Pair.id [6 .. 9223372036854775807] limit 1
+insert Pair 60：a=1 b=8 note=2
+Pair.range(a=(0, '(0'), b=8, limit=2)
+upsert Pair(id=49)：note=0 b=7 a=1；新建的还有 a=1 b=11 note=2
+    UniqueViolation: Update failed: row.? violates a unique index (duplicate within transaction)
+upsert Pair(a=0, b=23)：note=0；新建的还有 note=2
+    ValueError: Pair 的 upsert 条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个 unique 索引，无法区分
+insert Pair 56：a=0 b=18 note=1
+Pair.get('id', 56)
+Pair.range(a=(0, 2), b=18, limit=1)  HGETALL 之后插进：别的事务 Pair：写 56 a=0 b=2 note=2；写 60 a=2 b=3 note=1；写 14 a=1 b=18446744073709551615 note=0
+    ZRANGE Pair.a[18] [0 .. 2] limit 1
+Pair.count(a=(-inf, 1), b=7, phantom_check=0)
+    ZLEXCOUNT Pair.a[7] [-2147483648 .. 1]
+Pair.get(id=49)
+mass Pair 16 note=9
+    ZRANGE Pair.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    ValueError: No fields changed, cannot update.
+Pair.range(id=(33, inf), limit=5)
+    ZRANGE Pair.id [33 .. 9223372036854775807] limit 5
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Pair -3=1 0=1 5=1 7=1 8=1 9=1 10=1 11=1 12=1 13=1 15=1 16=1 18=1 20=1 23=1 24=1 25=1
+    VER Unit 25=2147483647 11=2147483647 54=2147483647 63=2147483647 69=2147483647 21=2147483647
+    VER Pair 26=1 27=1 29=1 30=1 32=1 33=1 35=1 36=1 37=1 39=1 40=1 44=1 45=1 47=1 49=1 50=1 51=1 53=1 54=1 55=1 57=1 58=1 59=1 63=1 64=1 68=1 69=1 9223372036854775807=1
+    CNT Unit.name ['106' .. '21'] = 6 'Unit.name'
+    CNT Pair.id [6 .. 7#7] = 1 'Pair.id'
+    CNT Pair.a[8] [2147483647 .. -2147483648] = 0 'Pair.a'
+    CNT Pair.a[18] [0 .. 0#56] = 0 'Pair.a'
+    CNT Pair.id [33 .. 39#39] = 5 'Pair.id'
+    NX Pair 60 UNIQUE 'Pair.id id=60 insert'
+    UNIQ Pair.a[8] 1 UNIQUE 'Pair.a(b) id=60 insert'
+    UNIQ Pair.b[1] 8 UNIQUE 'Pair.b(a) id=60 insert'
+    UNIQ Pair.id 60 UNIQUE 'Pair.id id=60 insert'
+    NX Pair 56 UNIQUE 'Pair.id id=56 insert'
+    UNIQ Pair.a[18] 0 UNIQUE 'Pair.a(b) id=56 insert'
+    UNIQ Pair.b[0] 18 UNIQUE 'Pair.b(a) id=56 insert'
+    UNIQ Pair.id 56 UNIQUE 'Pair.id id=56 insert'
+    HSET Pair 60 _version=? a=1 b=8 id=60 note=2
+    ZADD Pair 60: a[8] 1, b[1] 8, id 60
+    HSET Pair 56 _version=? a=0 b=18 id=56 note=1
+    ZADD Pair 56: a[18] 0, b[0] 18, id 56
+    HSET Pair -3 _version=2 note=9
+    HSET Pair 0 _version=2 note=9
+    HSET Pair 5 _version=2 note=9
+    HSET Pair 7 _version=2 note=9
+    HSET Pair 8 _version=2 note=9
+    HSET Pair 9 _version=2 note=9
+    HSET Pair 10 _version=2 note=9
+    HSET Pair 11 _version=2 note=9
+    HSET Pair 12 _version=2 note=9
+    HSET Pair 13 _version=2 note=9
+    HSET Pair 15 _version=2 note=9
+    HSET Pair 16 _version=2 note=9
+    HSET Pair 18 _version=2 note=9
+    HSET Pair 20 _version=2 note=9
+    HSET Pair 23 _version=2 note=9
+    HSET Pair 24 _version=2 note=9
+    HSET Pair 25 _version=2 note=9
+—— 第 9 个事务，只读 master
+Entry.count('seq', '[6', 6, _group={'owner': 2})
+    master: ZLEXCOUNT Entry.seq[2] [6 .. 6]
+upsert Entry(uid=30)：note=0；新建的还有 note=1 owner=2；中途抛异常
+    master: ZRANGE Entry.uid [30 .. 30] limit 1
+    master: HGETALL Entry -9223372036854775808
+    RuntimeError: async with 里面出错了
+mass Entry 16 note=9
+    master: ZRANGE Entry.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    master: HGETALL Entry 0 2 3 4 6 9 12 13 14 15 17 19 20 21 22 24 25 26 29 31 34 35 36 39 40 41 47 48 49 51 53 54 55 56 58 59 60 61 62 63 65 68 69 9223372036854775807
+Entry.range(id=(-2**63, inf), limit=1)
+    master: ZRANGE Entry.id [-9223372036854775808 .. 9223372036854775807] limit 1
+Entry.range(seq=(6, 6), owner=1, phantom_check=False)
+    master: ZRANGE Entry.seq[1] [6 .. 6] limit 10
+Entry.get_by_id(-2**63)
+Entry.get_by_id(-2**63)
+Entry.get(id=12)
+Entry.get(id=-2**63)
+Entry.get('seq', 6, owner=2)
+upsert Entry(id=-2**63)：note=1；新建的还有 note=0 owner=0 uid=-19
+Entry.get(seq=0, owner=2)
+    master: ZRANGE Entry.seq[2] [0 .. 0] limit 1
+Entry.get(owner=0, seq=6)
+Entry.range(seq=('[-inf', inf), owner=0, limit=1)
+    master: ZRANGE Entry.seq[0] [-9223372036854775808 .. 9223372036854775807] limit 1
+别的事务 Entry：写 63 note=72
+—— 第 10 个事务
+Unit.get(score=nan)
+    ZRANGE Unit.score [nan .. nan] limit 1
+    HGETALL Unit 10
+Unit.count(index_name='id', _left='[34', _right=34)
+    ZLEXCOUNT Unit.id [34 .. 34]
+Unit.count(id=('[21', inf), phantom_check=False)
+    ZLEXCOUNT Unit.id [21 .. 9223372036854775807]
+Unit.count(score=(-inf, 1.5))
+    ZLEXCOUNT Unit.score [-inf .. 1.5]
+Unit.range('id', 34, 34, limit=2)
+    ZRANGE Unit.id [34 .. 34] limit 2
+    HGETALL Unit 34
+Rare.get(uid=-12, _group={})  HGETALL 之后插进：别的事务 Rare：写 35 owner=1 note=24；删 67；edit Rare 49：note=67
+    ZRANGE Rare.uid [-12 .. -12] limit 1
+    HGETALL Rare 49
+    HGETALL Rare 49
+Unit.get(id=3)
+    HGETALL Unit 3
+别的事务 Unit：删 65；写 21 owner=0 note=19
+Unit.get(id=42)
+    HGETALL Unit 42
+Unit.range(id=(-inf, inf), limit=-1, desc=False)  HGETALL 之前插进：别的事务 Unit：写 25 grade=127 note=5
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 -3 0 4 6 9 11 14 16 17 18 20 21 22 23 24 25 27 28 29 30 32 33 39 40 43 48 49 51 54 56 57 58 59 61 63 64 66 69
+Unit.count(id=(-inf, inf), phantom_check=0)  ZLEXCOUNT 之前插进：Unit.count(score=(-inf, '(nan'), phantom_check=False)
+    ZLEXCOUNT Unit.id [-9223372036854775808 .. 9223372036854775807]
+    ZLEXCOUNT Unit.score [-inf .. nan)
+Unit.range(id=(21, '[21'), limit=2, desc=True)
+Unit.range(id=(-inf, inf), limit=-1, desc=True)  HGETALL 之前插进：别的事务 Unit：写 21 score=nan note=5
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] desc limit -1
+Unit.count(score=(-2.5, nan), phantom_check=False)  ZLEXCOUNT 之后插进：Unit.range(score=(inf, nan), desc=True)
+    ZLEXCOUNT Unit.score [-2.5 .. nan]
+    ValueError: 区间的下界大于上界：下界=inf，上界=nan（desc=True 时也按 (下界, 上界) 传）
+update Unit 63：kind='a' score=1.5
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 63=2147483647
+    VER Rare 49=2
+    VER Unit 10=2147483647 34=2147483647 3=2147483647 42=2147483647 -9223372036854775808=2147483647 -3=2147483647 0=2147483647 4=2147483647 6=2147483647 9=2147483647 11=2147483647 14=2147483647 16=2147483647 17=2147483647 18=2147483647 20=2147483647 21=1 22=2147483647 23=2147483647 24=2147483647 25=1 27=2147483647 28=2147483647 29=2147483647 30=2147483647 32=2147483647 33=2147483647 39=2147483647 40=2147483647 43=2147483647 48=2147483647 49=2147483647 51=2147483647 54=2147483647 56=2147483647 57=2147483647 58=2147483647 59=2147483647 61=2147483647 64=2147483647 66=2147483647 69=2147483647
+    CNT Unit.id [-9223372036854775808 .. 9223372036854775807] = 43 'Unit.id'
+    CNT Unit.id [34 .. 34] = 1 'Unit.id'
+    CNT Unit.score [-inf .. 1.5] = 40 'Unit.score'
+    HSET Unit 63 _version=1 kind=a score=1.5
+    ZREM Unit 63: rank['é', 2] 1.0, score inf
+    ZADD Unit 63: rank['a', 2] 1.0, score 1.5
+    HSET Rare 49 _version=3 note=67
+    PUBLISH Unit 63
+
+======== 种子 1431 ========
+—— 第 1 个事务，只读 master
+Pair.get_by_id(11)
+    master: HGETALL Pair 11
+Entry.get(id=-2**63)
+    master: HGETALL Entry -9223372036854775808
+insert Entry 5：note=1 owner=0 uid=19
+Entry.range(seq=('(3', inf), owner=2, limit=5)
+    master: ZRANGE Entry.seq[2] [4 .. 9223372036854775807] limit 5
+    master: HGETALL Entry 3
+Entry.range(uid=(19, 19), limit=-1)
+    master: ZRANGE Entry.uid [19 .. 19] limit -1
+Entry.count(uid=('(7', '[7'), phantom_check=False)
+Entry.get(id=14)
+    master: HGETALL Entry 14
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Entry.uid 19 RACE 'Entry.uid id=5 insert'
+    VER Pair 11=2
+    VER Entry -9223372036854775808=1 3=1 14=1
+    CNT Entry.seq[2] [4 .. 9223372036854775807] = 1 'Entry.seq'
+    NX Entry 5 UNIQUE 'Entry.id id=5 insert'
+    UNIQ Entry.id 5 UNIQUE 'Entry.id id=5 insert'
+    HSET Entry 5 _version=? id=5 note=1 owner=0 uid=19 seq='' 发第 1 组的号，加进 Entry.seq[0]
+    ZADD Entry 5: id 5, owner 0, uid 19
+    INCRBY Entry.seq[0] 1
+—— 第 2 个事务，只读 master
+别的事务 Pair：删 19；删 15
+Unit.count(owner=(3, 3))
+    master: ZLEXCOUNT Unit.owner [3 .. 3]
+Unit.get(score=0.5, _group={})
+    master: ZRANGE Unit.score [0.5 .. 0.5] limit 1
+    master: HGETALL Unit 1
+update Unit 1：改回原样
+    ValueError: No fields changed, cannot update.
+Unit.get(owner=3)
+    master: ZRANGE Unit.owner [3 .. 3] limit 1
+    master: HGETALL Unit 10
+Unit.range('owner', '(3', inf, 10, False, True)
+    master: ZRANGE Unit.owner [4 .. 9223372036854775807] limit 10
+update Unit 1：note=1 owner=2
+Pair.get(id=19)
+    master: HGETALL Pair 19
+Unit.get(key=13)
+update Unit 10：note=0 owner=-1
+Unit.count(owner=(0, 0), _group={})
+    master: ZLEXCOUNT Unit.owner [0 .. 0]
+Unit.get(owner=2)
+use_master True
+别的事务 Pair：写 19 note=97
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 1=2147483647 10=2147483647
+    NX Pair 19 RACE 'Pair.id id=19 observed absent'
+    CNT Unit.owner [3 .. 3] = 2 'Unit.owner'
+    CNT Unit.owner [4 .. 9223372036854775807] = 0 'Unit.owner'
+    CNT Unit.owner [0 .. 0] = 2 'Unit.owner'
+    HSET Unit 1 _version=1 owner=2
+    ZREM Unit 1: owner 1
+    ZADD Unit 1: owner 2
+    HSET Unit 10 _version=1 note=0 owner=-1
+    ZREM Unit 10: owner 3
+    ZADD Unit 10: owner -1
+    PUBLISH Unit 1 10
+    PUBLISH Unit.owner 2
+    PUBLISH Unit.owner -1
+    RaceCondition: RACE: Key already exists Pair.id id=19 observed absent
+—— 第 3 个事务
+insert Unit 14：code=b'\xff' grade=127 key=90 kind='' name='28' note=1 owner=0 rank=1.0 score=0.0 slot=5 zone=2
+Rare.count(heat=(-inf, inf), phantom_check=False)
+    ZLEXCOUNT Rare.heat [-inf .. inf]
+Rare.count(uid=(-41, -41), phantom_check=False)
+    ZLEXCOUNT Rare.uid [-41 .. -41]
+delete Rare 8
+    LookupError: Row not existing: not in cache or already deleted.
+upsert Rare(id=6)：note=1 uid=-13 owner=3；新建的还有 heat=nan note=2 owner=3 uid=-38
+    HGETALL Rare 6
+Rare.range('uid', -57, -13, _group=None, limit=2, desc=True)
+    ZRANGE Rare.uid [-57 .. -13] desc limit 3
+    HGETALL Rare 14
+upsert Rare(uid=-57)：owner=2；新建的还有 heat=-2.25 note=2 owner=0
+    ZRANGE Rare.uid [-57 .. -57] limit 2
+    HGETALL Rare 8
+同时：Rare.get(owner=3, _group={})；Rare.count(index_name='id', _left=8, _right=15, phantom_check=False)
+别的事务 Rare：写 12 heat=-2.25 note=2 owner=0 uid=-57
+    UniqueViolation: UNIQUE: Unique violation Rare.uid id=12 insert
+—— 第 4 个事务，只读 master
+Unit.range(name=('20', '20'), phantom_check=True, limit=1, desc=False)  ZRANGE 之后插进：别的事务 Unit：写 17 code=b'(a' grade=-128 key=119 kind='a' name='20' note=0 owner=0 rank=2.5 score=1.5 slot=16 zone=2
+    master: ZRANGE Unit.name ['20' .. '20'] limit 1
+    master: HGETALL Unit 10
+    UniqueViolation: UNIQUE: Unique violation Unit.name id=17 update
+Unit.range(name=('20', '20'), phantom_check=False, limit=1, desc=True)
+别的事务 Unit：写 10 name='118'
+edit Unit 1：name='20'
+    master: HGETALL Unit 1
+    UniqueViolation: Update failed: row.name violates a unique index (duplicate within transaction)
+Unit.range(name=('20', '20'), phantom_check=True, limit=-1, desc=True)
+别的事务 Unit：写 10 code=b'a' grade=1 key=89 kind='' name='37' note=0 owner=-1 rank=-inf score=nan slot=22 zone=2
+commit
+—— 第 5 个事务，只读 master
+Unit.range('rank', 1.0, 1.0, kind='a', zone=0, limit=1, phantom_check=True)
+    master: ZRANGE Unit.rank['a', 0] [1.0 .. 1.0] limit 1
+edit Unit 17：slot=20
+    master: HGETALL Unit 17
+别的事务 Unit：删 16；写 20 code=b'a\x00b' grade=-128 key=22 kind='é' name='21' note=1 owner=0 rank=-1.0 score=nan slot=1 zone=0
+conflicts Unit 12 code=b'ab' grade=0 key=61 kind='a' name='10' note=2 owner=1 rank=1.0 score=1.5 slot=1 zone=0 True
+Unit.get_by_id(11)
+    master: HGETALL Unit 11
+Unit.get_by_id(11)
+别的事务 Unit：写 17 code=b'(a' grade=0 key=11 kind='é' name='13' note=1 owner=2 rank=0.0 score=-0.0 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 17=2147483647 11=2147483647
+    CNT Unit.rank['a', 0] [1.0 .. 1.0] = 0 'Unit.rank'
+    UNIQ Unit.slot[1] 20 UNIQUE 'Unit.slot(zone) id=17 update'
+    HSET Unit 17 _version=1 slot=20
+    ZREM Unit 17: slot[1] 1
+    ZADD Unit 17: slot[1] 20
+    PUBLISH Unit 17
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:17 exp:2147483647 got:1
+—— 第 6 个事务
+Unit.get(score=0.0)
+    ZRANGE Unit.score [0.0 .. 0.0] limit 1
+    HGETALL Unit 4
+Entry.range(seq=(0, inf), owner=0, limit=2)
+    ZRANGE Entry.seq[0] [0 .. 9223372036854775807] limit 2
+    HGETALL Entry 19 2
+update Entry 2：owner=0
+    ValueError: No fields changed, cannot update.
+Rare.count(uid=(5, inf))
+    ZLEXCOUNT Rare.uid [5 .. 9223372036854775807]
+别的事务 Entry：写 2 note=98
+commit
+—— 第 7 个事务
+同时：Entry.range(id=(-3, '[-3'), desc=True)；Entry.range('id', -3, 15, limit=2, phantom_check=False)
+scribble Entry -3：uid=-29
+insert Entry 0：note=1 owner=1 uid=14 seq=3 _version=1
+    AssertionError: Insert row's _version must be 0.
+insert Pair 2：a=0 b=22 note=0
+update Pair 2：a=0 note=0 b=14
+update Entry -3：note=1 _version=5
+    ValueError: Cannot update _version field.
+scribble Pair 2：b=19
+—— 第 8 个事务
+edit Unit 16：name='96'
+    HGETALL Unit 16
+Unit.get(name='96')
+    ZRANGE Unit.name ['96' .. '96'] limit 1
+Unit.range(name=('23', '23'), phantom_check=False, limit=2, desc=False)
+    ZRANGE Unit.name ['23' .. '23'] limit 2
+edit Unit 16：name='26'
+Unit.get(name='26')
+    ZRANGE Unit.name ['26' .. '26'] limit 1
+drop Unit 16
+—— 第 9 个事务
+Unit.get(index_name='owner', query_value=2)
+    ZRANGE Unit.owner [2 .. 2] limit 1
+    HGETALL Unit 0
+Entry.get_by_id(-2**63)
+    HGETALL Entry -9223372036854775808
+delete Unit 0
+Unit.range('name', '116', '[56', limit=-1)
+    ZRANGE Unit.name ['116' .. '56'] limit -1
+    HGETALL Unit 5 13 17 20 10 11 8
+update Unit 13：score=-0.0
+Unit.count(name=('12', '12'))
+    ZLEXCOUNT Unit.name ['12' .. '12']
+delete Unit 8
+upsert Unit(slot=7, zone=1)：kind='a'；新建的还有 code=b'a\x00b' grade=-128 key=109 kind='é' name='17' note=1 owner=2 rank=-inf score=inf
+    ZRANGE Unit.slot[1] [7 .. 7] limit 3
+    HGETALL Unit 6
+conflicts Unit 8 code=b'\xff' grade=-128 key=79 kind='a' name='😀' note=2 owner=1 rank=-inf score=-0.0 slot=23 zone=0 True
+conflicts Unit 13 code=b'a' False
+Unit.range(id=(6, 6), phantom_check=0)
+Unit.get(name='37', _group={})
+Entry.get(owner=3)
+    ZRANGE Entry.owner [3 .. 3] limit 1
+    HGETALL Entry 9223372036854775807
+use_master True
+别的事务 Unit：写 5 note=50
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 13=2147483647 0=2147483647 8=2147483647 5=2147483647 17=1 20=11 10=2 11=2147483647 6=2147483647
+    VER Entry -9223372036854775808=1 9223372036854775807=1
+    CNT Unit.name ['116' .. '56'] = 7 'Unit.name'
+    CNT Unit.name ['12' .. '12'] = 1 'Unit.name'
+    HSET Unit 13 _version=1 score=-0.0
+    ZREM Unit 13: score 1.5
+    ZADD Unit 13: score 0.0
+    ZREM Unit 0: code b'', grade -128, id 0, key 98, name '79', owner 2, rank['é', 2] 2.5, score inf, slot[2] 18
+    DEL Unit 0
+    ZREM Unit 8: code b'a\x00b', grade 2, id 8, key 19, name '56', owner 1, rank['a', 1] 1.0, score -2.5, slot[1] 9
+    DEL Unit 8
+    deleted 0 8
+    PUBLISH Unit 13 0 8
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:5 exp:2147483647 got:1
+—— 第 10 个事务
+upsert Entry(uid=35)：note=2；新建的还有 note=0 owner=1
+    ZRANGE Entry.uid [35 .. 35] limit 1
+    HGETALL Entry 9
+Entry.get('id', 9)
+delete Entry 9
+别的事务 Entry：写 9 note=73
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 9=1
+    ZREM Entry 9: id 9, owner -1, seq[-1] 2, uid 35
+    DEL Entry 9
+    deleted 9
+    RaceCondition: RACE: Version mismatch Entry:{CLU1}:id:9 exp:1 got:2
+
+======== 种子 1438 ========
+—— 第 1 个事务
+别的事务 Entry：写 4 note=1 owner=2 uid=-25；写 15 uid=56 note=12
+Unit.get_by_id(15)
+    HGETALL Unit 15
+Unit.range(code=(b'a\x00b', b'a\x00b'), desc=True, phantom_check=False)
+    ZRANGE Unit.code [b'a\x00b' .. b'a\x00b'] desc limit 10
+    HGETALL Unit 1
+update Unit 15：owner=3
+Unit.range(slot=(1, 1), zone=1, limit=-1, desc=True, phantom_check=False)
+delete Unit 15
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 15=1 1=1
+    ZREM Unit 15: code b'a\x00b', grade 1, id 15, key 31, name '85', owner -1, rank['', 1] 2.5, score 1.5, slot[1] 1
+    DEL Unit 15
+    deleted 15
+    PUBLISH Unit 15
+—— 第 2 个事务，id 都要自己给
+Pair.get_by_id(14)
+    HGETALL Pair 14
+Unit.range(rank=(-inf, -inf), kind='a', zone=2)
+    ZRANGE Unit.rank['a', 2] [-inf .. -inf] limit 10
+    HGETALL Unit 8 16
+update Pair 14：b=20
+update Unit 8：note=0 zone=2
+Pair.range(id=(-inf, '[inf'), limit=-1)  HGETALL 之前插进：别的事务 Pair：删 10
+    ZRANGE Pair.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Pair 3 4 5 7 9 10 11 12 15 17 18
+别的事务 Pair：写 5 note=27
+commit
+    InconsistentRangeRead: RACE: Inconsistent range read Pair.id id=10
+—— 第 3 个事务，id 都要自己给
+Unit.range(owner=(0, 0), limit=-1, desc=True)
+    ZRANGE Unit.owner [0 .. 0] desc limit -1
+    HGETALL Unit 18 16 7
+update Unit 18：note=0 name='16' score=0.0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 18=1 16=1 7=1
+    CNT Unit.owner [0 .. 0] = 3 'Unit.owner'
+    UNIQ Unit.name '16' UNIQUE 'Unit.name id=18 update'
+    HSET Unit 18 _version=2 name=16 note=0 score=0.0
+    ZREM Unit 18: name '108', score nan
+    ZADD Unit 18: name '16', score 0.0
+    PUBLISH Unit 18
+—— 第 4 个事务，只读 master
+Unit.get(id=10)
+    master: HGETALL Unit 10
+insert Unit 5：code=b'a' grade=2 key=81 kind='' name='a\x00b' note=2 owner=0 rank=0.0 score=1.5 slot=1 zone=2
+Unit.count(owner=('(3', '(inf'), phantom_check=0)
+    master: ZLEXCOUNT Unit.owner [4 .. 9223372036854775807]
+update Unit 10：zone=2
+Unit.range('id', -inf, inf, _group=None, limit=5, desc=True, phantom_check=True)
+    master: ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] desc limit 5
+    master: HGETALL Unit 19 18 16 14 11
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 10=1 19=1 18=2 16=1 14=1 11=1
+    CNT Unit.id [11#11 .. 9223372036854775807] = 5 'Unit.id'
+    NX Unit 5 UNIQUE 'Unit.id id=5 insert'
+    UNIQ Unit.id 5 UNIQUE 'Unit.id id=5 insert'
+    UNIQ Unit.key 81 UNIQUE 'Unit.key id=5 insert'
+    UNIQ Unit.name 'a\x00b' UNIQUE 'Unit.name id=5 insert'
+    UNIQ Unit.slot[2] 1 UNIQUE 'Unit.slot(zone) id=5 insert'
+    UNIQ Unit.slot[2] 17 UNIQUE 'Unit.slot(zone) id=10 update'
+    HSET Unit 5 _version=? code=a grade=2 id=5 key=81 kind='' name='a\x00b' note=2 owner=0 rank=0.0 score=1.5 slot=1 zone=2
+    ZADD Unit 5: code b'a', grade 2, id 5, key 81, name 'a\x00b', owner 0, rank['', 2] 0.0, score 1.5, slot[2] 1
+    HSET Unit 10 _version=2 zone=2
+    ZREM Unit 10: rank['', 0] 0.0, slot[0] 17
+    ZADD Unit 10: rank['', 2] 0.0, slot[2] 17
+    PUBLISH Unit 5 10
+    PUBLISH Unit.owner 0
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=5 insert
+—— 第 5 个事务，只读 master
+Unit.get(code=b'(a')
+    master: ZRANGE Unit.code [b'(a' .. b'(a'] limit 1
+Unit.range('grade', '(2', limit=2, desc=True)
+Rare.count(uid=('(35', 53))  ZLEXCOUNT 之前插进：Rare.get(owner=-1)
+    master: ZLEXCOUNT Rare.uid [36 .. 53]
+    master: ZRANGE Rare.owner [-1 .. -1] limit 1
+    master: HGETALL Rare 12
+别的事务 Unit：删 9
+Unit.get(code=b'\xff')  HGETALL 之后插进：Unit.range(grade=('[-inf', -128), limit=2, phantom_check=True)
+    master: ZRANGE Unit.code [b'\xff' .. b'\xff'] limit 1
+    master: HGETALL Unit 10
+    master: ZRANGE Unit.grade [-128 .. -128] limit 2
+    master: HGETALL Unit 7 11
+别的事务 Unit：写 7 score=1.5 slot=13 note=60
+update Unit 11：name='20' key=52
+update Unit 10：{}
+    ValueError: No fields changed, cannot update.
+update Unit 10：改回原样
+    ValueError: No fields changed, cannot update.
+update Rare 12：heat=-2.25
+别的事务 Unit：写 -9223372036854775808 code=b'a' grade=2 key=42 kind='' name='49' note=2 owner=2 rank=1.0 score=-0.0 slot=7 zone=1
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 12=4
+    VER Unit 11=1 7=1 10=1
+    CNT Unit.code [b'(a' .. b'(a'] = 0 'Unit.code'
+    CNT Unit.grade [127 .. -128] = 0 'Unit.grade'
+    CNT Unit.grade [-128 .. -128#11] = 2 'Unit.grade'
+    CNT Rare.uid [36 .. 53] = 3 'Rare.uid'
+    UNIQ Unit.key 52 UNIQUE 'Unit.key id=11 update'
+    UNIQ Unit.name '20' UNIQUE 'Unit.name id=11 update'
+    HSET Rare 12 _version=5 heat=-2.25
+    ZREM Rare 12: heat 1.5
+    ZADD Rare 12: heat -2.25
+    HSET Unit 11 _version=2 key=52 name=20
+    ZREM Unit 11: key 94, name '84'
+    ZADD Unit 11: key 52, name '20'
+    PUBLISH Unit 11
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:7 exp:1 got:2
+—— 第 6 个事务，只读 master
+insert Unit None：code=b'' grade=1 key=61 kind='' name='92' note=2 owner=-1 rank=1.0 score=-2.5 slot=9 zone=1
+Unit.range(slot=(9, 11), zone=0, limit=1, desc=True, phantom_check=False)  ZRANGE 之前插进：Unit.get(key=22)
+    master: ZRANGE Unit.slot[0] [9 .. 11] desc limit 1
+    master: ZRANGE Unit.key [22 .. 22] limit 1
+    master: HGETALL Unit 14
+Unit.count(score=(-inf, 1.5))  ZLEXCOUNT 之前插进：insert Unit 9：code=b'ab' grade=0 key=64 kind='é' name='99' note=1 owner=2 rank=2.5 score=0.5 slot=8 zone=2
+    master: ZLEXCOUNT Unit.score [-inf .. 1.5]
+upsert Entry(id=17)：uid=-19 note=1 owner=3；新建的还有 note=0 owner=2 uid=-19
+    master: HGETALL Entry 17
+update Unit 1000001：note=1 owner=2
+Unit.get(id=4)  HGETALL 之前插进：别的事务 Unit：删 4
+    master: HGETALL Unit 4
+delete Unit 9
+别的事务 Unit：写 4 note=47
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Entry 17=2
+    VER Unit 14=1
+    NX Unit 4 RACE 'Unit.id id=4 observed absent'
+    CNT Unit.score [-inf .. 1.5] = 10 'Unit.score'
+    NX Unit 1000001 UNIQUE 'Unit.id id=1000001 insert'
+    UNIQ Unit.id 1000001 UNIQUE 'Unit.id id=1000001 insert'
+    UNIQ Unit.key 61 UNIQUE 'Unit.key id=1000001 insert'
+    UNIQ Unit.name '92' UNIQUE 'Unit.name id=1000001 insert'
+    UNIQ Unit.slot[1] 9 UNIQUE 'Unit.slot(zone) id=1000001 insert'
+    UNIQ Entry.uid -19 UNIQUE 'Entry.uid id=17 update'
+    HSET Unit 1000001 _version=? code='' grade=1 id=1000001 key=61 kind='' name=92 note=1 owner=2 rank=1.0 score=-2.5 slot=9 zone=1
+    ZADD Unit 1000001: code b'', grade 1, id 1000001, key 61, name '92', owner 2, rank['', 1] 1.0, score -2.5, slot[1] 9
+    HSET Entry 17 _version=3 uid=-19
+    ZREM Entry 17: uid -35
+    ZADD Entry 17: uid -19
+    PUBLISH Unit 1000001
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Key already exists Unit.id id=4 observed absent
+Unit.get('slot', 11, zone=0)
+    AssertionError: Session must be used in `async with` block
+—— 第 7 个事务
+Entry.range(id=(-inf, inf), limit=-1, desc=True)  HGETALL 之前插进：别的事务 Entry：删 18
+    ZRANGE Entry.id [-9223372036854775808 .. 9223372036854775807] desc limit -1
+    HGETALL Entry 18 17 16 15 13 12 10 7 5 4 3 2 0
+Entry.range(owner=(-inf, inf), limit=3)
+    ZRANGE Entry.owner [-2147483648 .. 2147483647] limit 3
+Entry.range(uid=(2, 2), limit=1, desc=0)
+Entry.range(owner=('(-inf', 3), limit=0, phantom_check=False)  HGETALL 之后插进：Entry.range(owner=(1, '(3'), limit=np.int8(1), phantom_check=0)
+Entry.range(owner=(2, 2))  HGETALL 之前插进：别的事务 Entry：删 18
+    ZRANGE Entry.owner [2 .. 2] limit 10
+别的事务 Entry：写 1 note=2 owner=-1 uid=-50；删 18
+Entry.count(id=('[13', 13), phantom_check=False)  ZLEXCOUNT 之后插进：drop Entry 13
+    ZLEXCOUNT Entry.id [13 .. 13]
+Entry.range('id', 3, 3, _group=None, limit=-1, desc=True)
+Entry.get_by_id(13)
+别的事务 Entry：写 16 note=44；写 18 note=76；写 3 note=34
+别的事务 Entry：写 -9223372036854775808 note=2 owner=-1 uid=-43
+commit
+    InconsistentRangeRead: RACE: Inconsistent range read Entry.id id=18
+—— 第 8 个事务
+Unit.get('owner', 1)
+    ZRANGE Unit.owner [1 .. 1] limit 1
+    HGETALL Unit 14
+别的事务 Unit：写 -9223372036854775808 slot=17 note=92
+别的事务 Unit：写 14 note=64
+Unit.range(owner=(-inf, 3), limit=-1, desc=True)
+    AssertionError: Session must be used in `async with` block
+—— 第 9 个事务
+Unit.count(code=(b'', b'[a'), phantom_check=True)
+    ZLEXCOUNT Unit.code [b'' .. b'a']
+Unit.range('code', b'', b'[', _group=None, limit=2)
+    ZRANGE Unit.code [b'' .. b''] limit 2
+    HGETALL Unit 4 8
+scribble Unit 4：score=nan name='43' zone=2
+Unit.count(code=(b'', b''))  ZLEXCOUNT 之后插进：edit Unit 4：note=65；edit Unit 4：note=83；Unit.get(code=b'a')
+    ZLEXCOUNT Unit.code [b'' .. b'']
+    ZRANGE Unit.code [b'a' .. b'a'] limit 1
+    HGETALL Unit -9223372036854775808
+update Unit -9223372036854775808：改回原样
+    ValueError: No fields changed, cannot update.
+scribble Unit -9223372036854775808：zone=0 kind='a'
+delete Unit -2**63
+update Unit -9223372036854775808：score=0.5
+    LookupError: Cannot update: row id not found in cache.
+insert Unit 0：code=b'\xff' grade=2 key=37 kind='' name='100' note=1 owner=0 rank=0.0 score=1.5 slot=11 zone=2 _version=1
+    AssertionError: Insert row's _version must be 0.
+update Unit 4：slot=18
+delete Unit np.int64(4)
+update Unit 4：slot=12
+    LookupError: Cannot update: row id not found in cache.
+别的事务 Unit：写 8 note=81
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=12 -9223372036854775808=11 8=1
+    CNT Unit.code [b'' .. b'a'] = 8 'Unit.code'
+    CNT Unit.code [b'' .. b''#8] = 2 'Unit.code'
+    CNT Unit.code [b'' .. b''] = 4 'Unit.code'
+    ZREM Unit 4: code b'', grade 0, id 4, key 0, name '', owner 0, rank['', 0] 0.0, score 0.0, slot[0] 0
+    DEL Unit 4
+    ZREM Unit -9223372036854775808: code b'a', grade 2, id -9223372036854775808, key 42, name '49', owner 2, rank['', 1] 1.0, score 0.0, slot[1] 17
+    DEL Unit -9223372036854775808
+    deleted 4 -9223372036854775808
+    PUBLISH Unit 4 -9223372036854775808
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:8 exp:1 got:2
+—— 第 10 个事务
+Unit.get(slot=1, zone=0)  ZRANGE 之前插进：别的事务 Unit：写 19 note=71
+    ZRANGE Unit.slot[0] [1 .. 1] limit 1
+    HGETALL Unit 19
+Rare.count('heat', '[0.0', phantom_check=False)
+    ZLEXCOUNT Rare.heat [0.0 .. 0.0]
+Unit.count(slot=(-inf, 1), zone=0, phantom_check=False)  ZLEXCOUNT 之后插进：insert Unit 17：code=b'a' grade=-128 key=18 kind='é' name='20' note=2 owner=1 rank=0.0 score=0.0 slot=9 zone=0
+    ZLEXCOUNT Unit.slot[0] [0 .. 1]
+Unit.get(id=19)  HGETALL 之前插进：别的事务 Unit：写 19 note=5
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 19=2
+    NX Unit 17 UNIQUE 'Unit.id id=17 insert'
+    UNIQ Unit.id 17 UNIQUE 'Unit.id id=17 insert'
+    UNIQ Unit.key 18 UNIQUE 'Unit.key id=17 insert'
+    UNIQ Unit.name '20' UNIQUE 'Unit.name id=17 insert'
+    UNIQ Unit.slot[0] 9 UNIQUE 'Unit.slot(zone) id=17 insert'
+    HSET Unit 17 _version=? code=a grade=-128 id=17 key=18 kind=é name=20 note=2 owner=1 rank=0.0 score=0.0 slot=9 zone=0
+    ZADD Unit 17: code b'a', grade -128, id 17, key 18, name '20', owner 1, rank['é', 0] 0.0, score 0.0, slot[0] 9
+    PUBLISH Unit 17
+    PUBLISH Unit.owner 1
+
+======== 种子 2527 ========
+—— 第 1 个事务
+insert Unit 17：code=b'\xff' grade=1 key=34 kind='a' name='90' note=2 owner=1 rank=-1.0 score=-2.5 slot=14 zone=2
+upsert Unit(slot=9, zone=1)：grade=1 owner=1；新建的还有 code=b'' grade=1 key=97 kind='' name='52' note=0 owner=-1 rank=-inf score=inf
+    ZRANGE Unit.slot[1] [9 .. 9] limit 1
+    ZRANGE Unit.slot[1] [9 .. 9] limit 3
+update Unit 17：slot=7 code=b'ab' note=0
+insert Unit 8：code=b'ab' grade=1 key=43 kind='a' name='13' note=2 owner=-1 rank=-1.0 score=-0.0 slot=22 zone=1
+conflicts Unit 8 slot=13 False
+update Unit 17：zone=0
+update Unit 8：改回原样
+    ValueError: No fields changed, cannot update.
+update Unit 17：grade=1
+    ValueError: No fields changed, cannot update.
+别的事务 Unit：写 -3 code=b'\xff' grade=2 key=53 kind='a' name='65' note=1 owner=-1 rank=2.5 score=inf slot=9 zone=1
+    UniqueViolation: UNIQUE: Unique violation Unit.slot(zone) id=-3 insert
+commit
+    master: 提交，和 Unit 1 同一个节点
+    NX Unit 17 UNIQUE 'Unit.id id=17 insert'
+    UNIQ Unit.slot[1] 9 RACE 'Unit.slot(zone) id=1000001 insert'
+    NX Unit 17 UNIQUE 'Unit.id id=17 insert'
+    UNIQ Unit.id 17 UNIQUE 'Unit.id id=17 insert'
+    UNIQ Unit.key 34 UNIQUE 'Unit.key id=17 insert'
+    UNIQ Unit.name '90' UNIQUE 'Unit.name id=17 insert'
+    UNIQ Unit.slot[0] 7 UNIQUE 'Unit.slot(zone) id=17 insert'
+    NX Unit 1000001 UNIQUE 'Unit.id id=1000001 insert'
+    UNIQ Unit.id 1000001 UNIQUE 'Unit.id id=1000001 insert'
+    UNIQ Unit.key 97 UNIQUE 'Unit.key id=1000001 insert'
+    UNIQ Unit.name '52' UNIQUE 'Unit.name id=1000001 insert'
+    NX Unit 8 UNIQUE 'Unit.id id=8 insert'
+    UNIQ Unit.id 8 UNIQUE 'Unit.id id=8 insert'
+    UNIQ Unit.key 43 UNIQUE 'Unit.key id=8 insert'
+    UNIQ Unit.name '13' UNIQUE 'Unit.name id=8 insert'
+    UNIQ Unit.slot[1] 22 UNIQUE 'Unit.slot(zone) id=8 insert'
+    HSET Unit 17 _version=? code=ab grade=1 id=17 key=34 kind=a name=90 note=0 owner=1 rank=-1.0 score=-2.5 slot=7 zone=0
+    ZADD Unit 17: code b'ab', grade 1, id 17, key 34, name '90', owner 1, rank['a', 0] -1.0, score -2.5, slot[0] 7
+    HSET Unit 1000001 _version=? code='' grade=1 id=1000001 key=97 kind='' name=52 note=0 owner=1 rank=-inf score=inf slot=9 zone=1
+    ZADD Unit 1000001: code b'', grade 1, id 1000001, key 97, name '52', owner 1, rank['', 1] -inf, score inf, slot[1] 9
+    HSET Unit 8 _version=? code=ab grade=1 id=8 key=43 kind=a name=13 note=2 owner=-1 rank=-1.0 score=-0.0 slot=22 zone=1
+    ZADD Unit 8: code b'ab', grade 1, id 8, key 43, name '13', owner -1, rank['a', 1] -1.0, score 0.0, slot[1] 22
+    PUBLISH Unit 17 1000001 8
+    PUBLISH Unit.owner 1
+    PUBLISH Unit.owner -1
+    UniqueViolation: UNIQUE: Key already exists Unit.id id=17 insert
+—— 第 2 个事务
+Entry.get('uid', 29)
+    ZRANGE Entry.uid [29 .. 29] limit 1
+    HGETALL Entry -3
+Unit.range(rank=('(1.0', '[2.5'), kind='a', zone=1, limit=3, phantom_check=True)
+    ZRANGE Unit.rank['a', 1] (1.0 .. 2.5] limit 3
+    HGETALL Unit 14
+Unit.range('code', b'ab', b'ab', phantom_check=False)
+    ZRANGE Unit.code [b'ab' .. b'ab'] limit 10
+    HGETALL Unit -9223372036854775808
+Unit.count(kind='a', zone=1, rank=(-inf, inf))
+    ZLEXCOUNT Unit.rank['a', 1] [-inf .. inf]
+Unit.get(kind='é', zone=1, rank=2.5)
+    ZRANGE Unit.rank['é', 1] [2.5 .. 2.5] limit 1
+    HGETALL Unit 17
+Unit.count(kind='é', zone=0, rank=(-1.0, '(-1.0'), phantom_check=None)
+Unit.range(rank=(0.0, '[0.0'), _group={'kind': 'é', 'zone': 0}, desc=True)
+    ZRANGE Unit.rank['é', 0] [0.0 .. 0.0] desc limit 10
+    HGETALL Unit 12
+Unit.range(rank=(2.5, 2.5), kind='a', zone=1, phantom_check=True)
+    ZRANGE Unit.rank['a', 1] [2.5 .. 2.5] limit 10
+Unit.get(id=14)
+Unit.count(rank=(-inf, 2.5), _group={'kind': 'é', 'zone': 1})
+    ZLEXCOUNT Unit.rank['é', 1] [-inf .. 2.5]
+Unit.get(name='92')
+commit
+—— 第 3 个事务
+别的事务 Unit：写 16 code=b'(a' grade=-128 key=37 kind='a' name='a' note=0 owner=0 rank=-inf score=0.0 slot=11 zone=2
+别的事务 Unit：写 16 code=b'a' grade=-128 key=114 kind='a' name='45' note=2 owner=1 rank=0.0 score=nan slot=11 zone=2
+upsert Unit(id=16)：{}；新建的还有 code=b'\xff' grade=-128 key=31 kind='a' name='35' note=2 owner=-1 rank=-1.0 score=-0.0 slot=14 zone=1
+    HGETALL Unit 16
+别的事务 Unit：删 16
+Unit.range(zone=2, slot=(15, '(15'), limit=3, phantom_check=0)
+commit
+—— 第 4 个事务，只读 master
+Unit.get(id=17)
+    master: HGETALL Unit 17
+delete Unit 17
+Unit.count(key=(87, 87))  ZLEXCOUNT 之后插进：Unit.range(code=(b'[\xff', b'\xff'))
+    master: ZLEXCOUNT Unit.key [87 .. 87]
+    master: ZRANGE Unit.code [b'\xff' .. b'\xff'] limit 11
+    master: HGETALL Unit 0 4 12
+update Unit 17：note=0 slot=10
+    LookupError: Cannot update: row id not found in cache.
+别的事务 Unit：写 20 code=b'ab' grade=1 key=73 kind='' name='23' note=1 owner=3 rank=2.5 score=0.0 slot=11 zone=2
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 17=1 0=1 4=1 12=1
+    CNT Unit.code [b'\xff' .. b'\xff'] = 4 'Unit.code'
+    CNT Unit.key [87 .. 87] = 1 'Unit.key'
+    ZREM Unit 17: code b'\xff', grade 2, id 17, key 118, name '82', owner 1, rank['é', 1] 2.5, score nan, slot[1] 9
+    DEL Unit 17
+    deleted 17
+    PUBLISH Unit 17
+—— 第 5 个事务
+delete Entry 12
+    LookupError: Row not existing: not in cache or already deleted.
+Entry.get_by_id(6)
+    HGETALL Entry 6
+update Entry 6：uid=39
+delete Unit 0
+    LookupError: Row not existing: not in cache or already deleted.
+upsert Entry(uid=29)：uid=15 note=0；新建的还有 note=0 owner=3
+    ZRANGE Entry.uid [29 .. 29] limit 2
+    HGETALL Entry -3
+upsert Entry(uid=-60)：note=1；新建的还有 note=2 owner=-1
+    ZRANGE Entry.uid [-60 .. -60] limit 3
+update Entry -3：{}
+    ValueError: No fields changed, cannot update.
+update Entry -3：uid=46
+update Entry 6：owner=2 uid=-28
+    ValueError: Entry.owner 是提交序号列 seq 的分组列，这一行已经有号（4），不能改分组列：搬到别的组会和那一组的号重复
+insert Entry None：note=0 owner=-1 uid=52
+update Entry 1000002：uid=23
+delete Entry 6.0
+别的事务 Entry：写 1000002 note=0 owner=0 uid=-27
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry -3=2 6=2
+    CNT Entry.uid [-60 .. -60] = 0 'Entry.uid'
+    NX Entry 1000002 UNIQUE 'Entry.id id=1000002 insert'
+    UNIQ Entry.id 1000002 UNIQUE 'Entry.id id=1000002 insert'
+    UNIQ Entry.uid 23 UNIQUE 'Entry.uid id=1000002 insert'
+    NX Entry 1000003 UNIQUE 'Entry.id id=1000003 insert'
+    UNIQ Entry.id 1000003 UNIQUE 'Entry.id id=1000003 insert'
+    UNIQ Entry.uid 52 UNIQUE 'Entry.uid id=1000003 insert'
+    UNIQ Entry.uid 46 UNIQUE 'Entry.uid id=-3 update'
+    HSET Entry 1000002 _version=? id=1000002 note=1 owner=-1 uid=23 seq='' 发第 1 组的号，加进 Entry.seq[-1]
+    ZADD Entry 1000002: id 1000002, owner -1, uid 23
+    HSET Entry 1000003 _version=? id=1000003 note=0 owner=-1 uid=52 seq='' 发第 1 组的号，加进 Entry.seq[-1]
+    ZADD Entry 1000003: id 1000003, owner -1, uid 52
+    HSET Entry -3 _version=3 note=0 uid=46
+    ZREM Entry -3: uid 29
+    ZADD Entry -3: uid 46
+    ZREM Entry 6: id 6, owner 3, seq[3] 4, uid -45
+    DEL Entry 6
+    deleted 6
+    INCRBY Entry.seq[-1] 2
+    UniqueViolation: UNIQUE: Key already exists Entry.id id=1000002 insert
+—— 第 6 个事务
+insert Entry -9223372036854775808：note=1 owner=3 uid=11
+Entry.range(id=(16, 16), phantom_check=False, limit=-1, desc=False)  ZRANGE 之前插进：别的事务 Entry：删 16
+    ZRANGE Entry.id [16 .. 16] limit -1
+Entry.get_by_id(16)
+别的事务 Entry：删 16
+delete Entry 16
+    LookupError: Row not existing: not in cache or already deleted.
+Entry.count(id=(16, 16), phantom_check=True)
+    ZLEXCOUNT Entry.id [16 .. 16]
+Entry.count(id=(16, 16), phantom_check=True)
+    ZLEXCOUNT Entry.id [16 .. 16]
+别的事务 Entry：写 16 note=1 owner=1 uid=32
+conflicts Entry 3 note=2 owner=0 uid=26 True
+别的事务 Entry：写 16 note=36
+commit
+    master: 提交，和 Entry 1 同一个节点
+    NX Entry 16 RACE 'Entry.id id=16 observed absent'
+    CNT Entry.id [16 .. 16] = 0 'Entry.id'
+    NX Entry -9223372036854775808 UNIQUE 'Entry.id id=-9223372036854775808 insert'
+    UNIQ Entry.id -9223372036854775808 UNIQUE 'Entry.id id=-9223372036854775808 insert'
+    UNIQ Entry.uid 11 UNIQUE 'Entry.uid id=-9223372036854775808 insert'
+    HSET Entry -9223372036854775808 _version=? id=-9223372036854775808 note=1 owner=3 uid=11 seq='' 发第 1 组的号，加进 Entry.seq[3]
+    ZADD Entry -9223372036854775808: id -9223372036854775808, owner 3, uid 11
+    INCRBY Entry.seq[3] 1
+    RaceCondition: RACE: Key already exists Entry.id id=16 observed absent
+—— 第 7 个事务
+Unit.range(id=array([20, 20]), limit=3)
+    ZRANGE Unit.id [20 .. 20] limit 3
+    HGETALL Unit 20
+别的事务 Unit：写 17 code=b'a\x00b' grade=-128 key=15 kind='a' name='75' note=0 owner=2 rank=-1.0 score=inf slot=10 zone=2；写 -9223372036854775808 note=50；删 12
+insert Unit None：code=b'ab' grade=-128 key=90 kind='é' name='92' note=0 owner=0 rank=-1.0 score=-2.5 slot=1 zone=2
+Unit.get(id=14)
+    HGETALL Unit 14
+Unit.get(id=0)
+    HGETALL Unit 0
+delete Unit -2**63
+    LookupError: Row not existing: not in cache or already deleted.
+delete Rare 1
+    LookupError: Row not existing: not in cache or already deleted.
+别的事务 Unit：写 10 grade=2 rank=0.0 kind='a' note=71；写 14 zone=0 note=72
+insert Unit 1：code=b'ab' grade=127 key=77 kind='a' name='107' note=2 owner=-1 rank=1.0 score=-2.5 slot=15 zone=0
+insert Unit -9223372036854775808：code=b'ab' grade=2 key=18 kind='' name='94' note=0 owner=3 rank=1.0 score=nan slot=15 zone=2
+别的事务 Unit：写 14 code=b'' grade=1 key=5 kind='a' name='96' note=1 owner=1 rank=2.5 score=0.0 slot=18 zone=2
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 20=9 14=1 0=1
+    NX Unit 1000004 UNIQUE 'Unit.id id=1000004 insert'
+    UNIQ Unit.id 1000004 UNIQUE 'Unit.id id=1000004 insert'
+    UNIQ Unit.key 90 UNIQUE 'Unit.key id=1000004 insert'
+    UNIQ Unit.name '92' UNIQUE 'Unit.name id=1000004 insert'
+    UNIQ Unit.slot[2] 1 UNIQUE 'Unit.slot(zone) id=1000004 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 77 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.name '107' UNIQUE 'Unit.name id=1 insert'
+    UNIQ Unit.slot[0] 15 UNIQUE 'Unit.slot(zone) id=1 insert'
+    NX Unit -9223372036854775808 UNIQUE 'Unit.id id=-9223372036854775808 insert'
+    UNIQ Unit.id -9223372036854775808 UNIQUE 'Unit.id id=-9223372036854775808 insert'
+    UNIQ Unit.key 18 UNIQUE 'Unit.key id=-9223372036854775808 insert'
+    UNIQ Unit.name '94' UNIQUE 'Unit.name id=-9223372036854775808 insert'
+    UNIQ Unit.slot[2] 15 UNIQUE 'Unit.slot(zone) id=-9223372036854775808 insert'
+    HSET Unit 1000004 _version=? code=ab grade=-128 id=1000004 key=90 kind=é name=92 note=0 owner=0 rank=-1.0 score=-2.5 slot=1 zone=2
+    ZADD Unit 1000004: code b'ab', grade -128, id 1000004, key 90, name '92', owner 0, rank['é', 2] -1.0, score -2.5, slot[2] 1
+    HSET Unit 1 _version=? code=ab grade=127 id=1 key=77 kind=a name=107 note=2 owner=-1 rank=1.0 score=-2.5 slot=15 zone=0
+    ZADD Unit 1: code b'ab', grade 127, id 1, key 77, name '107', owner -1, rank['a', 0] 1.0, score -2.5, slot[0] 15
+    HSET Unit -9223372036854775808 _version=? code=ab grade=2 id=-9223372036854775808 key=18 kind='' name=94 note=0 owner=3 rank=1.0 score=nan slot=15 zone=2
+    ZADD Unit -9223372036854775808: code b'ab', grade 2, id -9223372036854775808, key 18, name '94', owner 3, rank['', 2] 1.0, score nan, slot[2] 15
+    PUBLISH Unit 1000004 1 -9223372036854775808
+    PUBLISH Unit.owner 0
+    PUBLISH Unit.owner -1
+    PUBLISH Unit.owner 3
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:14 exp:1 got:3
+—— 第 8 个事务
+Unit.get('code', b'\xff')  第 2 条 HGETALL 之后插进：edit Unit 0：note=89；edit Unit 0：note=86；edit Unit 0：note=43
+    ZRANGE Unit.code [b'\xff' .. b'\xff'] limit 1
+    HGETALL Unit 0
+Unit.get(score=nan)  ZRANGE 之后插进：edit Unit 0：note=37
+    ZRANGE Unit.score [nan .. nan] limit 1
+Unit.range(score=('(nan', nan), limit=2, desc=True, phantom_check=False)  HGETALL 之后插进：edit Unit 0：note=61
+别的事务 Unit：写 18 code=b'ab' grade=2 key=20 kind='a' name='78' note=0 owner=2 rank=1.0 score=1.5 slot=13 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 0=1
+    HSET Unit 0 _version=2 note=37
+    PUBLISH Unit 0
+—— 第 9 个事务
+Unit.range(score=(-inf, -2.5))
+    ZRANGE Unit.score [-inf .. -2.5] limit 10
+    HGETALL Unit 6 9223372036854775807
+同时：Unit.get(slot=17, zone=2)；Unit.range(slot=(11, 17), zone=2, limit=1)；Unit.count(slot=('(-inf', '[inf'), zone=0)；Unit.get('score', inf)
+use_master True
+update Unit 6：slot=7
+delete Unit 20
+insert Unit 8：code=b'ab' grade=127 key=5 kind='' name='97' note=0 owner=1 rank=1.0 score=1.5 slot=22 zone=1
+delete Unit 6
+insert Unit 6：code=b'a' grade=127 key=2 kind='é' name='61' note=1 owner=0 rank=0.0 score=-0.0 slot=21 zone=1
+    ValueError: Unit 的行 id=6 已在本事务中删除，不能再用同一个 id insert；要改这行请直接 update，不要先删再插
+commit
+    UniqueViolation: UNIQUE: Unique violation Unit.key id=8 insert
+—— 第 10 个事务，只读 master
+Entry.range(uid=('(-48', -2))
+    master: ZRANGE Entry.uid [-47 .. -2] limit 10
+    master: HGETALL Entry 6 1000002 11
+Unit.get(id=17)
+    master: HGETALL Unit 17
+Unit.count(key=('(-inf', inf))
+    master: ZLEXCOUNT Unit.key [-2147483648 .. 2147483647]
+别的事务 Unit：写 17 grade=2 note=87；写 6 zone=0 kind='' code=b'\xff' note=16
+Pair.range(a=1, b=(-inf, inf), limit=np.int8(1), phantom_check=True)  HGETALL 之后插进：别的事务 Pair：写 9 a=0 b=16 note=2；写 15 a=1 b=8 note=62
+    master: ZRANGE Pair.b[1] [0 .. 18446744073709551615] limit 1
+    master: HGETALL Pair 6
+insert Unit 12：code=b'ab' grade=0 key=97 kind='' name='98' note=1 owner=0 rank=1.0 score=0.0 slot=4 zone=1
+Unit.get(id=9223372036854775807)  HGETALL 之前插进：insert Unit -3：code=b'ab' grade=0 key=69 kind='' name='46' note=1 owner=0 rank=2.5 score=-0.0 slot=0 zone=2
+    master: HGETALL Unit 9223372036854775807
+Unit.range(key=(-inf, inf), limit=-1)
+    master: ZRANGE Unit.key [-2147483648 .. 2147483647] limit -1
+    master: HGETALL Unit 14 18 10 5 -9223372036854775808 0 20 6 4 19
+delete Unit 12
+Unit.count('rank', -1.0, kind='a', zone=2)  ZLEXCOUNT 之前插进：别的事务 Unit：删 18；写 9223372036854775807 rank=0.0 note=74
+    master: ZLEXCOUNT Unit.rank['a', 2] [-1.0 .. -1.0]
+Pair.range(b=(-inf, inf), a=1, limit=2)  ZRANGE 之后插进：edit Pair 15：note=61；Pair.count(a=2, b=(18, '[18'))
+    master: ZRANGE Pair.b[1] [0 .. 18446744073709551615] limit 2
+    master: HGETALL Pair 15
+    master: ZLEXCOUNT Pair.b[2] [18 .. 18]
+别的事务 Pair：写 -3 a=1 b=0 note=1
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Pair 15=4
+    VER Entry 6=2 1000002=10 11=2
+    VER Unit 17=15 9223372036854775807=1 14=3 18=18 10=2 5=1 -9223372036854775808=2 0=2 20=9 6=2 4=1 19=1
+    VER Pair 6=3
+    CNT Entry.uid [-47 .. -2] = 3 'Entry.uid'
+    CNT Unit.key [-2147483648 .. 2147483647] = 12 'Unit.key'
+    CNT Unit.rank['a', 2] [-1.0 .. -1.0] = 1 'Unit.rank'
+    CNT Pair.b[1] [0 .. 17#6] = 1 'Pair.b'
+    CNT Pair.b[1] [0 .. 17#6] = 2 'Pair.b'
+    CNT Pair.b[2] [18 .. 18] = 0 'Pair.b'
+    NX Unit -3 UNIQUE 'Unit.id id=-3 insert'
+    UNIQ Unit.id -3 UNIQUE 'Unit.id id=-3 insert'
+    UNIQ Unit.key 69 UNIQUE 'Unit.key id=-3 insert'
+    UNIQ Unit.name '46' UNIQUE 'Unit.name id=-3 insert'
+    UNIQ Unit.slot[2] 0 UNIQUE 'Unit.slot(zone) id=-3 insert'
+    HSET Unit -3 _version=? code=ab grade=0 id=-3 key=69 kind='' name=46 note=1 owner=0 rank=2.5 score=-0.0 slot=0 zone=2
+    ZADD Unit -3: code b'ab', grade 0, id -3, key 69, name '46', owner 0, rank['', 2] 2.5, score 0.0, slot[2] 0
+    HSET Pair 15 _version=5 note=61
+    PUBLISH Unit -3
+    PUBLISH Unit.owner 0
+    RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:17 exp:15 got:16

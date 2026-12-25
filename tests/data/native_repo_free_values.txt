@@ -1,0 +1,2109 @@
+======== Unit.key get ========
+—— 插入它
+Unit.get(key=46)
+    ZRANGE Unit.key [46 .. 46] limit 1
+Unit.get('key', 46, _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 46 RACE 'Unit.key id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+Unit.get(key=72)
+    ZRANGE Unit.key [72 .. 72] limit 1
+Unit.get('key', 72, _group=None)
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 72 RACE 'Unit.key id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.key id=2 insert
+—— 写别的，它被占了
+Unit.get(key=59)
+    ZRANGE Unit.key [59 .. 59] limit 1
+Unit.get('key', 59, _group=None)
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.key [59 .. 59] = 0 'Unit.key'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.key
+
+======== Unit.key range ========
+—— 插入它
+Unit.range(key=(46, 46), phantom_check=False)
+    ZRANGE Unit.key [46 .. 46] limit 10
+Unit.get('key', 46, _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 46 RACE 'Unit.key id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+Unit.range(key=(72, 72), phantom_check=False)
+    ZRANGE Unit.key [72 .. 72] limit 10
+Unit.get('key', 72, _group=None)
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 72 RACE 'Unit.key id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.key id=2 insert
+—— 写别的，它被占了
+Unit.range(key=(59, 59), phantom_check=False)
+    ZRANGE Unit.key [59 .. 59] limit 10
+Unit.get('key', 59, _group=None)
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.key [59 .. 59] = 0 'Unit.key observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.key observed absent
+
+======== Unit.key count ========
+—— 插入它
+Unit.count(key=(46, 46), phantom_check=False)
+    ZLEXCOUNT Unit.key [46 .. 46]
+Unit.get('key', 46, _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 46 RACE 'Unit.key id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+Unit.count(key=(72, 72), phantom_check=False)
+    ZLEXCOUNT Unit.key [72 .. 72]
+Unit.get('key', 72, _group=None)
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 72 RACE 'Unit.key id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.key id=2 insert
+—— 写别的，它被占了
+Unit.count(key=(59, 59), phantom_check=False)
+    ZLEXCOUNT Unit.key [59 .. 59]
+Unit.get('key', 59, _group=None)
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.key [59 .. 59] = 0 'Unit.key observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.key observed absent
+
+======== Unit.key covered ========
+—— 插入它
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+Unit.range(key=(46, 46), phantom_check=False, limit=1, desc=False)
+    ZRANGE Unit.key [46 .. 46] limit 1
+delete Unit 1
+Unit.get('key', 46, _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 46 RACE 'Unit.key id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+Unit.range(key=(72, 72), phantom_check=False, limit=1, desc=False)
+    ZRANGE Unit.key [72 .. 72] limit 1
+delete Unit 2
+Unit.get('key', 72, _group=None)
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 72 RACE 'Unit.key id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.key id=2 insert
+—— 写别的，它被占了
+insert Unit 1：code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+Unit.range(key=(59, 59), phantom_check=False, limit=1, desc=False)
+    ZRANGE Unit.key [59 .. 59] limit 1
+delete Unit 1
+Unit.get('key', 59, _group=None)
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.key [59 .. 59] = 0 'Unit.key observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.key observed absent
+
+======== Unit.key covered desc ========
+—— 插入它
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+Unit.range(key=(46, 46), phantom_check=False, limit=1, desc=True)
+    ZRANGE Unit.key [46 .. 46] desc limit 1
+delete Unit 1
+Unit.get('key', 46, _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 46 RACE 'Unit.key id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+Unit.range(key=(72, 72), phantom_check=False, limit=1, desc=True)
+    ZRANGE Unit.key [72 .. 72] desc limit 1
+delete Unit 2
+Unit.get('key', 72, _group=None)
+别的事务 Unit：写 -1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 72 RACE 'Unit.key id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.key id=2 insert
+—— 写别的，它被占了
+insert Unit 1：code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+Unit.range(key=(59, 59), phantom_check=False, limit=1, desc=True)
+    ZRANGE Unit.key [59 .. 59] desc limit 1
+delete Unit 1
+Unit.get('key', 59, _group=None)
+别的事务 Unit：写 -1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.key [59 .. 59] = 0 'Unit.key observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.key observed absent
+
+======== Unit.key gone ========
+—— 插入它
+别的事务 Unit：写 1000 code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+Unit.count(key=(46, 46), phantom_check=True)
+    ZLEXCOUNT Unit.key [46 .. 46]
+别的事务 Unit：删 1000
+Unit.get('key', 46, _group=None)
+    ZRANGE Unit.key [46 .. 46] limit 1
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 46 RACE 'Unit.key id=1 insert'
+    CNT Unit.key [46 .. 46] = 1 'Unit.key'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+    RaceCondition: RACE: Range changed Unit.key
+—— 插入它，被抢了先
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+Unit.count(key=(72, 72), phantom_check=True)
+    ZLEXCOUNT Unit.key [72 .. 72]
+别的事务 Unit：删 1000
+Unit.get('key', 72, _group=None)
+    ZRANGE Unit.key [72 .. 72] limit 1
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.key 72 RACE 'Unit.key id=2 insert'
+    CNT Unit.key [72 .. 72] = 1 'Unit.key'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.key id=2 insert
+—— 写别的，它被占了
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+Unit.count(key=(59, 59), phantom_check=True)
+    ZLEXCOUNT Unit.key [59 .. 59]
+别的事务 Unit：删 1000
+Unit.get('key', 59, _group=None)
+    ZRANGE Unit.key [59 .. 59] limit 1
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=8
+    CNT Unit.key [59 .. 59] = 1 'Unit.key'
+    CNT Unit.key [59 .. 59] = 0 'Unit.key'
+    HSET Unit 3 _version=9 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.key
+
+======== Unit.name get ========
+—— 插入它
+Unit.get(name='zz')
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 1
+Unit.get('name', 'zz', _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+Unit.get(name='zz')
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 1
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.name id=2 insert
+—— 写别的，它被占了
+Unit.get(name='zz')
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 1
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.name ['zz' .. 'zz'] = 0 'Unit.name'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.name
+
+======== Unit.name range ========
+—— 插入它
+Unit.range(name=('zz', 'zz'), phantom_check=False)
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 10
+Unit.get('name', 'zz', _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+Unit.range(name=('zz', 'zz'), phantom_check=False)
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 10
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.name id=2 insert
+—— 写别的，它被占了
+Unit.range(name=('zz', 'zz'), phantom_check=False)
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 10
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.name ['zz' .. 'zz'] = 0 'Unit.name observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.name observed absent
+
+======== Unit.name count ========
+—— 插入它
+Unit.count(name=('zz', 'zz'), phantom_check=False)
+    ZLEXCOUNT Unit.name ['zz' .. 'zz']
+Unit.get('name', 'zz', _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+Unit.count(name=('zz', 'zz'), phantom_check=False)
+    ZLEXCOUNT Unit.name ['zz' .. 'zz']
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.name id=2 insert
+—— 写别的，它被占了
+Unit.count(name=('zz', 'zz'), phantom_check=False)
+    ZLEXCOUNT Unit.name ['zz' .. 'zz']
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.name ['zz' .. 'zz'] = 0 'Unit.name observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.name observed absent
+
+======== Unit.name covered ========
+—— 插入它
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+Unit.range(name=('zz', 'zz'), phantom_check=False, limit=1, desc=False)
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 1
+delete Unit 1
+Unit.get('name', 'zz', _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+Unit.range(name=('zz', 'zz'), phantom_check=False, limit=1, desc=False)
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 1
+delete Unit 2
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.name id=2 insert
+—— 写别的，它被占了
+insert Unit 1：code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+Unit.range(name=('zz', 'zz'), phantom_check=False, limit=1, desc=False)
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 1
+delete Unit 1
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.name ['zz' .. 'zz'] = 0 'Unit.name observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.name observed absent
+
+======== Unit.name covered desc ========
+—— 插入它
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+Unit.range(name=('zz', 'zz'), phantom_check=False, limit=1, desc=True)
+    ZRANGE Unit.name ['zz' .. 'zz'] desc limit 1
+delete Unit 1
+Unit.get('name', 'zz', _group=None)
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+Unit.range(name=('zz', 'zz'), phantom_check=False, limit=1, desc=True)
+    ZRANGE Unit.name ['zz' .. 'zz'] desc limit 1
+delete Unit 2
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 -1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.name id=2 insert
+—— 写别的，它被占了
+insert Unit 1：code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+Unit.range(name=('zz', 'zz'), phantom_check=False, limit=1, desc=True)
+    ZRANGE Unit.name ['zz' .. 'zz'] desc limit 1
+delete Unit 1
+Unit.get('name', 'zz', _group=None)
+别的事务 Unit：写 -1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.name ['zz' .. 'zz'] = 0 'Unit.name observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.name observed absent
+
+======== Unit.name gone ========
+—— 插入它
+别的事务 Unit：写 1000 code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+Unit.count(name=('zz', 'zz'), phantom_check=True)
+    ZLEXCOUNT Unit.name ['zz' .. 'zz']
+别的事务 Unit：删 1000
+Unit.get('name', 'zz', _group=None)
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 1
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=1 insert'
+    CNT Unit.name ['zz' .. 'zz'] = 1 'Unit.name'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.slot[1] 5 UNIQUE 'Unit.slot(zone) id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+    RaceCondition: RACE: Range changed Unit.name
+—— 插入它，被抢了先
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+Unit.count(name=('zz', 'zz'), phantom_check=True)
+    ZLEXCOUNT Unit.name ['zz' .. 'zz']
+别的事务 Unit：删 1000
+Unit.get('name', 'zz', _group=None)
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 1
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.name 'zz' RACE 'Unit.name id=2 insert'
+    CNT Unit.name ['zz' .. 'zz'] = 1 'Unit.name'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.slot[0] 8 UNIQUE 'Unit.slot(zone) id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.name id=2 insert
+—— 写别的，它被占了
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+Unit.count(name=('zz', 'zz'), phantom_check=True)
+    ZLEXCOUNT Unit.name ['zz' .. 'zz']
+别的事务 Unit：删 1000
+Unit.get('name', 'zz', _group=None)
+    ZRANGE Unit.name ['zz' .. 'zz'] limit 1
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=8
+    CNT Unit.name ['zz' .. 'zz'] = 1 'Unit.name'
+    CNT Unit.name ['zz' .. 'zz'] = 0 'Unit.name'
+    HSET Unit 3 _version=9 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.name
+
+======== Unit.slot get ========
+—— 插入它
+Unit.get(slot=5, zone=1)
+    ZRANGE Unit.slot[1] [5 .. 5] limit 1
+Unit.get('slot', 5, _group={'zone': 1})
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[1] 5 RACE 'Unit.slot(zone) id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+Unit.get(slot=8, zone=0)
+    ZRANGE Unit.slot[0] [8 .. 8] limit 1
+Unit.get('slot', 8, _group={'zone': 0})
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[0] 8 RACE 'Unit.slot(zone) id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.slot(zone) id=2 insert
+—— 写别的，它被占了
+Unit.get(slot=3, zone=0)
+    ZRANGE Unit.slot[0] [3 .. 3] limit 1
+Unit.get('slot', 3, _group={'zone': 0})
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.slot[0] [3 .. 3] = 0 'Unit.slot'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.slot
+
+======== Unit.slot range ========
+—— 插入它
+Unit.range(slot=(5, 5), zone=1, phantom_check=False)
+    ZRANGE Unit.slot[1] [5 .. 5] limit 10
+Unit.get('slot', 5, _group={'zone': 1})
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[1] 5 RACE 'Unit.slot(zone) id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+Unit.range(slot=(8, 8), zone=0, phantom_check=False)
+    ZRANGE Unit.slot[0] [8 .. 8] limit 10
+Unit.get('slot', 8, _group={'zone': 0})
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[0] 8 RACE 'Unit.slot(zone) id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.slot(zone) id=2 insert
+—— 写别的，它被占了
+Unit.range(slot=(3, 3), zone=0, phantom_check=False)
+    ZRANGE Unit.slot[0] [3 .. 3] limit 10
+Unit.get('slot', 3, _group={'zone': 0})
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.slot[0] [3 .. 3] = 0 'Unit.slot observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.slot observed absent
+
+======== Unit.slot count ========
+—— 插入它
+Unit.count(slot=(5, 5), zone=1, phantom_check=False)
+    ZLEXCOUNT Unit.slot[1] [5 .. 5]
+Unit.get('slot', 5, _group={'zone': 1})
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[1] 5 RACE 'Unit.slot(zone) id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+Unit.count(slot=(8, 8), zone=0, phantom_check=False)
+    ZLEXCOUNT Unit.slot[0] [8 .. 8]
+Unit.get('slot', 8, _group={'zone': 0})
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[0] 8 RACE 'Unit.slot(zone) id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.slot(zone) id=2 insert
+—— 写别的，它被占了
+Unit.count(slot=(3, 3), zone=0, phantom_check=False)
+    ZLEXCOUNT Unit.slot[0] [3 .. 3]
+Unit.get('slot', 3, _group={'zone': 0})
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.slot[0] [3 .. 3] = 0 'Unit.slot observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.slot observed absent
+
+======== Unit.slot covered ========
+—— 插入它
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+Unit.range(slot=(5, 5), zone=1, phantom_check=False, limit=1, desc=False)
+    ZRANGE Unit.slot[1] [5 .. 5] limit 1
+delete Unit 1
+Unit.get('slot', 5, _group={'zone': 1})
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[1] 5 RACE 'Unit.slot(zone) id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+Unit.range(slot=(8, 8), zone=0, phantom_check=False, limit=1, desc=False)
+    ZRANGE Unit.slot[0] [8 .. 8] limit 1
+delete Unit 2
+Unit.get('slot', 8, _group={'zone': 0})
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[0] 8 RACE 'Unit.slot(zone) id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.slot(zone) id=2 insert
+—— 写别的，它被占了
+insert Unit 1：code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+Unit.range(slot=(3, 3), zone=0, phantom_check=False, limit=1, desc=False)
+    ZRANGE Unit.slot[0] [3 .. 3] limit 1
+delete Unit 1
+Unit.get('slot', 3, _group={'zone': 0})
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.slot[0] [3 .. 3] = 0 'Unit.slot observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.slot observed absent
+
+======== Unit.slot covered desc ========
+—— 插入它
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+Unit.range(slot=(5, 5), zone=1, phantom_check=False, limit=1, desc=True)
+    ZRANGE Unit.slot[1] [5 .. 5] desc limit 1
+delete Unit 1
+Unit.get('slot', 5, _group={'zone': 1})
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[1] 5 RACE 'Unit.slot(zone) id=1 insert'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+—— 插入它，被抢了先
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+Unit.range(slot=(8, 8), zone=0, phantom_check=False, limit=1, desc=True)
+    ZRANGE Unit.slot[0] [8 .. 8] desc limit 1
+delete Unit 2
+Unit.get('slot', 8, _group={'zone': 0})
+别的事务 Unit：写 -1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[0] 8 RACE 'Unit.slot(zone) id=2 insert'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.slot(zone) id=2 insert
+—— 写别的，它被占了
+insert Unit 1：code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+Unit.range(slot=(3, 3), zone=0, phantom_check=False, limit=1, desc=True)
+    ZRANGE Unit.slot[0] [3 .. 3] desc limit 1
+delete Unit 1
+Unit.get('slot', 3, _group={'zone': 0})
+别的事务 Unit：写 -1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=9
+    CNT Unit.slot[0] [3 .. 3] = 0 'Unit.slot observed absent'
+    HSET Unit 3 _version=10 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.slot observed absent
+
+======== Unit.slot gone ========
+—— 插入它
+别的事务 Unit：写 1000 code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+Unit.count(slot=(5, 5), zone=1, phantom_check=True)
+    ZLEXCOUNT Unit.slot[1] [5 .. 5]
+别的事务 Unit：删 1000
+Unit.get('slot', 5, _group={'zone': 1})
+    ZRANGE Unit.slot[1] [5 .. 5] limit 1
+insert Unit 1：code=b'a\x00b' grade=2 key=46 kind='a' name='zz' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[1] 5 RACE 'Unit.slot(zone) id=1 insert'
+    CNT Unit.slot[1] [5 .. 5] = 1 'Unit.slot'
+    NX Unit 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.id 1 UNIQUE 'Unit.id id=1 insert'
+    UNIQ Unit.key 46 UNIQUE 'Unit.key id=1 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=1 insert'
+    HSET Unit 1 _version=? code='a\x00b' grade=2 id=1 key=46 kind=a name=zz note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+    ZADD Unit 1: code b'a\x00b', grade 2, id 1, key 46, name 'zz', owner 0, rank['a', 1] -1.0, score 1.5, slot[1] 5
+    PUBLISH Unit 1
+    PUBLISH Unit.owner 0
+    RaceCondition: RACE: Range changed Unit.slot
+—— 插入它，被抢了先
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+Unit.count(slot=(8, 8), zone=0, phantom_check=True)
+    ZLEXCOUNT Unit.slot[0] [8 .. 8]
+别的事务 Unit：删 1000
+Unit.get('slot', 8, _group={'zone': 0})
+    ZRANGE Unit.slot[0] [8 .. 8] limit 1
+别的事务 Unit：写 1000 code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+insert Unit 2：code=b'(a' grade=1 key=72 kind='' name='zz' note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+commit
+    master: 提交，和 Unit 1 同一个节点
+    UNIQ Unit.slot[0] 8 RACE 'Unit.slot(zone) id=2 insert'
+    CNT Unit.slot[0] [8 .. 8] = 1 'Unit.slot'
+    NX Unit 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.id 2 UNIQUE 'Unit.id id=2 insert'
+    UNIQ Unit.key 72 UNIQUE 'Unit.key id=2 insert'
+    UNIQ Unit.name 'zz' UNIQUE 'Unit.name id=2 insert'
+    HSET Unit 2 _version=? code='(a' grade=1 id=2 key=72 kind='' name=zz note=0 owner=2 rank=2.5 score=-2.5 slot=8 zone=0
+    ZADD Unit 2: code b'(a', grade 1, id 2, key 72, name 'zz', owner 2, rank['', 0] 2.5, score -2.5, slot[0] 8
+    PUBLISH Unit 2
+    PUBLISH Unit.owner 2
+    RaceCondition: RACE: Unique violation Unit.slot(zone) id=2 insert
+—— 写别的，它被占了
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+Unit.count(slot=(3, 3), zone=0, phantom_check=True)
+    ZLEXCOUNT Unit.slot[0] [3 .. 3]
+别的事务 Unit：删 1000
+Unit.get('slot', 3, _group={'zone': 0})
+    ZRANGE Unit.slot[0] [3 .. 3] limit 1
+别的事务 Unit：写 1000 code=b'' grade=2 key=59 kind='' name='zz' note=0 owner=1 rank=-inf score=-0.0 slot=3 zone=0
+edit Unit 3：note=77
+    HGETALL Unit 3
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 3=8
+    CNT Unit.slot[0] [3 .. 3] = 1 'Unit.slot'
+    CNT Unit.slot[0] [3 .. 3] = 0 'Unit.slot'
+    HSET Unit 3 _version=9 note=77
+    PUBLISH Unit 3
+    RaceCondition: RACE: Range changed Unit.slot
+
+======== Entry.uid get ========
+—— 插入它
+Entry.get(uid=52)
+    ZRANGE Entry.uid [52 .. 52] limit 1
+Entry.get('uid', 52, _group=None)
+insert Entry 4：note=1 owner=2 uid=52
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 52 RACE 'Entry.uid id=4 insert'
+    NX Entry 4 UNIQUE 'Entry.id id=4 insert'
+    UNIQ Entry.id 4 UNIQUE 'Entry.id id=4 insert'
+    HSET Entry 4 _version=? id=4 note=1 owner=2 uid=52 seq='' 发第 1 组的号，加进 Entry.seq[2]
+    ZADD Entry 4: id 4, owner 2, uid 52
+    INCRBY Entry.seq[2] 1
+—— 插入它，被抢了先
+Entry.get(uid=35)
+    ZRANGE Entry.uid [35 .. 35] limit 1
+Entry.get('uid', 35, _group=None)
+别的事务 Entry：写 1000 note=0 owner=0 uid=35
+insert Entry 3：note=0 owner=0 uid=35
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 35 RACE 'Entry.uid id=3 insert'
+    NX Entry 3 UNIQUE 'Entry.id id=3 insert'
+    UNIQ Entry.id 3 UNIQUE 'Entry.id id=3 insert'
+    HSET Entry 3 _version=? id=3 note=0 owner=0 uid=35 seq='' 发第 1 组的号，加进 Entry.seq[0]
+    ZADD Entry 3: id 3, owner 0, uid 35
+    INCRBY Entry.seq[0] 1
+    RaceCondition: RACE: Unique violation Entry.uid id=3 insert
+—— 写别的，它被占了
+Entry.get(uid=-41)
+    ZRANGE Entry.uid [-41 .. -41] limit 1
+Entry.get('uid', -41, _group=None)
+别的事务 Entry：写 1000 note=0 owner=3 uid=-41
+edit Entry 20：note=77
+    HGETALL Entry 20
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 20=2147483647
+    CNT Entry.uid [-41 .. -41] = 0 'Entry.uid'
+    HSET Entry 20 _version=1 note=77
+    RaceCondition: RACE: Range changed Entry.uid
+
+======== Entry.uid range ========
+—— 插入它
+Entry.range(uid=(52, 52), phantom_check=False)
+    ZRANGE Entry.uid [52 .. 52] limit 10
+Entry.get('uid', 52, _group=None)
+insert Entry 4：note=1 owner=2 uid=52
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 52 RACE 'Entry.uid id=4 insert'
+    NX Entry 4 UNIQUE 'Entry.id id=4 insert'
+    UNIQ Entry.id 4 UNIQUE 'Entry.id id=4 insert'
+    HSET Entry 4 _version=? id=4 note=1 owner=2 uid=52 seq='' 发第 1 组的号，加进 Entry.seq[2]
+    ZADD Entry 4: id 4, owner 2, uid 52
+    INCRBY Entry.seq[2] 1
+—— 插入它，被抢了先
+Entry.range(uid=(35, 35), phantom_check=False)
+    ZRANGE Entry.uid [35 .. 35] limit 10
+Entry.get('uid', 35, _group=None)
+别的事务 Entry：写 1000 note=0 owner=0 uid=35
+insert Entry 3：note=0 owner=0 uid=35
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 35 RACE 'Entry.uid id=3 insert'
+    NX Entry 3 UNIQUE 'Entry.id id=3 insert'
+    UNIQ Entry.id 3 UNIQUE 'Entry.id id=3 insert'
+    HSET Entry 3 _version=? id=3 note=0 owner=0 uid=35 seq='' 发第 1 组的号，加进 Entry.seq[0]
+    ZADD Entry 3: id 3, owner 0, uid 35
+    INCRBY Entry.seq[0] 1
+    RaceCondition: RACE: Unique violation Entry.uid id=3 insert
+—— 写别的，它被占了
+Entry.range(uid=(-41, -41), phantom_check=False)
+    ZRANGE Entry.uid [-41 .. -41] limit 10
+Entry.get('uid', -41, _group=None)
+别的事务 Entry：写 1000 note=0 owner=3 uid=-41
+edit Entry 20：note=77
+    HGETALL Entry 20
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 20=2147483647
+    CNT Entry.uid [-41 .. -41] = 0 'Entry.uid observed absent'
+    HSET Entry 20 _version=1 note=77
+    RaceCondition: RACE: Range changed Entry.uid observed absent
+
+======== Entry.uid count ========
+—— 插入它
+Entry.count(uid=(52, 52), phantom_check=False)
+    ZLEXCOUNT Entry.uid [52 .. 52]
+Entry.get('uid', 52, _group=None)
+insert Entry 4：note=1 owner=2 uid=52
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 52 RACE 'Entry.uid id=4 insert'
+    NX Entry 4 UNIQUE 'Entry.id id=4 insert'
+    UNIQ Entry.id 4 UNIQUE 'Entry.id id=4 insert'
+    HSET Entry 4 _version=? id=4 note=1 owner=2 uid=52 seq='' 发第 1 组的号，加进 Entry.seq[2]
+    ZADD Entry 4: id 4, owner 2, uid 52
+    INCRBY Entry.seq[2] 1
+—— 插入它，被抢了先
+Entry.count(uid=(35, 35), phantom_check=False)
+    ZLEXCOUNT Entry.uid [35 .. 35]
+Entry.get('uid', 35, _group=None)
+别的事务 Entry：写 1000 note=0 owner=0 uid=35
+insert Entry 3：note=0 owner=0 uid=35
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 35 RACE 'Entry.uid id=3 insert'
+    NX Entry 3 UNIQUE 'Entry.id id=3 insert'
+    UNIQ Entry.id 3 UNIQUE 'Entry.id id=3 insert'
+    HSET Entry 3 _version=? id=3 note=0 owner=0 uid=35 seq='' 发第 1 组的号，加进 Entry.seq[0]
+    ZADD Entry 3: id 3, owner 0, uid 35
+    INCRBY Entry.seq[0] 1
+    RaceCondition: RACE: Unique violation Entry.uid id=3 insert
+—— 写别的，它被占了
+Entry.count(uid=(-41, -41), phantom_check=False)
+    ZLEXCOUNT Entry.uid [-41 .. -41]
+Entry.get('uid', -41, _group=None)
+别的事务 Entry：写 1000 note=0 owner=3 uid=-41
+edit Entry 20：note=77
+    HGETALL Entry 20
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 20=2147483647
+    CNT Entry.uid [-41 .. -41] = 0 'Entry.uid observed absent'
+    HSET Entry 20 _version=1 note=77
+    RaceCondition: RACE: Range changed Entry.uid observed absent
+
+======== Entry.uid covered ========
+—— 插入它
+insert Entry 4：note=1 owner=2 uid=52
+Entry.range(uid=(52, 52), phantom_check=False, limit=1, desc=False)
+    ZRANGE Entry.uid [52 .. 52] limit 1
+delete Entry 4
+Entry.get('uid', 52, _group=None)
+insert Entry 4：note=1 owner=2 uid=52
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 52 RACE 'Entry.uid id=4 insert'
+    NX Entry 4 UNIQUE 'Entry.id id=4 insert'
+    UNIQ Entry.id 4 UNIQUE 'Entry.id id=4 insert'
+    HSET Entry 4 _version=? id=4 note=1 owner=2 uid=52 seq='' 发第 1 组的号，加进 Entry.seq[2]
+    ZADD Entry 4: id 4, owner 2, uid 52
+    INCRBY Entry.seq[2] 1
+—— 插入它，被抢了先
+insert Entry 3：note=0 owner=0 uid=35
+Entry.range(uid=(35, 35), phantom_check=False, limit=1, desc=False)
+    ZRANGE Entry.uid [35 .. 35] limit 1
+delete Entry 3
+Entry.get('uid', 35, _group=None)
+别的事务 Entry：写 1000 note=0 owner=0 uid=35
+insert Entry 3：note=0 owner=0 uid=35
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 35 RACE 'Entry.uid id=3 insert'
+    NX Entry 3 UNIQUE 'Entry.id id=3 insert'
+    UNIQ Entry.id 3 UNIQUE 'Entry.id id=3 insert'
+    HSET Entry 3 _version=? id=3 note=0 owner=0 uid=35 seq='' 发第 1 组的号，加进 Entry.seq[0]
+    ZADD Entry 3: id 3, owner 0, uid 35
+    INCRBY Entry.seq[0] 1
+    RaceCondition: RACE: Unique violation Entry.uid id=3 insert
+—— 写别的，它被占了
+insert Entry 1：note=0 owner=3 uid=-41
+Entry.range(uid=(-41, -41), phantom_check=False, limit=1, desc=False)
+    ZRANGE Entry.uid [-41 .. -41] limit 1
+delete Entry 1
+Entry.get('uid', -41, _group=None)
+别的事务 Entry：写 1000 note=0 owner=3 uid=-41
+edit Entry 20：note=77
+    HGETALL Entry 20
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 20=2147483647
+    CNT Entry.uid [-41 .. -41] = 0 'Entry.uid observed absent'
+    HSET Entry 20 _version=1 note=77
+    RaceCondition: RACE: Range changed Entry.uid observed absent
+
+======== Entry.uid covered desc ========
+—— 插入它
+insert Entry 4：note=1 owner=2 uid=52
+Entry.range(uid=(52, 52), phantom_check=False, limit=1, desc=True)
+    ZRANGE Entry.uid [52 .. 52] desc limit 1
+delete Entry 4
+Entry.get('uid', 52, _group=None)
+insert Entry 4：note=1 owner=2 uid=52
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 52 RACE 'Entry.uid id=4 insert'
+    NX Entry 4 UNIQUE 'Entry.id id=4 insert'
+    UNIQ Entry.id 4 UNIQUE 'Entry.id id=4 insert'
+    HSET Entry 4 _version=? id=4 note=1 owner=2 uid=52 seq='' 发第 1 组的号，加进 Entry.seq[2]
+    ZADD Entry 4: id 4, owner 2, uid 52
+    INCRBY Entry.seq[2] 1
+—— 插入它，被抢了先
+insert Entry 3：note=0 owner=0 uid=35
+Entry.range(uid=(35, 35), phantom_check=False, limit=1, desc=True)
+    ZRANGE Entry.uid [35 .. 35] desc limit 1
+delete Entry 3
+Entry.get('uid', 35, _group=None)
+别的事务 Entry：写 -1000 note=0 owner=0 uid=35
+insert Entry 3：note=0 owner=0 uid=35
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 35 RACE 'Entry.uid id=3 insert'
+    NX Entry 3 UNIQUE 'Entry.id id=3 insert'
+    UNIQ Entry.id 3 UNIQUE 'Entry.id id=3 insert'
+    HSET Entry 3 _version=? id=3 note=0 owner=0 uid=35 seq='' 发第 1 组的号，加进 Entry.seq[0]
+    ZADD Entry 3: id 3, owner 0, uid 35
+    INCRBY Entry.seq[0] 1
+    RaceCondition: RACE: Unique violation Entry.uid id=3 insert
+—— 写别的，它被占了
+insert Entry 1：note=0 owner=3 uid=-41
+Entry.range(uid=(-41, -41), phantom_check=False, limit=1, desc=True)
+    ZRANGE Entry.uid [-41 .. -41] desc limit 1
+delete Entry 1
+Entry.get('uid', -41, _group=None)
+别的事务 Entry：写 -1000 note=0 owner=3 uid=-41
+edit Entry 20：note=77
+    HGETALL Entry 20
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 20=2147483647
+    CNT Entry.uid [-41 .. -41] = 0 'Entry.uid observed absent'
+    HSET Entry 20 _version=1 note=77
+    RaceCondition: RACE: Range changed Entry.uid observed absent
+
+======== Entry.uid gone ========
+—— 插入它
+别的事务 Entry：写 1000 note=1 owner=2 uid=52
+Entry.count(uid=(52, 52), phantom_check=True)
+    ZLEXCOUNT Entry.uid [52 .. 52]
+别的事务 Entry：删 1000
+Entry.get('uid', 52, _group=None)
+    ZRANGE Entry.uid [52 .. 52] limit 1
+insert Entry 4：note=1 owner=2 uid=52
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 52 RACE 'Entry.uid id=4 insert'
+    CNT Entry.uid [52 .. 52] = 1 'Entry.uid'
+    NX Entry 4 UNIQUE 'Entry.id id=4 insert'
+    UNIQ Entry.id 4 UNIQUE 'Entry.id id=4 insert'
+    HSET Entry 4 _version=? id=4 note=1 owner=2 uid=52 seq='' 发第 1 组的号，加进 Entry.seq[2]
+    ZADD Entry 4: id 4, owner 2, uid 52
+    INCRBY Entry.seq[2] 1
+    RaceCondition: RACE: Range changed Entry.uid
+—— 插入它，被抢了先
+别的事务 Entry：写 1000 note=0 owner=0 uid=35
+Entry.count(uid=(35, 35), phantom_check=True)
+    ZLEXCOUNT Entry.uid [35 .. 35]
+别的事务 Entry：删 1000
+Entry.get('uid', 35, _group=None)
+    ZRANGE Entry.uid [35 .. 35] limit 1
+别的事务 Entry：写 1000 note=0 owner=0 uid=35
+insert Entry 3：note=0 owner=0 uid=35
+commit
+    master: 提交，和 Entry 1 同一个节点
+    UNIQ Entry.uid 35 RACE 'Entry.uid id=3 insert'
+    CNT Entry.uid [35 .. 35] = 1 'Entry.uid'
+    NX Entry 3 UNIQUE 'Entry.id id=3 insert'
+    UNIQ Entry.id 3 UNIQUE 'Entry.id id=3 insert'
+    HSET Entry 3 _version=? id=3 note=0 owner=0 uid=35 seq='' 发第 1 组的号，加进 Entry.seq[0]
+    ZADD Entry 3: id 3, owner 0, uid 35
+    INCRBY Entry.seq[0] 1
+    RaceCondition: RACE: Unique violation Entry.uid id=3 insert
+—— 写别的，它被占了
+别的事务 Entry：写 1000 note=0 owner=3 uid=-41
+Entry.count(uid=(-41, -41), phantom_check=True)
+    ZLEXCOUNT Entry.uid [-41 .. -41]
+别的事务 Entry：删 1000
+Entry.get('uid', -41, _group=None)
+    ZRANGE Entry.uid [-41 .. -41] limit 1
+别的事务 Entry：写 1000 note=0 owner=3 uid=-41
+edit Entry 20：note=77
+    HGETALL Entry 20
+commit
+    master: 提交，和 Entry 1 同一个节点
+    VER Entry 20=2147483647
+    CNT Entry.uid [-41 .. -41] = 1 'Entry.uid'
+    CNT Entry.uid [-41 .. -41] = 0 'Entry.uid'
+    HSET Entry 20 _version=1 note=77
+    RaceCondition: RACE: Range changed Entry.uid
+
+======== Pair.a get ========
+—— 插入它
+Pair.get(a=0, b=18)
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个索引，请用 index_name、_group 参数指定
+Pair.get('a', 0, _group={'b': 18})
+    ZRANGE Pair.a[18] [0 .. 0] limit 1
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[18] 0 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[0] 18 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+Pair.get(a=1, b=0)
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个索引，请用 index_name、_group 参数指定
+Pair.get('a', 1, _group={'b': 0})
+    ZRANGE Pair.a[0] [1 .. 1] limit 1
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[0] 1 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[1] 0 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.a(b) id=1 insert
+—— 写别的，它被占了
+Pair.get(a=0, b=11)
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个索引，请用 index_name、_group 参数指定
+Pair.get('a', 0, _group={'b': 11})
+    ZRANGE Pair.a[11] [0 .. 0] limit 1
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.a[11] [0 .. 0] = 0 'Pair.a'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.a
+
+======== Pair.a range ========
+—— 插入它
+Pair.range(a=(0, 0), b=18, phantom_check=False)
+    ZRANGE Pair.a[18] [0 .. 0] limit 10
+Pair.get('a', 0, _group={'b': 18})
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[18] 0 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[0] 18 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+Pair.range(a=(1, 1), b=0, phantom_check=False)
+    ZRANGE Pair.a[0] [1 .. 1] limit 10
+Pair.get('a', 1, _group={'b': 0})
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[0] 1 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[1] 0 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.a(b) id=1 insert
+—— 写别的，它被占了
+Pair.range(a=(0, 0), b=11, phantom_check=False)
+    ZRANGE Pair.a[11] [0 .. 0] limit 10
+Pair.get('a', 0, _group={'b': 11})
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.a[11] [0 .. 0] = 0 'Pair.a observed absent'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.a observed absent
+
+======== Pair.a count ========
+—— 插入它
+Pair.count(a=(0, 0), b=18, phantom_check=False)
+    ZLEXCOUNT Pair.a[18] [0 .. 0]
+Pair.get('a', 0, _group={'b': 18})
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[18] 0 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[0] 18 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+Pair.count(a=(1, 1), b=0, phantom_check=False)
+    ZLEXCOUNT Pair.a[0] [1 .. 1]
+Pair.get('a', 1, _group={'b': 0})
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[0] 1 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[1] 0 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.a(b) id=1 insert
+—— 写别的，它被占了
+Pair.count(a=(0, 0), b=11, phantom_check=False)
+    ZLEXCOUNT Pair.a[11] [0 .. 0]
+Pair.get('a', 0, _group={'b': 11})
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.a[11] [0 .. 0] = 0 'Pair.a observed absent'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.a observed absent
+
+======== Pair.a covered ========
+—— 插入它
+insert Pair 1：a=0 b=18 note=1
+Pair.range(a=(0, 0), b=18, phantom_check=False, limit=1, desc=False)
+    ZRANGE Pair.a[18] [0 .. 0] limit 1
+delete Pair 1
+Pair.get('a', 0, _group={'b': 18})
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[18] 0 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[0] 18 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+insert Pair 1：a=1 b=0 note=1
+Pair.range(a=(1, 1), b=0, phantom_check=False, limit=1, desc=False)
+    ZRANGE Pair.a[0] [1 .. 1] limit 1
+delete Pair 1
+Pair.get('a', 1, _group={'b': 0})
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[0] 1 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[1] 0 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.a(b) id=1 insert
+—— 写别的，它被占了
+insert Pair 1：a=0 b=11 note=1
+Pair.range(a=(0, 0), b=11, phantom_check=False, limit=1, desc=False)
+    ZRANGE Pair.a[11] [0 .. 0] limit 1
+delete Pair 1
+Pair.get('a', 0, _group={'b': 11})
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.a[11] [0 .. 0] = 0 'Pair.a observed absent'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.a observed absent
+
+======== Pair.a covered desc ========
+—— 插入它
+insert Pair 1：a=0 b=18 note=1
+Pair.range(a=(0, 0), b=18, phantom_check=False, limit=1, desc=True)
+    ZRANGE Pair.a[18] [0 .. 0] desc limit 1
+delete Pair 1
+Pair.get('a', 0, _group={'b': 18})
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[18] 0 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[0] 18 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+insert Pair 1：a=1 b=0 note=1
+Pair.range(a=(1, 1), b=0, phantom_check=False, limit=1, desc=True)
+    ZRANGE Pair.a[0] [1 .. 1] desc limit 1
+delete Pair 1
+Pair.get('a', 1, _group={'b': 0})
+别的事务 Pair：写 -1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[0] 1 RACE 'Pair.a(b) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[1] 0 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.a(b) id=1 insert
+—— 写别的，它被占了
+insert Pair 1：a=0 b=11 note=1
+Pair.range(a=(0, 0), b=11, phantom_check=False, limit=1, desc=True)
+    ZRANGE Pair.a[11] [0 .. 0] desc limit 1
+delete Pair 1
+Pair.get('a', 0, _group={'b': 11})
+别的事务 Pair：写 -1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.a[11] [0 .. 0] = 0 'Pair.a observed absent'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.a observed absent
+
+======== Pair.a gone ========
+—— 插入它
+别的事务 Pair：写 1000 a=0 b=18 note=1
+Pair.count(a=(0, 0), b=18, phantom_check=True)
+    ZLEXCOUNT Pair.a[18] [0 .. 0]
+别的事务 Pair：删 1000
+Pair.get('a', 0, _group={'b': 18})
+    ZRANGE Pair.a[18] [0 .. 0] limit 1
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[18] 0 RACE 'Pair.a(b) id=1 insert'
+    CNT Pair.a[18] [0 .. 0] = 1 'Pair.a'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[0] 18 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+    RaceCondition: RACE: Range changed Pair.a
+—— 插入它，被抢了先
+别的事务 Pair：写 1000 a=1 b=0 note=1
+Pair.count(a=(1, 1), b=0, phantom_check=True)
+    ZLEXCOUNT Pair.a[0] [1 .. 1]
+别的事务 Pair：删 1000
+Pair.get('a', 1, _group={'b': 0})
+    ZRANGE Pair.a[0] [1 .. 1] limit 1
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.a[0] 1 RACE 'Pair.a(b) id=1 insert'
+    CNT Pair.a[0] [1 .. 1] = 1 'Pair.a'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.b[1] 0 UNIQUE 'Pair.b(a) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.a(b) id=1 insert
+—— 写别的，它被占了
+别的事务 Pair：写 1000 a=0 b=11 note=1
+Pair.count(a=(0, 0), b=11, phantom_check=True)
+    ZLEXCOUNT Pair.a[11] [0 .. 0]
+别的事务 Pair：删 1000
+Pair.get('a', 0, _group={'b': 11})
+    ZRANGE Pair.a[11] [0 .. 0] limit 1
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.a[11] [0 .. 0] = 1 'Pair.a'
+    CNT Pair.a[11] [0 .. 0] = 0 'Pair.a'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.a
+
+======== Pair.b get ========
+—— 插入它
+Pair.get(b=18, a=0)
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['b', 'a'] 几个索引，请用 index_name、_group 参数指定
+Pair.get('b', 18, _group={'a': 0})
+    ZRANGE Pair.b[0] [18 .. 18] limit 1
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[0] 18 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[18] 0 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+Pair.get(b=0, a=1)
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['b', 'a'] 几个索引，请用 index_name、_group 参数指定
+Pair.get('b', 0, _group={'a': 1})
+    ZRANGE Pair.b[1] [0 .. 0] limit 1
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[1] 0 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[0] 1 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.b(a) id=1 insert
+—— 写别的，它被占了
+Pair.get(b=11, a=0)
+    ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['b', 'a'] 几个索引，请用 index_name、_group 参数指定
+Pair.get('b', 11, _group={'a': 0})
+    ZRANGE Pair.b[0] [11 .. 11] limit 1
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.b[0] [11 .. 11] = 0 'Pair.b'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.b
+
+======== Pair.b range ========
+—— 插入它
+Pair.range(b=(18, 18), a=0, phantom_check=False)
+    ZRANGE Pair.b[0] [18 .. 18] limit 10
+Pair.get('b', 18, _group={'a': 0})
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[0] 18 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[18] 0 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+Pair.range(b=(0, 0), a=1, phantom_check=False)
+    ZRANGE Pair.b[1] [0 .. 0] limit 10
+Pair.get('b', 0, _group={'a': 1})
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[1] 0 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[0] 1 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.b(a) id=1 insert
+—— 写别的，它被占了
+Pair.range(b=(11, 11), a=0, phantom_check=False)
+    ZRANGE Pair.b[0] [11 .. 11] limit 10
+Pair.get('b', 11, _group={'a': 0})
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.b[0] [11 .. 11] = 0 'Pair.b observed absent'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.b observed absent
+
+======== Pair.b count ========
+—— 插入它
+Pair.count(b=(18, 18), a=0, phantom_check=False)
+    ZLEXCOUNT Pair.b[0] [18 .. 18]
+Pair.get('b', 18, _group={'a': 0})
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[0] 18 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[18] 0 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+Pair.count(b=(0, 0), a=1, phantom_check=False)
+    ZLEXCOUNT Pair.b[1] [0 .. 0]
+Pair.get('b', 0, _group={'a': 1})
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[1] 0 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[0] 1 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.b(a) id=1 insert
+—— 写别的，它被占了
+Pair.count(b=(11, 11), a=0, phantom_check=False)
+    ZLEXCOUNT Pair.b[0] [11 .. 11]
+Pair.get('b', 11, _group={'a': 0})
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.b[0] [11 .. 11] = 0 'Pair.b observed absent'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.b observed absent
+
+======== Pair.b covered ========
+—— 插入它
+insert Pair 1：a=0 b=18 note=1
+Pair.range(b=(18, 18), a=0, phantom_check=False, limit=1, desc=False)
+    ZRANGE Pair.b[0] [18 .. 18] limit 1
+delete Pair 1
+Pair.get('b', 18, _group={'a': 0})
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[0] 18 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[18] 0 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+insert Pair 1：a=1 b=0 note=1
+Pair.range(b=(0, 0), a=1, phantom_check=False, limit=1, desc=False)
+    ZRANGE Pair.b[1] [0 .. 0] limit 1
+delete Pair 1
+Pair.get('b', 0, _group={'a': 1})
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[1] 0 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[0] 1 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.b(a) id=1 insert
+—— 写别的，它被占了
+insert Pair 1：a=0 b=11 note=1
+Pair.range(b=(11, 11), a=0, phantom_check=False, limit=1, desc=False)
+    ZRANGE Pair.b[0] [11 .. 11] limit 1
+delete Pair 1
+Pair.get('b', 11, _group={'a': 0})
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.b[0] [11 .. 11] = 0 'Pair.b observed absent'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.b observed absent
+
+======== Pair.b covered desc ========
+—— 插入它
+insert Pair 1：a=0 b=18 note=1
+Pair.range(b=(18, 18), a=0, phantom_check=False, limit=1, desc=True)
+    ZRANGE Pair.b[0] [18 .. 18] desc limit 1
+delete Pair 1
+Pair.get('b', 18, _group={'a': 0})
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[0] 18 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[18] 0 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+—— 插入它，被抢了先
+insert Pair 1：a=1 b=0 note=1
+Pair.range(b=(0, 0), a=1, phantom_check=False, limit=1, desc=True)
+    ZRANGE Pair.b[1] [0 .. 0] desc limit 1
+delete Pair 1
+Pair.get('b', 0, _group={'a': 1})
+别的事务 Pair：写 -1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[1] 0 RACE 'Pair.b(a) id=1 insert'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[0] 1 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.b(a) id=1 insert
+—— 写别的，它被占了
+insert Pair 1：a=0 b=11 note=1
+Pair.range(b=(11, 11), a=0, phantom_check=False, limit=1, desc=True)
+    ZRANGE Pair.b[0] [11 .. 11] desc limit 1
+delete Pair 1
+Pair.get('b', 11, _group={'a': 0})
+别的事务 Pair：写 -1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.b[0] [11 .. 11] = 0 'Pair.b observed absent'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.b observed absent
+
+======== Pair.b gone ========
+—— 插入它
+别的事务 Pair：写 1000 a=0 b=18 note=1
+Pair.count(b=(18, 18), a=0, phantom_check=True)
+    ZLEXCOUNT Pair.b[0] [18 .. 18]
+别的事务 Pair：删 1000
+Pair.get('b', 18, _group={'a': 0})
+    ZRANGE Pair.b[0] [18 .. 18] limit 1
+insert Pair 1：a=0 b=18 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[0] 18 RACE 'Pair.b(a) id=1 insert'
+    CNT Pair.b[0] [18 .. 18] = 1 'Pair.b'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[18] 0 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=0 b=18 id=1 note=1
+    ZADD Pair 1: a[18] 0, b[0] 18, id 1
+    RaceCondition: RACE: Range changed Pair.b
+—— 插入它，被抢了先
+别的事务 Pair：写 1000 a=1 b=0 note=1
+Pair.count(b=(0, 0), a=1, phantom_check=True)
+    ZLEXCOUNT Pair.b[1] [0 .. 0]
+别的事务 Pair：删 1000
+Pair.get('b', 0, _group={'a': 1})
+    ZRANGE Pair.b[1] [0 .. 0] limit 1
+别的事务 Pair：写 1000 a=1 b=0 note=1
+insert Pair 1：a=1 b=0 note=1
+commit
+    master: 提交，和 Pair 1 同一个节点
+    UNIQ Pair.b[1] 0 RACE 'Pair.b(a) id=1 insert'
+    CNT Pair.b[1] [0 .. 0] = 1 'Pair.b'
+    NX Pair 1 UNIQUE 'Pair.id id=1 insert'
+    UNIQ Pair.a[0] 1 UNIQUE 'Pair.a(b) id=1 insert'
+    UNIQ Pair.id 1 UNIQUE 'Pair.id id=1 insert'
+    HSET Pair 1 _version=? a=1 b=0 id=1 note=1
+    ZADD Pair 1: a[0] 1, b[1] 0, id 1
+    RaceCondition: RACE: Unique violation Pair.b(a) id=1 insert
+—— 写别的，它被占了
+别的事务 Pair：写 1000 a=0 b=11 note=1
+Pair.count(b=(11, 11), a=0, phantom_check=True)
+    ZLEXCOUNT Pair.b[0] [11 .. 11]
+别的事务 Pair：删 1000
+Pair.get('b', 11, _group={'a': 0})
+    ZRANGE Pair.b[0] [11 .. 11] limit 1
+别的事务 Pair：写 1000 a=0 b=11 note=1
+edit Pair 5：note=77
+    HGETALL Pair 5
+commit
+    master: 提交，和 Pair 1 同一个节点
+    VER Pair 5=2147483647
+    CNT Pair.b[0] [11 .. 11] = 1 'Pair.b'
+    CNT Pair.b[0] [11 .. 11] = 0 'Pair.b'
+    HSET Pair 5 _version=1 note=77
+    RaceCondition: RACE: Range changed Pair.b
+
+======== Rare.uid get ========
+—— 插入它
+Rare.get(uid=8)
+    ZRANGE Rare.uid [8 .. 8] limit 1
+Rare.get('uid', 8, _group=None)
+insert Rare 3：heat=nan note=1 owner=2 uid=8
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 8 RACE 'Rare.uid id=3 insert'
+    NX Rare 3 UNIQUE 'Rare.id id=3 insert'
+    UNIQ Rare.id 3 UNIQUE 'Rare.id id=3 insert'
+    HSET Rare 3 _version=? heat=nan id=3 note=1 owner=2 uid=8
+    ZADD Rare 3: heat nan, id 3, owner 2, uid 8
+—— 插入它，被抢了先
+Rare.get(uid=36)
+    ZRANGE Rare.uid [36 .. 36] limit 1
+Rare.get('uid', 36, _group=None)
+别的事务 Rare：写 1000 heat=0.0 note=0 owner=2 uid=36
+insert Rare 4：heat=0.0 note=0 owner=2 uid=36
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 36 RACE 'Rare.uid id=4 insert'
+    NX Rare 4 UNIQUE 'Rare.id id=4 insert'
+    UNIQ Rare.id 4 UNIQUE 'Rare.id id=4 insert'
+    HSET Rare 4 _version=? heat=0.0 id=4 note=0 owner=2 uid=36
+    ZADD Rare 4: heat 0.0, id 4, owner 2, uid 36
+    RaceCondition: RACE: Unique violation Rare.uid id=4 insert
+—— 写别的，它被占了
+Rare.get(uid=-10)
+    ZRANGE Rare.uid [-10 .. -10] limit 1
+Rare.get('uid', -10, _group=None)
+别的事务 Rare：写 1000 heat=1.5 note=1 owner=3 uid=-10
+edit Rare 16：note=77
+    HGETALL Rare 16
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 16=2147483647
+    CNT Rare.uid [-10 .. -10] = 0 'Rare.uid'
+    HSET Rare 16 _version=1 note=77
+    RaceCondition: RACE: Range changed Rare.uid
+
+======== Rare.uid range ========
+—— 插入它
+Rare.range(uid=(8, 8), phantom_check=False)
+    ZRANGE Rare.uid [8 .. 8] limit 10
+Rare.get('uid', 8, _group=None)
+insert Rare 3：heat=nan note=1 owner=2 uid=8
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 8 RACE 'Rare.uid id=3 insert'
+    NX Rare 3 UNIQUE 'Rare.id id=3 insert'
+    UNIQ Rare.id 3 UNIQUE 'Rare.id id=3 insert'
+    HSET Rare 3 _version=? heat=nan id=3 note=1 owner=2 uid=8
+    ZADD Rare 3: heat nan, id 3, owner 2, uid 8
+—— 插入它，被抢了先
+Rare.range(uid=(36, 36), phantom_check=False)
+    ZRANGE Rare.uid [36 .. 36] limit 10
+Rare.get('uid', 36, _group=None)
+别的事务 Rare：写 1000 heat=0.0 note=0 owner=2 uid=36
+insert Rare 4：heat=0.0 note=0 owner=2 uid=36
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 36 RACE 'Rare.uid id=4 insert'
+    NX Rare 4 UNIQUE 'Rare.id id=4 insert'
+    UNIQ Rare.id 4 UNIQUE 'Rare.id id=4 insert'
+    HSET Rare 4 _version=? heat=0.0 id=4 note=0 owner=2 uid=36
+    ZADD Rare 4: heat 0.0, id 4, owner 2, uid 36
+    RaceCondition: RACE: Unique violation Rare.uid id=4 insert
+—— 写别的，它被占了
+Rare.range(uid=(-10, -10), phantom_check=False)
+    ZRANGE Rare.uid [-10 .. -10] limit 10
+Rare.get('uid', -10, _group=None)
+别的事务 Rare：写 1000 heat=1.5 note=1 owner=3 uid=-10
+edit Rare 16：note=77
+    HGETALL Rare 16
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 16=2147483647
+    CNT Rare.uid [-10 .. -10] = 0 'Rare.uid observed absent'
+    HSET Rare 16 _version=1 note=77
+    RaceCondition: RACE: Range changed Rare.uid observed absent
+
+======== Rare.uid count ========
+—— 插入它
+Rare.count(uid=(8, 8), phantom_check=False)
+    ZLEXCOUNT Rare.uid [8 .. 8]
+Rare.get('uid', 8, _group=None)
+insert Rare 3：heat=nan note=1 owner=2 uid=8
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 8 RACE 'Rare.uid id=3 insert'
+    NX Rare 3 UNIQUE 'Rare.id id=3 insert'
+    UNIQ Rare.id 3 UNIQUE 'Rare.id id=3 insert'
+    HSET Rare 3 _version=? heat=nan id=3 note=1 owner=2 uid=8
+    ZADD Rare 3: heat nan, id 3, owner 2, uid 8
+—— 插入它，被抢了先
+Rare.count(uid=(36, 36), phantom_check=False)
+    ZLEXCOUNT Rare.uid [36 .. 36]
+Rare.get('uid', 36, _group=None)
+别的事务 Rare：写 1000 heat=0.0 note=0 owner=2 uid=36
+insert Rare 4：heat=0.0 note=0 owner=2 uid=36
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 36 RACE 'Rare.uid id=4 insert'
+    NX Rare 4 UNIQUE 'Rare.id id=4 insert'
+    UNIQ Rare.id 4 UNIQUE 'Rare.id id=4 insert'
+    HSET Rare 4 _version=? heat=0.0 id=4 note=0 owner=2 uid=36
+    ZADD Rare 4: heat 0.0, id 4, owner 2, uid 36
+    RaceCondition: RACE: Unique violation Rare.uid id=4 insert
+—— 写别的，它被占了
+Rare.count(uid=(-10, -10), phantom_check=False)
+    ZLEXCOUNT Rare.uid [-10 .. -10]
+Rare.get('uid', -10, _group=None)
+别的事务 Rare：写 1000 heat=1.5 note=1 owner=3 uid=-10
+edit Rare 16：note=77
+    HGETALL Rare 16
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 16=2147483647
+    CNT Rare.uid [-10 .. -10] = 0 'Rare.uid observed absent'
+    HSET Rare 16 _version=1 note=77
+    RaceCondition: RACE: Range changed Rare.uid observed absent
+
+======== Rare.uid covered ========
+—— 插入它
+insert Rare 3：heat=nan note=1 owner=2 uid=8
+Rare.range(uid=(8, 8), phantom_check=False, limit=1, desc=False)
+    ZRANGE Rare.uid [8 .. 8] limit 1
+delete Rare 3
+Rare.get('uid', 8, _group=None)
+insert Rare 3：heat=nan note=1 owner=2 uid=8
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 8 RACE 'Rare.uid id=3 insert'
+    NX Rare 3 UNIQUE 'Rare.id id=3 insert'
+    UNIQ Rare.id 3 UNIQUE 'Rare.id id=3 insert'
+    HSET Rare 3 _version=? heat=nan id=3 note=1 owner=2 uid=8
+    ZADD Rare 3: heat nan, id 3, owner 2, uid 8
+—— 插入它，被抢了先
+insert Rare 4：heat=0.0 note=0 owner=2 uid=36
+Rare.range(uid=(36, 36), phantom_check=False, limit=1, desc=False)
+    ZRANGE Rare.uid [36 .. 36] limit 1
+delete Rare 4
+Rare.get('uid', 36, _group=None)
+别的事务 Rare：写 1000 heat=0.0 note=0 owner=2 uid=36
+insert Rare 4：heat=0.0 note=0 owner=2 uid=36
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 36 RACE 'Rare.uid id=4 insert'
+    NX Rare 4 UNIQUE 'Rare.id id=4 insert'
+    UNIQ Rare.id 4 UNIQUE 'Rare.id id=4 insert'
+    HSET Rare 4 _version=? heat=0.0 id=4 note=0 owner=2 uid=36
+    ZADD Rare 4: heat 0.0, id 4, owner 2, uid 36
+    RaceCondition: RACE: Unique violation Rare.uid id=4 insert
+—— 写别的，它被占了
+insert Rare 2：heat=1.5 note=1 owner=3 uid=-10
+Rare.range(uid=(-10, -10), phantom_check=False, limit=1, desc=False)
+    ZRANGE Rare.uid [-10 .. -10] limit 1
+delete Rare 2
+Rare.get('uid', -10, _group=None)
+别的事务 Rare：写 1000 heat=1.5 note=1 owner=3 uid=-10
+edit Rare 16：note=77
+    HGETALL Rare 16
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 16=2147483647
+    CNT Rare.uid [-10 .. -10] = 0 'Rare.uid observed absent'
+    HSET Rare 16 _version=1 note=77
+    RaceCondition: RACE: Range changed Rare.uid observed absent
+
+======== Rare.uid covered desc ========
+—— 插入它
+insert Rare 3：heat=nan note=1 owner=2 uid=8
+Rare.range(uid=(8, 8), phantom_check=False, limit=1, desc=True)
+    ZRANGE Rare.uid [8 .. 8] desc limit 1
+delete Rare 3
+Rare.get('uid', 8, _group=None)
+insert Rare 3：heat=nan note=1 owner=2 uid=8
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 8 RACE 'Rare.uid id=3 insert'
+    NX Rare 3 UNIQUE 'Rare.id id=3 insert'
+    UNIQ Rare.id 3 UNIQUE 'Rare.id id=3 insert'
+    HSET Rare 3 _version=? heat=nan id=3 note=1 owner=2 uid=8
+    ZADD Rare 3: heat nan, id 3, owner 2, uid 8
+—— 插入它，被抢了先
+insert Rare 4：heat=0.0 note=0 owner=2 uid=36
+Rare.range(uid=(36, 36), phantom_check=False, limit=1, desc=True)
+    ZRANGE Rare.uid [36 .. 36] desc limit 1
+delete Rare 4
+Rare.get('uid', 36, _group=None)
+别的事务 Rare：写 -1000 heat=0.0 note=0 owner=2 uid=36
+insert Rare 4：heat=0.0 note=0 owner=2 uid=36
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 36 RACE 'Rare.uid id=4 insert'
+    NX Rare 4 UNIQUE 'Rare.id id=4 insert'
+    UNIQ Rare.id 4 UNIQUE 'Rare.id id=4 insert'
+    HSET Rare 4 _version=? heat=0.0 id=4 note=0 owner=2 uid=36
+    ZADD Rare 4: heat 0.0, id 4, owner 2, uid 36
+    RaceCondition: RACE: Unique violation Rare.uid id=4 insert
+—— 写别的，它被占了
+insert Rare 2：heat=1.5 note=1 owner=3 uid=-10
+Rare.range(uid=(-10, -10), phantom_check=False, limit=1, desc=True)
+    ZRANGE Rare.uid [-10 .. -10] desc limit 1
+delete Rare 2
+Rare.get('uid', -10, _group=None)
+别的事务 Rare：写 -1000 heat=1.5 note=1 owner=3 uid=-10
+edit Rare 16：note=77
+    HGETALL Rare 16
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 16=2147483647
+    CNT Rare.uid [-10 .. -10] = 0 'Rare.uid observed absent'
+    HSET Rare 16 _version=1 note=77
+    RaceCondition: RACE: Range changed Rare.uid observed absent
+
+======== Rare.uid gone ========
+—— 插入它
+别的事务 Rare：写 1000 heat=nan note=1 owner=2 uid=8
+Rare.count(uid=(8, 8), phantom_check=True)
+    ZLEXCOUNT Rare.uid [8 .. 8]
+别的事务 Rare：删 1000
+Rare.get('uid', 8, _group=None)
+    ZRANGE Rare.uid [8 .. 8] limit 1
+insert Rare 3：heat=nan note=1 owner=2 uid=8
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 8 RACE 'Rare.uid id=3 insert'
+    CNT Rare.uid [8 .. 8] = 1 'Rare.uid'
+    NX Rare 3 UNIQUE 'Rare.id id=3 insert'
+    UNIQ Rare.id 3 UNIQUE 'Rare.id id=3 insert'
+    HSET Rare 3 _version=? heat=nan id=3 note=1 owner=2 uid=8
+    ZADD Rare 3: heat nan, id 3, owner 2, uid 8
+    RaceCondition: RACE: Range changed Rare.uid
+—— 插入它，被抢了先
+别的事务 Rare：写 1000 heat=0.0 note=0 owner=2 uid=36
+Rare.count(uid=(36, 36), phantom_check=True)
+    ZLEXCOUNT Rare.uid [36 .. 36]
+别的事务 Rare：删 1000
+Rare.get('uid', 36, _group=None)
+    ZRANGE Rare.uid [36 .. 36] limit 1
+别的事务 Rare：写 1000 heat=0.0 note=0 owner=2 uid=36
+insert Rare 4：heat=0.0 note=0 owner=2 uid=36
+commit
+    master: 提交，和 Rare 1 同一个节点
+    UNIQ Rare.uid 36 RACE 'Rare.uid id=4 insert'
+    CNT Rare.uid [36 .. 36] = 1 'Rare.uid'
+    NX Rare 4 UNIQUE 'Rare.id id=4 insert'
+    UNIQ Rare.id 4 UNIQUE 'Rare.id id=4 insert'
+    HSET Rare 4 _version=? heat=0.0 id=4 note=0 owner=2 uid=36
+    ZADD Rare 4: heat 0.0, id 4, owner 2, uid 36
+    RaceCondition: RACE: Unique violation Rare.uid id=4 insert
+—— 写别的，它被占了
+别的事务 Rare：写 1000 heat=1.5 note=1 owner=3 uid=-10
+Rare.count(uid=(-10, -10), phantom_check=True)
+    ZLEXCOUNT Rare.uid [-10 .. -10]
+别的事务 Rare：删 1000
+Rare.get('uid', -10, _group=None)
+    ZRANGE Rare.uid [-10 .. -10] limit 1
+别的事务 Rare：写 1000 heat=1.5 note=1 owner=3 uid=-10
+edit Rare 16：note=77
+    HGETALL Rare 16
+commit
+    master: 提交，和 Rare 1 同一个节点
+    VER Rare 16=2147483647
+    CNT Rare.uid [-10 .. -10] = 1 'Rare.uid'
+    CNT Rare.uid [-10 .. -10] = 0 'Rare.uid'
+    HSET Rare 16 _version=1 note=77
+    RaceCondition: RACE: Range changed Rare.uid
+
+======== 取行之前没了 ========
+Unit.get(name='17')  HGETALL 之前插进：别的事务 Unit：删 13
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+Unit.get(name='17')
+insert Unit -7：code=b'a\x00b' grade=2 key=46 kind='a' name='100' note=1 owner=0 rank=-1.0 score=1.5 slot=5 zone=1
+commit
+    InconsistentRangeRead: RACE: Inconsistent range read Unit.name id=13

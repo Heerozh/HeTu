@@ -1,0 +1,4943 @@
+======== Unit ========
+行 13：{'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+行 14：{'_version': 1, 'code': b'', 'grade': 0, 'id': 14, 'key': 78, 'kind': 'é', 'name': '81', 'note': 1, 'owner': -1, 'rank': 0.0, 'score': 0.5, 'slot': 6, 'zone': 1}
+行 2：{'_version': 1, 'code': b'a\x00b', 'grade': -128, 'id': 2, 'key': 91, 'kind': 'é', 'name': '106', 'note': 0, 'owner': -1, 'rank': 0.0, 'score': 0.0, 'slot': 22, 'zone': 1}
+行 9：{'_version': 1, 'code': b'\xff', 'grade': -128, 'id': 9, 'key': 30, 'kind': 'a', 'name': '103', 'note': 2, 'owner': 2, 'rank': 0.0, 'score': -0.0, 'slot': 4, 'zone': 0}
+行 17：{'_version': 1, 'code': b'a\x00b', 'grade': 0, 'id': 17, 'key': 93, 'kind': 'a', 'name': '14', 'note': 2, 'owner': 3, 'rank': 0.0, 'score': 0.5, 'slot': 18, 'zone': 1}
+行 16：{'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 16, 'key': 41, 'kind': 'é', 'name': '74', 'note': 2, 'owner': 2, 'rank': -1.0, 'score': 0.0, 'slot': 8, 'zone': 1}
+行 -9223372036854775808：{'_version': 1, 'code': b'a', 'grade': 0, 'id': -9223372036854775808, 'key': 4, 'kind': 'é', 'name': '112', 'note': 1, 'owner': 0, 'rank': 0.0, 'score': nan, 'slot': 2, 'zone': 0}
+行 10：{'_version': 1, 'code': b'\xff', 'grade': -128, 'id': 10, 'key': 79, 'kind': 'é', 'name': '110', 'note': 1, 'owner': -1, 'rank': 1.0, 'score': inf, 'slot': 14, 'zone': 2}
+行 19：{'_version': 1, 'code': b'a\x00b', 'grade': -128, 'id': 19, 'key': 80, 'kind': 'é', 'name': '83', 'note': 1, 'owner': 0, 'rank': 2.5, 'score': -2.5, 'slot': 12, 'zone': 1}
+行 6：{'_version': 1, 'code': b'a', 'grade': 0, 'id': 6, 'key': 57, 'kind': 'a', 'name': '111', 'note': 2, 'owner': 1, 'rank': 2.5, 'score': inf, 'slot': 1, 'zone': 1}
+行 20：{'_version': 1, 'code': b'(a', 'grade': 1, 'id': 20, 'key': 25, 'kind': 'é', 'name': '79', 'note': 2, 'owner': -1, 'rank': 0.0, 'score': 0.0, 'slot': 6, 'zone': 2}
+行 4：{'_version': 1, 'code': b'ab', 'grade': 0, 'id': 4, 'key': 112, 'kind': 'é', 'name': '(a', 'note': 0, 'owner': 1, 'rank': 0.0, 'score': 1.5, 'slot': 0, 'zone': 2}
+得到 行 9
+    ZRANGE Unit.code [b'\xff' .. b'\xff'] limit 1
+    HGETALL Unit 9
+    get(code=b'\xff')
+    get('code', b'\xff')
+    get(code=np.bytes_(b'\xff'))
+    get('code', np.bytes_(b'\xff'))
+    get('code', b'\xff', {})
+    get(index_name='code', query_value=b'\xff')
+    get('code', b'\xff', _group={})
+    get(code=b'\xff', _group={})
+得到 ValueError: upsert只能用于unique索引，Unit组件的code不是unique索引
+    upsert(code=b'\xff')
+    upsert(code=np.bytes_(b'\xff'))
+    upsert(code=b'\xff\x00')
+    upsert(code=b'\xffzzzz')
+    upsert(code='a')
+    upsert(code='é')
+    upsert(code=5)
+得到 [行 9, 行 10, 行 13, 行 16]
+    ZRANGE Unit.code [b'\xff' .. b'\xff'] limit 10
+    HGETALL Unit 9 10 13 16
+    range(code=(b'\xff', b'\xff'))
+    range(code=(np.bytes_(b'\xff'), np.bytes_(b'\xff')))
+    range(code=(b'\xff', None))
+    range(code=(np.bytes_(b'\xff'), b'\xff'))
+    range(code=(b'\xff', np.bytes_(b'\xff')))
+    range(code=(b'\xff\x00', b'\xff'))
+    range(code=(b'\xff', b'\xff\x00'))
+    range(code=(b'\xff', b'[\xff'))
+    range(code=(b'[\xff', b'[\xff'))
+    range('code', b'\xff')
+    range('code', b'\xff', b'\xff')
+    range('code', b'\xff', b'\xff', _group=None)
+    range(index_name='code', _left=b'\xff')
+    range(code=array([b'\xff', b'\xff'], dtype='|S1'))
+    range('code', b'\xff', b'\xff', _group={})
+    range(code=(b'\xff', b'\xff'), _group={})
+得到 4
+    ZLEXCOUNT Unit.code [b'\xff' .. b'\xff']
+    count(code=(b'\xff', b'\xff'))
+    count(code=(np.bytes_(b'\xff'), np.bytes_(b'\xff')))
+    count(code=(b'\xff', None))
+    count(code=(np.bytes_(b'\xff'), b'\xff'))
+    count(code=(b'\xff', np.bytes_(b'\xff')))
+    count(code=(b'\xff\x00', b'\xff'))
+    count(code=(b'\xff', b'\xff\x00'))
+    count(code=(b'\xff', b'[\xff'))
+    count(code=(b'[\xff', b'[\xff'))
+    count('code', b'\xff')
+    count('code', b'\xff', b'\xff')
+    count('code', b'\xff', b'\xff', _group=None)
+    count(index_name='code', _left=b'\xff')
+    count(code=array([b'\xff', b'\xff'], dtype='|S1'))
+    count('code', b'\xff', b'\xff', _group={})
+    count(code=(b'\xff', b'\xff'), _group={})
+得到 行 9
+    列里放不下的值，发什么命令不管
+    get(code=b'\xff\x00')
+    get('code', b'\xff\x00')
+得到 [行 9, 行 10, 行 13, 行 16]
+    列里放不下的值，发什么命令不管
+    range(code=(b'\xff\x00', b'\xff\x00'))
+得到 4
+    列里放不下的值，发什么命令不管
+    count(code=(b'\xff\x00', b'\xff\x00'))
+得到 None
+    列里放不下的值，发什么命令不管
+    get(code=b'\xffzzzz')
+    get('code', b'\xffzzzz')
+    get(grade=1.5)
+    get('grade', 1.5)
+    get(grade=np.float32(0.1))
+    get('grade', np.float32(0.1))
+    get(grade=2**70)
+    get('grade', 2**70)
+    get(grade=-2**70)
+    get('grade', -2**70)
+    get(grade=inf)
+    get('grade', inf)
+    get(id=np.float32(0.1))
+    get('id', np.float32(0.1))
+    get(id=2**70)
+    get('id', 2**70)
+    get(id=-2**70)
+    get('id', -2**70)
+    get(key=115.5)
+    get('key', 115.5)
+    get(key=np.float32(0.1))
+    get('key', np.float32(0.1))
+    get(key=2**70)
+    get('key', 2**70)
+    get(key=-2**70)
+    get('key', -2**70)
+    get(key=inf)
+    get('key', inf)
+    get(name='17zzzz')
+    get('name', '17zzzz')
+    get(owner=-0.5)
+    get('owner', -0.5)
+    get(owner=np.float32(0.1))
+    get('owner', np.float32(0.1))
+    get(owner=2**70)
+    get('owner', 2**70)
+    get(owner=-2**70)
+    get('owner', -2**70)
+    get(owner=inf)
+    get('owner', inf)
+    get(slot=9.5, zone=2)
+    get('slot', 9.5, zone=2)
+    get(slot=np.float32(0.1), zone=2)
+    get('slot', np.float32(0.1), zone=2)
+    get(slot=2**70, zone=2)
+    get('slot', 2**70, zone=2)
+    get(slot=-2**70, zone=2)
+    get('slot', -2**70, zone=2)
+    get(slot=inf, zone=2)
+    get('slot', inf, zone=2)
+    get_by_id(np.float32(0.1))
+    get_by_id(2**70)
+    get_by_id(-2**70)
+得到 []
+    列里放不下的值，发什么命令不管
+    range(code=(b'\xffzzzz', b'\xffzzzz'))
+    range(grade=(1.5, 1.5))
+    range(grade=(np.float32(0.1), np.float32(0.1)))
+    range(grade=(2**70, 2**70))
+    range(grade=(-2**70, -2**70))
+    range(grade=(inf, inf))
+    range(id=(13.5, 13.5))
+    range(id=(np.float32(0.1), np.float32(0.1)))
+    range(id=(2**70, 2**70))
+    range(id=(-2**70, -2**70))
+    range(id=(inf, inf))
+    range(key=(115.5, 115.5))
+    range(key=(np.float32(0.1), np.float32(0.1)))
+    range(key=(2**70, 2**70))
+    range(key=(-2**70, -2**70))
+    range(key=(inf, inf))
+    range(name=('17zzzz', '17zzzz'))
+    range(owner=(-0.5, -0.5))
+    range(owner=(np.float32(0.1), np.float32(0.1)))
+    range(owner=(2**70, 2**70))
+    range(owner=(-2**70, -2**70))
+    range(owner=(inf, inf))
+    range(slot=(9.5, 9.5), zone=2)
+    range(slot=(np.float32(0.1), np.float32(0.1)), zone=2)
+    range(slot=(2**70, 2**70), zone=2)
+    range(slot=(-2**70, -2**70), zone=2)
+    range(slot=(inf, inf), zone=2)
+得到 0
+    列里放不下的值，发什么命令不管
+    count(code=(b'\xffzzzz', b'\xffzzzz'))
+    count(grade=(1.5, 1.5))
+    count(grade=(np.float32(0.1), np.float32(0.1)))
+    count(grade=(2**70, 2**70))
+    count(grade=(-2**70, -2**70))
+    count(grade=(inf, inf))
+    count(id=(13.5, 13.5))
+    count(id=(np.float32(0.1), np.float32(0.1)))
+    count(id=(2**70, 2**70))
+    count(id=(-2**70, -2**70))
+    count(id=(inf, inf))
+    count(key=(115.5, 115.5))
+    count(key=(np.float32(0.1), np.float32(0.1)))
+    count(key=(2**70, 2**70))
+    count(key=(-2**70, -2**70))
+    count(key=(inf, inf))
+    count(name=('17zzzz', '17zzzz'))
+    count(owner=(-0.5, -0.5))
+    count(owner=(np.float32(0.1), np.float32(0.1)))
+    count(owner=(2**70, 2**70))
+    count(owner=(-2**70, -2**70))
+    count(owner=(inf, inf))
+    count(slot=(9.5, 9.5), zone=2)
+    count(slot=(np.float32(0.1), np.float32(0.1)), zone=2)
+    count(slot=(2**70, 2**70), zone=2)
+    count(slot=(-2**70, -2**70), zone=2)
+    count(slot=(inf, inf), zone=2)
+得到 行 -9223372036854775808
+    ZRANGE Unit.code [b'a' .. b'a'] limit 1
+    HGETALL Unit -9223372036854775808
+    get(code='a')
+    get('code', 'a')
+得到 [行 -9223372036854775808, 行 6]
+    ZRANGE Unit.code [b'a' .. b'a'] limit 10
+    HGETALL Unit -9223372036854775808 6
+    range(code=('a', 'a'))
+得到 2
+    ZLEXCOUNT Unit.code [b'a' .. b'a']
+    count(code=('a', 'a'))
+得到 UnicodeEncodeError: 'ascii' codec can't encode character '\xe9' in position 0: ordinal not in range(128)
+    get(code='é')
+    get('code', 'é')
+    range(code=('é', 'é'))
+    count(code=('é', 'é'))
+    range(code=('é', b'\xff'))
+    range(code=(b'\xff', 'é'))
+    count(code=('é', b'\xff'))
+    count(code=(b'\xff', 'é'))
+    range(code=('é', b'\xff'), limit=0)
+得到 ValueError: 字符串类型的查询变量类型必须是str/bytes，你的：left=<class 'int'>(5), right=<class 'int'>(5)
+    get(code=5)
+    get('code', 5)
+    range(code=(5, 5))
+    count(code=(5, 5))
+得到 ValueError: Unit 的查询：code 的值不能是 None
+    get(code=None)
+    range(code=(None, None))
+    count(code=(None, None))
+    range(code=(None, b'\xff'))
+    count(code=(None, b'\xff'))
+    range(code=(None, b'\xff'), limit=0)
+得到 ValueError: Unit 的 get：位置参数写法要同时给出 index_name 和 query_value，否则都不给、改用 字段=值 的 kwargs 写法
+    get('code', None)
+    get('code')
+    get(None, b'\xff')
+    get('grade', None)
+    get('grade')
+    get(None, 1)
+    get('id', None)
+    get('id')
+    get(None, 13)
+    get('key', None)
+    get('key')
+    get(None, 115)
+    get('name', None)
+    get('name')
+    get(None, '17')
+    get('owner', None)
+    get('owner')
+    get(None, -1)
+    get('rank', None, kind='', zone=2)
+    get('rank')
+    get(None, 2.5)
+    get('score', None)
+    get('score')
+    get(None, -2.5)
+    get('slot', None, zone=2)
+    get('slot')
+    get(None, 9)
+得到 ValueError: Unit 的 upsert：code 的值不能是 None
+    upsert(code=None)
+得到 ValueError: Unit 的查询条件 ['code', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(code=b'\xff', note=1)
+    get(code=b'\xff', note=1)
+得到 ValueError: 区间的下界大于上界：下界=b'\xffzzzz'，上界=b'\xff'（desc=True 时也按 (下界, 上界) 传）
+    range(code=(b'\xffzzzz', b'\xff'))
+    count(code=(b'\xffzzzz', b'\xff'))
+    range(code=(b'\xffzzzz', b'\xff'), limit=0)
+得到 [行 9, 行 10, 行 13, 行 16]
+    ZRANGE Unit.code [b'\xff' .. b'\xffzzzz'] limit 10
+    HGETALL Unit 9 10 13 16
+    range(code=(b'\xff', b'\xffzzzz'))
+得到 [行 -9223372036854775808, 行 6, 行 2, 行 17, 行 19, 行 4, 行 9, 行 10, 行 13, 行 16]
+    ZRANGE Unit.code [b'a' .. b'\xff'] limit 10
+    HGETALL Unit -9223372036854775808 6 2 17 19 4 9 10 13 16
+    range(code=('a', b'\xff'))
+得到 ValueError: 区间的下界大于上界：下界=b'\xff'，上界='a'（desc=True 时也按 (下界, 上界) 传）
+    range(code=(b'\xff', 'a'))
+    count(code=(b'\xff', 'a'))
+得到 ValueError: 字符串类型的查询变量类型必须是str/bytes，你的：left=<class 'int'>(5), right=<class 'bytes'>(b'\xff')
+    range(code=(5, b'\xff'))
+    count(code=(5, b'\xff'))
+    range(code=(5, b'\xff'), limit=0)
+得到 ValueError: 字符串类型的查询变量类型必须是str/bytes，你的：left=<class 'bytes'>(b'\xff'), right=<class 'int'>(5)
+    range(code=(b'\xff', 5))
+    count(code=(b'\xff', 5))
+得到 []
+    range(code=(b'\xff', b'(\xff'))
+    range(code=(b'(\xff', b'(\xff'))
+    range(code=(b'(\xff', b'[\xff'))
+    range(code=(b'[\xff', b'(\xff'))
+    range(code=(b'\xff', b'\xff'), limit=0)
+    range(code=(np.bytes_(b'\xff'), b'\xff'), limit=0)
+    range(code=(b'\xff\x00', b'\xff'), limit=0)
+    range(code=('a', b'\xff'), limit=0)
+    range(grade=(1, '(1'))
+    range(grade=('(1', '(1'))
+    range(grade=('(1', '[1'))
+    range(grade=('[1', '(1'))
+    range(grade=(inf, inf))
+    range(grade=(1.2, 1.8))
+    range(grade=(1, 1), limit=0)
+    range(grade=('1', 1), limit=0)
+    range(grade=(1.0, 1), limit=0)
+    range(grade=(np.float64(1.0), 1), limit=0)
+    range(grade=(True, 1), limit=0)
+    range(grade=(np.float32(0.1), 1), limit=0)
+    range(grade=(-2**70, 1), limit=0)
+    range(grade=(' 1', 1), limit=0)
+    range(grade=('1.0', 1), limit=0)
+    range(grade=(b'1', 1), limit=0)
+    range(grade=(np.int64(1), 1), limit=0)
+    range(id=(13, '(13'))
+    range(id=('(13', '(13'))
+    range(id=('(13', '[13'))
+    range(id=('[13', '(13'))
+    range(id=(inf, inf))
+    range(id=(13.2, 13.8))
+    range(id=(13, 13), limit=0)
+    range(id=('13', 13), limit=0)
+    range(id=(13.0, 13), limit=0)
+    range(id=(np.float64(13.0), 13), limit=0)
+    range(id=(True, 13), limit=0)
+    range(id=(np.float32(0.1), 13), limit=0)
+    range(id=(-2**70, 13), limit=0)
+    range(id=(' 13', 13), limit=0)
+    range(id=('13.0', 13), limit=0)
+    range(id=(b'13', 13), limit=0)
+    range(id=(np.int64(13), 13), limit=0)
+    range(key=(115, '(115'))
+    range(key=('(115', '(115'))
+    range(key=('(115', '[115'))
+    range(key=('[115', '(115'))
+    range(key=(inf, inf))
+    range(key=(115.2, 115.8))
+    range(key=(115, 115), limit=0)
+    range(key=('115', 115), limit=0)
+    range(key=(115.0, 115), limit=0)
+    range(key=(np.float64(115.0), 115), limit=0)
+    range(key=(True, 115), limit=0)
+    range(key=(np.float32(0.1), 115), limit=0)
+    range(key=(-2**70, 115), limit=0)
+    range(key=(' 115', 115), limit=0)
+    range(key=('115.0', 115), limit=0)
+    range(key=(b'115', 115), limit=0)
+    range(key=(np.int64(115), 115), limit=0)
+    range(name=('17', '(17'))
+    range(name=('(17', '(17'))
+    range(name=('(17', '[17'))
+    range(name=('[17', '(17'))
+    range(name=('17', '17'), limit=0)
+    range(name=(np.str_('17'), '17'), limit=0)
+    range(owner=(-1, '(-1'))
+    range(owner=('(-1', '(-1'))
+    range(owner=('(-1', '[-1'))
+    range(owner=('[-1', '(-1'))
+    range(owner=(inf, inf))
+    range(owner=(-0.8, -0.19999999999999996))
+    range(owner=(-1, -1), limit=0)
+    range(owner=('-1', -1), limit=0)
+    range(owner=(-1.0, -1), limit=0)
+    range(owner=(np.float64(-1.0), -1), limit=0)
+    range(owner=(-2**70, -1), limit=0)
+    range(owner=(' -1', -1), limit=0)
+    range(owner=('-1.0', -1), limit=0)
+    range(owner=(b'-1', -1), limit=0)
+    range(owner=(np.int64(-1), -1), limit=0)
+    range(rank=(2.5, '(2.5'), kind='', zone=2)
+    range(rank=('(2.5', '(2.5'), kind='', zone=2)
+    range(rank=('(2.5', '[2.5'), kind='', zone=2)
+    range(rank=('[2.5', '(2.5'), kind='', zone=2)
+    range(rank=(2.5, 2.5), kind='', zone=2, limit=0)
+    range(rank=('2.5', 2.5), kind='', zone=2, limit=0)
+    range(rank=(np.float64(2.5), 2.5), kind='', zone=2, limit=0)
+    range(rank=(True, 2.5), kind='', zone=2, limit=0)
+    range(rank=(np.float32(0.1), 2.5), kind='', zone=2, limit=0)
+    range(rank=(-2**70, 2.5), kind='', zone=2, limit=0)
+    range(rank=(nan, 2.5), kind='', zone=2, limit=0)
+    range(rank=(' 2.5', 2.5), kind='', zone=2, limit=0)
+    range(rank=(b'2.5', 2.5), kind='', zone=2, limit=0)
+    range(score=(-2.5, '(-2.5'))
+    range(score=('(-2.5', '(-2.5'))
+    range(score=('(-2.5', '[-2.5'))
+    range(score=('[-2.5', '(-2.5'))
+    range(score=(-2.5, -2.5), limit=0)
+    range(score=('-2.5', -2.5), limit=0)
+    range(score=(np.float64(-2.5), -2.5), limit=0)
+    range(score=(-2**70, -2.5), limit=0)
+    range(score=(' -2.5', -2.5), limit=0)
+    range(score=(b'-2.5', -2.5), limit=0)
+    range(slot=(9, '(9'), zone=2)
+    range(slot=('(9', '(9'), zone=2)
+    range(slot=('(9', '[9'), zone=2)
+    range(slot=('[9', '(9'), zone=2)
+    range(slot=(inf, inf), zone=2)
+    range(slot=(9.2, 9.8), zone=2)
+    range(slot=(9, 9), zone=2, limit=0)
+    range(slot=('9', 9), zone=2, limit=0)
+    range(slot=(9.0, 9), zone=2, limit=0)
+    range(slot=(np.float64(9.0), 9), zone=2, limit=0)
+    range(slot=(True, 9), zone=2, limit=0)
+    range(slot=(np.float32(0.1), 9), zone=2, limit=0)
+    range(slot=(-2**70, 9), zone=2, limit=0)
+    range(slot=(' 9', 9), zone=2, limit=0)
+    range(slot=('9.0', 9), zone=2, limit=0)
+    range(slot=(b'9', 9), zone=2, limit=0)
+    range(slot=(np.int64(9), 9), zone=2, limit=0)
+    range(id=(-inf, inf), limit=0)
+得到 [行 16, 行 13]
+    ZRANGE Unit.code [b'\xff' .. b'\xff'] desc limit 2
+    HGETALL Unit 16 13
+    range('code', b'\xff', b'\xff', 2, True, False, None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['code']
+    range(code=(b'\xff', b'\xff', b'\xff'))
+    range(code=None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：[]
+    range()
+得到 ValueError: Unit 组件没有叫 note 的索引
+    range(note=(b'\xff', b'\xff'))
+    count(note=(b'\xff', b'\xff'))
+    get(note=b'\xff')
+    range(note=(1, 1))
+    count(note=(1, 1))
+    get(note=1)
+    range(note=(13, 13))
+    count(note=(13, 13))
+    get(note=13)
+    range(note=(115, 115))
+    count(note=(115, 115))
+    get(note=115)
+    range(note=('17', '17'))
+    count(note=('17', '17'))
+    get(note='17')
+    range(note=(-1, -1))
+    count(note=(-1, -1))
+    get(note=-1)
+    range(note=(2.5, 2.5))
+    count(note=(2.5, 2.5))
+    get(note=2.5)
+    range(note=(-2.5, -2.5))
+    count(note=(-2.5, -2.5))
+    get(note=-2.5)
+    range(note=(9, 9))
+    count(note=(9, 9))
+    get(note=9)
+得到 ValueError: Unit 组件没有叫 nope 的索引
+    range(nope=(b'\xff', b'\xff'))
+    count(nope=(b'\xff', b'\xff'))
+    get(nope=b'\xff')
+    range(nope=(1, 1))
+    count(nope=(1, 1))
+    get(nope=1)
+    range(nope=(13, 13))
+    count(nope=(13, 13))
+    get(nope=13)
+    range(nope=(115, 115))
+    count(nope=(115, 115))
+    get(nope=115)
+    range(nope=('17', '17'))
+    count(nope=('17', '17'))
+    get(nope='17')
+    range(nope=(-1, -1))
+    count(nope=(-1, -1))
+    get(nope=-1)
+    range(nope=(2.5, 2.5))
+    count(nope=(2.5, 2.5))
+    get(nope=2.5)
+    range(nope=(-2.5, -2.5))
+    count(nope=(-2.5, -2.5))
+    get(nope=-2.5)
+    range(nope=(9, 9))
+    count(nope=(9, 9))
+    get(nope=9)
+得到 AssertionError: 不使用kwargs形式时，left不能为空
+    range('code')
+    count('code')
+    range('grade')
+    count('grade')
+    range('id')
+    count('id')
+    range('key')
+    count('key')
+    range('name')
+    count('name')
+    range('owner')
+    count('owner')
+    range('rank')
+    count('rank')
+    range('score')
+    count('score')
+    range('slot')
+    count('slot')
+得到 ValueError: Unit.code 不是复合索引，不能给分组值
+    range(code=(b'\xff', b'\xff'), note=1)
+    range(code=(b'\xff', b'\xff'), owner=1, note=1)
+    range('code', b'\xff', b'\xff', _group={'note': 1})
+    range('code', b'\xff', b'\xff', note=1)
+    count(code=(b'\xff', b'\xff'), note=1)
+    count(code=(b'\xff', b'\xff'), owner=1, note=1)
+    count('code', b'\xff', b'\xff', _group={'note': 1})
+    count('code', b'\xff', b'\xff', note=1)
+    get('code', b'\xff', _group={'note': 1})
+    get('code', b'\xff', note=1)
+得到 AssertionError: 不使用kwargs形式时，index_name不能为空
+    range(None, b'\xff')
+    count(None, b'\xff')
+    range(None, 1)
+    count(None, 1)
+    range(None, 13)
+    count(None, 13)
+    range(None, 115)
+    count(None, 115)
+    range(None, '17')
+    count(None, '17')
+    range(None, -1)
+    count(None, -1)
+    range(None, 2.5)
+    count(None, 2.5)
+    range(None, -2.5)
+    count(None, -2.5)
+    range(None, 9)
+    count(None, 9)
+得到 TypeError: range 的 limit 必须是整数，收到：{}
+    range('code', b'\xff', b'\xff', {})
+    range('grade', 1, 1, {})
+    range('id', 13, 13, {})
+    range('key', 115, 115, {})
+    range('name', '17', '17', {})
+    range('owner', -1, -1, {})
+    range('score', -2.5, -2.5, {})
+得到 ValueError: 分组值必须是 {分组列: 值} 的 dict，收到：[1]
+    range('code', b'\xff', b'\xff', _group=(1))
+    count('code', b'\xff', b'\xff', _group=(1))
+    get('code', b'\xff', _group=(1))
+    range('grade', 1, 1, _group=(1))
+    count('grade', 1, 1, _group=(1))
+    get('grade', 1, _group=(1))
+    range('id', 13, 13, _group=(1))
+    count('id', 13, 13, _group=(1))
+    get('id', 13, _group=(1))
+    range('key', 115, 115, _group=(1))
+    count('key', 115, 115, _group=(1))
+    get('key', 115, _group=(1))
+    range('name', '17', '17', _group=(1))
+    count('name', '17', '17', _group=(1))
+    get('name', '17', _group=(1))
+    range('owner', -1, -1, _group=(1))
+    count('owner', -1, -1, _group=(1))
+    get('owner', -1, _group=(1))
+    range('rank', 2.5, 2.5, _group=(1))
+    count('rank', 2.5, 2.5, _group=(1))
+    get('rank', 2.5, _group=(1))
+    range('score', -2.5, -2.5, _group=(1))
+    count('score', -2.5, -2.5, _group=(1))
+    get('score', -2.5, _group=(1))
+    range('slot', 9, 9, _group=(1))
+    count('slot', 9, 9, _group=(1))
+    get('slot', 9, _group=(1))
+得到 ValueError: Unit 组件没有叫 b'\xff' 的索引
+    range(b'\xff', b'\xff', 'code')
+    count(b'\xff', b'\xff', 'code')
+    get(b'\xff', 'code')
+得到 4
+    ZLEXCOUNT Unit.code [b'\xff' .. b'\xffzzzz']
+    count(code=(b'\xff', b'\xffzzzz'))
+得到 10
+    ZLEXCOUNT Unit.code [b'a' .. b'\xff']
+    count(code=('a', b'\xff'))
+得到 0
+    count(code=(b'\xff', b'(\xff'))
+    count(code=(b'(\xff', b'(\xff'))
+    count(code=(b'(\xff', b'[\xff'))
+    count(code=(b'[\xff', b'(\xff'))
+    count(grade=(1, '(1'))
+    count(grade=('(1', '(1'))
+    count(grade=('(1', '[1'))
+    count(grade=('[1', '(1'))
+    count(grade=(inf, inf))
+    count(grade=(1.2, 1.8))
+    count(id=(13, '(13'))
+    count(id=('(13', '(13'))
+    count(id=('(13', '[13'))
+    count(id=('[13', '(13'))
+    count(id=(inf, inf))
+    count(id=(13.2, 13.8))
+    count(key=(115, '(115'))
+    count(key=('(115', '(115'))
+    count(key=('(115', '[115'))
+    count(key=('[115', '(115'))
+    count(key=(inf, inf))
+    count(key=(115.2, 115.8))
+    count(name=('17', '(17'))
+    count(name=('(17', '(17'))
+    count(name=('(17', '[17'))
+    count(name=('[17', '(17'))
+    count(owner=(-1, '(-1'))
+    count(owner=('(-1', '(-1'))
+    count(owner=('(-1', '[-1'))
+    count(owner=('[-1', '(-1'))
+    count(owner=(inf, inf))
+    count(owner=(-0.8, -0.19999999999999996))
+    count(rank=(2.5, '(2.5'), kind='', zone=2)
+    count(rank=('(2.5', '(2.5'), kind='', zone=2)
+    count(rank=('(2.5', '[2.5'), kind='', zone=2)
+    count(rank=('[2.5', '(2.5'), kind='', zone=2)
+    count(score=(-2.5, '(-2.5'))
+    count(score=('(-2.5', '(-2.5'))
+    count(score=('(-2.5', '[-2.5'))
+    count(score=('[-2.5', '(-2.5'))
+    count(slot=(9, '(9'), zone=2)
+    count(slot=('(9', '(9'), zone=2)
+    count(slot=('(9', '[9'), zone=2)
+    count(slot=('[9', '(9'), zone=2)
+    count(slot=(inf, inf), zone=2)
+    count(slot=(9.2, 9.8), zone=2)
+得到 TypeError: SessionRepository.count() takes from 1 to 4 positional arguments but 8 were given
+    count('code', b'\xff', b'\xff', 2, True, False, None)
+    count('grade', 1, 1, 2, True, False, None)
+    count('id', 13, 13, 2, True, False, None)
+    count('key', 115, 115, 2, True, False, None)
+    count('name', '17', '17', 2, True, False, None)
+    count('owner', -1, -1, 2, True, False, None)
+    count('rank', 2.5, 2.5, 2, True, False, {'kind': '', 'zone': 2})
+    count('score', -2.5, -2.5, 2, True, False, None)
+    count('slot', 9, 9, 2, True, False, {'zone': 2})
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['code']
+    count(code=(b'\xff', b'\xff', b'\xff'))
+    count(code=None)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：[]
+    count()
+得到 TypeError: SessionRepository.count() takes from 1 to 4 positional arguments but 5 were given
+    count('code', b'\xff', b'\xff', {})
+    count('grade', 1, 1, {})
+    count('id', 13, 13, {})
+    count('key', 115, 115, {})
+    count('name', '17', '17', {})
+    count('owner', -1, -1, {})
+    count('rank', 2.5, 2.5, {'kind': '', 'zone': 2})
+    count('score', -2.5, -2.5, {})
+    count('slot', 9, 9, {'zone': 2})
+    count('id', 1, 9, 2)
+得到 ValueError: Unit 的查询条件 [] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get()
+    upsert()
+得到 ValueError: Unit 的查询条件 ['code', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(code=b'\xff', owner=1, note=1)
+得到 行 13
+    ZRANGE Unit.grade [1 .. 1] limit 1
+    HGETALL Unit 13
+    get(grade=1)
+    get('grade', 1)
+    get(grade='1')
+    get('grade', '1')
+    get(grade=1.0)
+    get('grade', 1.0)
+    get(grade=np.float64(1.0))
+    get('grade', np.float64(1.0))
+    get(grade=True)
+    get('grade', True)
+    get(grade=' 1')
+    get('grade', ' 1')
+    get(grade='1.0')
+    get('grade', '1.0')
+    get(grade=b'1')
+    get('grade', b'1')
+    get(grade=np.int64(1))
+    get('grade', np.int64(1))
+    get('grade', 1, {})
+    get(index_name='grade', query_value=1)
+    get('grade', 1, _group={})
+    get(grade=1, _group={})
+得到 ValueError: upsert只能用于unique索引，Unit组件的grade不是unique索引
+    upsert(grade=1)
+    upsert(grade='1')
+    upsert(grade=1.0)
+    upsert(grade=1.5)
+    upsert(grade=np.float64(1.0))
+    upsert(grade=True)
+    upsert(grade=np.float32(0.1))
+    upsert(grade=2**70)
+    upsert(grade=-2**70)
+    upsert(grade=nan)
+    upsert(grade=inf)
+    upsert(grade='x')
+    upsert(grade='')
+    upsert(grade=' 1')
+    upsert(grade='1.0')
+    upsert(grade=b'1')
+    upsert(grade=np.int64(1))
+得到 [行 13, 行 16, 行 20]
+    ZRANGE Unit.grade [1 .. 1] limit 10
+    HGETALL Unit 13 16 20
+    range(grade=(1, 1))
+    range(grade=('1', '1'))
+    range(grade=(1.0, 1.0))
+    range(grade=(np.float64(1.0), np.float64(1.0)))
+    range(grade=(True, True))
+    range(grade=(' 1', ' 1'))
+    range(grade=('1.0', '1.0'))
+    range(grade=(b'1', b'1'))
+    range(grade=(np.int64(1), np.int64(1)))
+    range(grade=(1, None))
+    range(grade=('1', 1))
+    range(grade=(1, '1'))
+    range(grade=(1.0, 1))
+    range(grade=(1, 1.0))
+    range(grade=(1, 1.5))
+    range(grade=(np.float64(1.0), 1))
+    range(grade=(1, np.float64(1.0)))
+    range(grade=(True, 1))
+    range(grade=(1, True))
+    range(grade=(np.float32(0.1), 1))
+    range(grade=(' 1', 1))
+    range(grade=(1, ' 1'))
+    range(grade=('1.0', 1))
+    range(grade=(1, '1.0'))
+    range(grade=(b'1', 1))
+    range(grade=(1, b'1'))
+    range(grade=(np.int64(1), 1))
+    range(grade=(1, np.int64(1)))
+    range(grade=(1, '[1'))
+    range(grade=('[1', '[1'))
+    range(grade=('(0', '(2'))
+    range(grade=(0.5, 1.5))
+    range('grade', 1)
+    range('grade', 1, 1)
+    range('grade', 1, 1, _group=None)
+    range(index_name='grade', _left=1)
+    range(grade=array([1, 1]))
+    range('grade', 1, 1, _group={})
+    range(grade=(1, 1), _group={})
+得到 3
+    ZLEXCOUNT Unit.grade [1 .. 1]
+    count(grade=(1, 1))
+    count(grade=('1', '1'))
+    count(grade=(1.0, 1.0))
+    count(grade=(np.float64(1.0), np.float64(1.0)))
+    count(grade=(True, True))
+    count(grade=(' 1', ' 1'))
+    count(grade=('1.0', '1.0'))
+    count(grade=(b'1', b'1'))
+    count(grade=(np.int64(1), np.int64(1)))
+    count(grade=(1, None))
+    count(grade=('1', 1))
+    count(grade=(1, '1'))
+    count(grade=(1.0, 1))
+    count(grade=(1, 1.0))
+    count(grade=(1, 1.5))
+    count(grade=(np.float64(1.0), 1))
+    count(grade=(1, np.float64(1.0)))
+    count(grade=(True, 1))
+    count(grade=(1, True))
+    count(grade=(np.float32(0.1), 1))
+    count(grade=(' 1', 1))
+    count(grade=(1, ' 1'))
+    count(grade=('1.0', 1))
+    count(grade=(1, '1.0'))
+    count(grade=(b'1', 1))
+    count(grade=(1, b'1'))
+    count(grade=(np.int64(1), 1))
+    count(grade=(1, np.int64(1)))
+    count(grade=(1, '[1'))
+    count(grade=('[1', '[1'))
+    count(grade=('(0', '(2'))
+    count(grade=(0.5, 1.5))
+    count('grade', 1)
+    count('grade', 1, 1)
+    count('grade', 1, 1, _group=None)
+    count(index_name='grade', _left=1)
+    count(grade=array([1, 1]))
+    count('grade', 1, 1, _group={})
+    count(grade=(1, 1), _group={})
+得到 ValueError: Unit 的查询：grade 的值不能是 None
+    get(grade=None)
+    range(grade=(None, None))
+    count(grade=(None, None))
+    range(grade=(None, 1))
+    count(grade=(None, 1))
+    range(grade=(None, 1), limit=0)
+得到 ValueError: Unit 的 upsert：grade 的值不能是 None
+    upsert(grade=None)
+得到 ValueError: 整数索引的区间边界不能是 NaN
+    get(grade=nan)
+    get('grade', nan)
+    range(grade=(nan, nan))
+    count(grade=(nan, nan))
+    range(grade=(nan, 1))
+    range(grade=(1, nan))
+    count(grade=(nan, 1))
+    count(grade=(1, nan))
+    range(grade=(nan, 1), limit=0)
+    range(id=(nan, nan))
+    count(id=(nan, nan))
+    range(id=(nan, 13))
+    range(id=(13, nan))
+    count(id=(nan, 13))
+    count(id=(13, nan))
+    range(id=(nan, 13), limit=0)
+    get(key=nan)
+    get('key', nan)
+    upsert(key=nan)
+    range(key=(nan, nan))
+    count(key=(nan, nan))
+    range(key=(nan, 115))
+    range(key=(115, nan))
+    count(key=(nan, 115))
+    count(key=(115, nan))
+    range(key=(nan, 115), limit=0)
+    get(owner=nan)
+    get('owner', nan)
+    range(owner=(nan, nan))
+    count(owner=(nan, nan))
+    range(owner=(nan, -1))
+    range(owner=(-1, nan))
+    count(owner=(nan, -1))
+    count(owner=(-1, nan))
+    range(owner=(nan, -1), limit=0)
+    get(slot=nan, zone=2)
+    get('slot', nan, zone=2)
+    upsert(slot=nan, zone=2)
+    range(slot=(nan, nan), zone=2)
+    count(slot=(nan, nan), zone=2)
+    range(slot=(nan, 9), zone=2)
+    range(slot=(9, nan), zone=2)
+    count(slot=(nan, 9), zone=2)
+    count(slot=(9, nan), zone=2)
+    range(slot=(nan, 9), zone=2, limit=0)
+得到 ValueError: could not convert string to float: 'x'
+    get(grade='x')
+    get('grade', 'x')
+    range(grade=('x', 'x'))
+    count(grade=('x', 'x'))
+    range(grade=('x', 1))
+    range(grade=(1, 'x'))
+    count(grade=('x', 1))
+    count(grade=(1, 'x'))
+    range(grade=('x', 1), limit=0)
+    range(id=('x', 'x'))
+    count(id=('x', 'x'))
+    range(id=('x', 13))
+    range(id=(13, 'x'))
+    count(id=('x', 13))
+    count(id=(13, 'x'))
+    range(id=('x', 13), limit=0)
+    get(key='x')
+    get('key', 'x')
+    upsert(key='x')
+    range(key=('x', 'x'))
+    count(key=('x', 'x'))
+    range(key=('x', 115))
+    range(key=(115, 'x'))
+    count(key=('x', 115))
+    count(key=(115, 'x'))
+    range(key=('x', 115), limit=0)
+    get(owner='x')
+    get('owner', 'x')
+    range(owner=('x', 'x'))
+    count(owner=('x', 'x'))
+    range(owner=('x', -1))
+    range(owner=(-1, 'x'))
+    count(owner=('x', -1))
+    count(owner=(-1, 'x'))
+    range(owner=('x', -1), limit=0)
+    get(rank='x', kind='', zone=2)
+    get('rank', 'x', kind='', zone=2)
+    range(rank=('x', 'x'), kind='', zone=2)
+    count(rank=('x', 'x'), kind='', zone=2)
+    range(rank=('x', 2.5), kind='', zone=2)
+    range(rank=(2.5, 'x'), kind='', zone=2)
+    count(rank=('x', 2.5), kind='', zone=2)
+    count(rank=(2.5, 'x'), kind='', zone=2)
+    range(rank=('x', 2.5), kind='', zone=2, limit=0)
+    get(score='x')
+    get('score', 'x')
+    range(score=('x', 'x'))
+    count(score=('x', 'x'))
+    range(score=('x', -2.5))
+    range(score=(-2.5, 'x'))
+    count(score=('x', -2.5))
+    count(score=(-2.5, 'x'))
+    range(score=('x', -2.5), limit=0)
+    get(slot='x', zone=2)
+    get('slot', 'x', zone=2)
+    upsert(slot='x', zone=2)
+    range(slot=('x', 'x'), zone=2)
+    count(slot=('x', 'x'), zone=2)
+    range(slot=('x', 9), zone=2)
+    range(slot=(9, 'x'), zone=2)
+    count(slot=('x', 9), zone=2)
+    count(slot=(9, 'x'), zone=2)
+    range(slot=('x', 9), zone=2, limit=0)
+得到 ValueError: could not convert string to float: ''
+    get(grade='')
+    get('grade', '')
+    range(grade=('', ''))
+    count(grade=('', ''))
+    range(grade=('', 1))
+    range(grade=(1, ''))
+    count(grade=('', 1))
+    count(grade=(1, ''))
+    range(grade=('', 1), limit=0)
+    range(id=('', ''))
+    count(id=('', ''))
+    range(id=('', 13))
+    range(id=(13, ''))
+    count(id=('', 13))
+    count(id=(13, ''))
+    range(id=('', 13), limit=0)
+    get(key='')
+    get('key', '')
+    upsert(key='')
+    range(key=('', ''))
+    count(key=('', ''))
+    range(key=('', 115))
+    range(key=(115, ''))
+    count(key=('', 115))
+    count(key=(115, ''))
+    range(key=('', 115), limit=0)
+    get(owner='')
+    get('owner', '')
+    range(owner=('', ''))
+    count(owner=('', ''))
+    range(owner=('', -1))
+    range(owner=(-1, ''))
+    count(owner=('', -1))
+    count(owner=(-1, ''))
+    range(owner=('', -1), limit=0)
+    get(rank='', kind='', zone=2)
+    get('rank', '', kind='', zone=2)
+    range(rank=('', ''), kind='', zone=2)
+    count(rank=('', ''), kind='', zone=2)
+    range(rank=('', 2.5), kind='', zone=2)
+    range(rank=(2.5, ''), kind='', zone=2)
+    count(rank=('', 2.5), kind='', zone=2)
+    count(rank=(2.5, ''), kind='', zone=2)
+    range(rank=('', 2.5), kind='', zone=2, limit=0)
+    get(score='')
+    get('score', '')
+    range(score=('', ''))
+    count(score=('', ''))
+    range(score=('', -2.5))
+    range(score=(-2.5, ''))
+    count(score=('', -2.5))
+    count(score=(-2.5, ''))
+    range(score=('', -2.5), limit=0)
+    get(slot='', zone=2)
+    get('slot', '', zone=2)
+    upsert(slot='', zone=2)
+    range(slot=('', ''), zone=2)
+    count(slot=('', ''), zone=2)
+    range(slot=('', 9), zone=2)
+    range(slot=(9, ''), zone=2)
+    count(slot=('', 9), zone=2)
+    count(slot=(9, ''), zone=2)
+    range(slot=('', 9), zone=2, limit=0)
+得到 ValueError: Unit 的查询条件 ['grade', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(grade=1, note=1)
+    get(grade=1, note=1)
+得到 ValueError: 区间的下界大于上界：下界=1.5，上界=1（desc=True 时也按 (下界, 上界) 传）
+    range(grade=(1.5, 1))
+    count(grade=(1.5, 1))
+    range(grade=(1.5, 1), limit=0)
+得到 ValueError: 区间的下界大于上界：下界=1，上界=0.10000000149011612（desc=True 时也按 (下界, 上界) 传）
+    range(grade=(1, np.float32(0.1)))
+    count(grade=(1, np.float32(0.1)))
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=1（desc=True 时也按 (下界, 上界) 传）
+    range(grade=(2**70, 1))
+    count(grade=(2**70, 1))
+    range(grade=(2**70, 1), limit=0)
+得到 [行 13, 行 16, 行 20]
+    ZRANGE Unit.grade [1 .. 127] limit 10
+    HGETALL Unit 13 16 20
+    range(grade=(1, 2**70))
+    range(grade=(1, inf))
+得到 [行 2, 行 9, 行 10, 行 19, 行 -9223372036854775808, 行 4, 行 6, 行 14, 行 17, 行 13]
+    ZRANGE Unit.grade [-128 .. 1] limit 10
+    HGETALL Unit 2 9 10 19 -9223372036854775808 4 6 14 17 13
+    range(grade=(-2**70, 1))
+得到 ValueError: 区间的下界大于上界：下界=1，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(grade=(1, -2**70))
+    count(grade=(1, -2**70))
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=1（desc=True 时也按 (下界, 上界) 传）
+    range(grade=(inf, 1))
+    count(grade=(inf, 1))
+    range(grade=(inf, 1), limit=0)
+得到 [行 -9223372036854775808, 行 4, 行 6, 行 14, 行 17, 行 13, 行 16, 行 20]
+    ZRANGE Unit.grade [0 .. 1] limit 10
+    HGETALL Unit -9223372036854775808 4 6 14 17 13 16 20
+    range(grade=(0, '(2'))
+    range(grade=('[0', '(2'))
+得到 [行 -9223372036854775808, 行 4, 行 6, 行 14, 行 17, 行 13, 行 16, 行 20]
+    ZRANGE Unit.grade [0 .. 2] limit 10
+    HGETALL Unit -9223372036854775808 4 6 14 17 13 16 20
+    range(grade=(0, '[2'))
+    range(grade=('[0', '[2'))
+    range(grade=(0, 2))
+    range(grade=(np.float32(0.0), np.float64(2.0)))
+得到 [行 13, 行 16, 行 20]
+    ZRANGE Unit.grade [1 .. 2] limit 10
+    HGETALL Unit 13 16 20
+    range(grade=('(0', '[2'))
+得到 ValueError: 区间的下界大于上界：下界=2，上界=0（desc=True 时也按 (下界, 上界) 传）
+    range(grade=(2, 0))
+    count(grade=(2, 0))
+得到 [行 -9223372036854775808, 行 4, 行 6, 行 14, 行 17, 行 13, 行 16, 行 20]
+    ZRANGE Unit.grade [0 .. 127] limit 10
+    HGETALL Unit -9223372036854775808 4 6 14 17 13 16 20
+    range(grade=(0, inf))
+得到 [行 2, 行 9, 行 10, 行 19, 行 -9223372036854775808, 行 4, 行 6, 行 14, 行 17, 行 13]
+    ZRANGE Unit.grade [-128 .. 2] limit 10
+    HGETALL Unit 2 9 10 19 -9223372036854775808 4 6 14 17 13
+    range(grade=(-inf, 2))
+得到 [行 2, 行 9, 行 10, 行 19, 行 -9223372036854775808, 行 4, 行 6, 行 14, 行 17, 行 13]
+    ZRANGE Unit.grade [-128 .. 127] limit 10
+    HGETALL Unit 2 9 10 19 -9223372036854775808 4 6 14 17 13
+    range(grade=(-inf, inf))
+得到 [行 20, 行 16]
+    ZRANGE Unit.grade [1 .. 1] desc limit 2
+    HGETALL Unit 20 16
+    range('grade', 1, 1, 2, True, False, None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['grade']
+    range(grade=(1, 1, 1))
+    range(grade=None)
+得到 ValueError: Unit.grade 不是复合索引，不能给分组值
+    range(grade=(1, 1), note=1)
+    range(grade=(1, 1), owner=1, note=1)
+    range('grade', 1, 1, _group={'note': 1})
+    range('grade', 1, 1, note=1)
+    count(grade=(1, 1), note=1)
+    count(grade=(1, 1), owner=1, note=1)
+    count('grade', 1, 1, _group={'note': 1})
+    count('grade', 1, 1, note=1)
+    get('grade', 1, _group={'note': 1})
+    get('grade', 1, note=1)
+得到 ValueError: Unit 组件没有叫 1 的索引
+    range(1, 1, 'grade')
+    count(1, 1, 'grade')
+    get(1, 'grade')
+得到 3
+    ZLEXCOUNT Unit.grade [1 .. 127]
+    count(grade=(1, 2**70))
+    count(grade=(1, inf))
+得到 12
+    ZLEXCOUNT Unit.grade [-128 .. 1]
+    count(grade=(-2**70, 1))
+得到 8
+    ZLEXCOUNT Unit.grade [0 .. 1]
+    count(grade=(0, '(2'))
+    count(grade=('[0', '(2'))
+得到 8
+    ZLEXCOUNT Unit.grade [0 .. 2]
+    count(grade=(0, '[2'))
+    count(grade=('[0', '[2'))
+    count(grade=(0, 2))
+    count(grade=(np.float32(0.0), np.float64(2.0)))
+得到 3
+    ZLEXCOUNT Unit.grade [1 .. 2]
+    count(grade=('(0', '[2'))
+得到 8
+    ZLEXCOUNT Unit.grade [0 .. 127]
+    count(grade=(0, inf))
+得到 12
+    ZLEXCOUNT Unit.grade [-128 .. 2]
+    count(grade=(-inf, 2))
+得到 12
+    ZLEXCOUNT Unit.grade [-128 .. 127]
+    count(grade=(-inf, inf))
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['grade']
+    count(grade=(1, 1, 1))
+    count(grade=None)
+得到 ValueError: Unit 的查询条件 ['grade', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(grade=1, owner=1, note=1)
+得到 行 13
+    HGETALL Unit 13
+    get(id=13)
+    get('id', 13)
+    upsert(id=13)
+    get(id='13')
+    get('id', '13')
+    upsert(id='13')
+    get(id=13.0)
+    get('id', 13.0)
+    upsert(id=13.0)
+    get(id=np.float64(13.0))
+    get('id', np.float64(13.0))
+    upsert(id=np.float64(13.0))
+    get(id=' 13')
+    get('id', ' 13')
+    upsert(id=' 13')
+    get(id=b'13')
+    get('id', b'13')
+    upsert(id=b'13')
+    get(id=np.int64(13))
+    get('id', np.int64(13))
+    upsert(id=np.int64(13))
+    get('id', 13, {})
+    get(index_name='id', query_value=13)
+    get('id', 13, _group={})
+    get(id=13, _group={})
+    get_by_id(row_id=13)
+    get_by_id(13)
+    get_by_id('13')
+    get_by_id(13.0)
+    get_by_id(np.float64(13.0))
+    get_by_id(' 13')
+    get_by_id(b'13')
+    get_by_id(np.int64(13))
+得到 [行 13]
+    ZRANGE Unit.id [13 .. 13] limit 10
+    HGETALL Unit 13
+    range(id=(13, 13))
+    range(id=('13', '13'))
+    range(id=(13.0, 13.0))
+    range(id=(np.float64(13.0), np.float64(13.0)))
+    range(id=(' 13', ' 13'))
+    range(id=('13.0', '13.0'))
+    range(id=(b'13', b'13'))
+    range(id=(np.int64(13), np.int64(13)))
+    range(id=(13, None))
+    range(id=('13', 13))
+    range(id=(13, '13'))
+    range(id=(13.0, 13))
+    range(id=(13, 13.0))
+    range(id=(13, 13.5))
+    range(id=(np.float64(13.0), 13))
+    range(id=(13, np.float64(13.0)))
+    range(id=(' 13', 13))
+    range(id=(13, ' 13'))
+    range(id=('13.0', 13))
+    range(id=(13, '13.0'))
+    range(id=(b'13', 13))
+    range(id=(13, b'13'))
+    range(id=(np.int64(13), 13))
+    range(id=(13, np.int64(13)))
+    range(id=(13, '[13'))
+    range(id=('[13', '[13'))
+    range(id=('(12', '(14'))
+    range(id=(12.5, 13.5))
+    range('id', 13)
+    range('id', 13, 13)
+    range('id', 13, 13, _group=None)
+    range(index_name='id', _left=13)
+    range(id=array([13, 13]))
+    range('id', 13, 13, _group={})
+    range(id=(13, 13), _group={})
+得到 1
+    ZLEXCOUNT Unit.id [13 .. 13]
+    count(id=(13, 13))
+    count(id=('13', '13'))
+    count(id=(13.0, 13.0))
+    count(id=(np.float64(13.0), np.float64(13.0)))
+    count(id=(' 13', ' 13'))
+    count(id=('13.0', '13.0'))
+    count(id=(b'13', b'13'))
+    count(id=(np.int64(13), np.int64(13)))
+    count(id=(13, None))
+    count(id=('13', 13))
+    count(id=(13, '13'))
+    count(id=(13.0, 13))
+    count(id=(13, 13.0))
+    count(id=(13, 13.5))
+    count(id=(np.float64(13.0), 13))
+    count(id=(13, np.float64(13.0)))
+    count(id=(' 13', 13))
+    count(id=(13, ' 13'))
+    count(id=('13.0', 13))
+    count(id=(13, '13.0'))
+    count(id=(b'13', 13))
+    count(id=(13, b'13'))
+    count(id=(np.int64(13), 13))
+    count(id=(13, np.int64(13)))
+    count(id=(13, '[13'))
+    count(id=('[13', '[13'))
+    count(id=('(12', '(14'))
+    count(id=(12.5, 13.5))
+    count('id', 13)
+    count('id', 13, 13)
+    count('id', 13, 13, _group=None)
+    count(index_name='id', _left=13)
+    count(id=array([13, 13]))
+    count('id', 13, 13, _group={})
+    count(id=(13, 13), _group={})
+得到 行 13
+    列里放不下的值，发什么命令不管
+    get(id=13.5)
+    get('id', 13.5)
+    upsert(id=13.5)
+    get_by_id(13.5)
+得到 None
+    HGETALL Unit 1
+    get(id=True)
+    get('id', True)
+    get_by_id(True)
+得到 {'_version': 0, 'code': b'', 'grade': 0, 'id': 1, 'key': 0, 'kind': '', 'name': '', 'note': 0, 'owner': 0, 'rank': 0.0, 'score': 0.0, 'slot': 0, 'zone': 0}
+    HGETALL Unit 1
+    upsert(id=True)
+得到 []
+    ZRANGE Unit.id [1 .. 1] limit 10
+    range(id=(True, True))
+得到 0
+    ZLEXCOUNT Unit.id [1 .. 1]
+    count(id=(True, True))
+得到 TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+    get(id=None)
+    get_by_id(None)
+得到 ValueError: Unit 的 upsert：id 的值不能是 None
+    upsert(id=None)
+得到 ValueError: Unit 的查询：id 的值不能是 None
+    range(id=(None, None))
+    count(id=(None, None))
+    range(id=(None, 13))
+    count(id=(None, 13))
+    range(id=(None, 13), limit=0)
+得到 {'_version': 0, 'code': b'', 'grade': 0, 'id': 0, 'key': 0, 'kind': '', 'name': '', 'note': 0, 'owner': 0, 'rank': 0.0, 'score': 0.0, 'slot': 0, 'zone': 0}
+    列里放不下的值，发什么命令不管
+    upsert(id=np.float32(0.1))
+得到 ValueError: upsert 的锚定值放不进 Unit.id：1180591620717411303424
+    upsert(id=2**70)
+得到 ValueError: upsert 的锚定值放不进 Unit.id：-1180591620717411303424
+    upsert(id=-2**70)
+得到 ValueError: cannot convert float NaN to integer
+    get(id=nan)
+    get('id', nan)
+    upsert(id=nan)
+    get_by_id(nan)
+得到 OverflowError: cannot convert float infinity to integer
+    get(id=inf)
+    get('id', inf)
+    upsert(id=inf)
+    get_by_id(inf)
+得到 ValueError: invalid literal for int() with base 10: 'x'
+    get(id='x')
+    get('id', 'x')
+    upsert(id='x')
+    get_by_id('x')
+得到 ValueError: invalid literal for int() with base 10: ''
+    get(id='')
+    get('id', '')
+    upsert(id='')
+    get_by_id('')
+得到 ValueError: invalid literal for int() with base 10: '13.0'
+    get(id='13.0')
+    get('id', '13.0')
+    upsert(id='13.0')
+    get_by_id('13.0')
+得到 ValueError: Unit 的查询条件 ['id', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(id=13, note=1)
+    get(id=13, note=1)
+得到 ValueError: 区间的下界大于上界：下界=13.5，上界=13（desc=True 时也按 (下界, 上界) 传）
+    range(id=(13.5, 13))
+    count(id=(13.5, 13))
+    range(id=(13.5, 13), limit=0)
+得到 [行 2, 行 4, 行 6, 行 9, 行 10, 行 13]
+    ZRANGE Unit.id [1 .. 13] limit 10
+    HGETALL Unit 2 4 6 9 10 13
+    range(id=(True, 13))
+    range(id=(np.float32(0.1), 13))
+得到 ValueError: 区间的下界大于上界：下界=13，上界=True（desc=True 时也按 (下界, 上界) 传）
+    range(id=(13, True))
+    count(id=(13, True))
+得到 ValueError: 区间的下界大于上界：下界=13，上界=0.10000000149011612（desc=True 时也按 (下界, 上界) 传）
+    range(id=(13, np.float32(0.1)))
+    count(id=(13, np.float32(0.1)))
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=13（desc=True 时也按 (下界, 上界) 传）
+    range(id=(2**70, 13))
+    count(id=(2**70, 13))
+    range(id=(2**70, 13), limit=0)
+得到 [行 13, 行 14, 行 16, 行 17, 行 19, 行 20]
+    ZRANGE Unit.id [13 .. 9223372036854775807] limit 10
+    HGETALL Unit 13 14 16 17 19 20
+    range(id=(13, 2**70))
+    range(id=(13, inf))
+得到 [行 -9223372036854775808, 行 2, 行 4, 行 6, 行 9, 行 10, 行 13]
+    ZRANGE Unit.id [-9223372036854775808 .. 13] limit 10
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13
+    range(id=(-2**70, 13))
+得到 ValueError: 区间的下界大于上界：下界=13，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(id=(13, -2**70))
+    count(id=(13, -2**70))
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=13（desc=True 时也按 (下界, 上界) 传）
+    range(id=(inf, 13))
+    count(id=(inf, 13))
+    range(id=(inf, 13), limit=0)
+得到 [行 13]
+    ZRANGE Unit.id [12 .. 13] limit 10
+    HGETALL Unit 13
+    range(id=(12, '(14'))
+    range(id=('[12', '(14'))
+得到 [行 13, 行 14]
+    ZRANGE Unit.id [12 .. 14] limit 10
+    HGETALL Unit 13 14
+    range(id=(12, '[14'))
+    range(id=('[12', '[14'))
+    range(id=(12, 14))
+    range(id=(np.float32(12.0), np.float64(14.0)))
+得到 [行 13, 行 14]
+    ZRANGE Unit.id [13 .. 14] limit 10
+    HGETALL Unit 13 14
+    range(id=('(12', '[14'))
+得到 ValueError: 区间的下界大于上界：下界=14，上界=12（desc=True 时也按 (下界, 上界) 传）
+    range(id=(14, 12))
+    count(id=(14, 12))
+得到 [行 13, 行 14, 行 16, 行 17, 行 19, 行 20]
+    ZRANGE Unit.id [12 .. 9223372036854775807] limit 10
+    HGETALL Unit 13 14 16 17 19 20
+    range(id=(12, inf))
+得到 [行 -9223372036854775808, 行 2, 行 4, 行 6, 行 9, 行 10, 行 13, 行 14]
+    ZRANGE Unit.id [-9223372036854775808 .. 14] limit 10
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14
+    range(id=(-inf, 14))
+得到 [行 -9223372036854775808, 行 2, 行 4, 行 6, 行 9, 行 10, 行 13, 行 14, 行 16, 行 17]
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit 10
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17
+    range(id=(-inf, inf))
+    range(id=(-inf, inf), phantom_check=True)
+    range(id=(-inf, inf), phantom_check=False)
+    range(id=(-inf, inf), phantom_check=0)
+    range(id=(-inf, inf), phantom_check=1)
+    range(id=(-inf, inf), phantom_check=2)
+    range(id=(-inf, inf), phantom_check=None)
+    range(id=(-inf, inf), phantom_check='')
+    range(id=(-inf, inf), phantom_check='x')
+    range(id=(-inf, inf), phantom_check=np.True_)
+    range(id=(-inf, inf), phantom_check=np.False_)
+    range(id=(-inf, inf), phantom_check=0.0)
+得到 [行 13]
+    ZRANGE Unit.id [13 .. 13] desc limit 2
+    HGETALL Unit 13
+    range('id', 13, 13, 2, True, False, None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['id']
+    range(id=(13, 13, 13))
+    range(id=None)
+得到 ValueError: Unit.id 不是复合索引，不能给分组值
+    range(id=(13, 13), note=1)
+    range(id=(13, 13), owner=1, note=1)
+    range('id', 13, 13, _group={'note': 1})
+    range('id', 13, 13, note=1)
+    count(id=(13, 13), note=1)
+    count(id=(13, 13), owner=1, note=1)
+    count('id', 13, 13, _group={'note': 1})
+    count('id', 13, 13, note=1)
+    get('id', 13, _group={'note': 1})
+    get('id', 13, note=1)
+    range('id', 1, 9, 2, True, False, {'note': 1})
+    count(id=(-inf, inf), limit=3)
+    count(id=(-inf, inf), desc=True)
+得到 ValueError: Unit 组件没有叫 13 的索引
+    range(13, 13, 'id')
+    count(13, 13, 'id')
+    get(13, 'id')
+得到 6
+    ZLEXCOUNT Unit.id [1 .. 13]
+    count(id=(True, 13))
+    count(id=(np.float32(0.1), 13))
+得到 6
+    ZLEXCOUNT Unit.id [13 .. 9223372036854775807]
+    count(id=(13, 2**70))
+    count(id=(13, inf))
+得到 7
+    ZLEXCOUNT Unit.id [-9223372036854775808 .. 13]
+    count(id=(-2**70, 13))
+得到 1
+    ZLEXCOUNT Unit.id [12 .. 13]
+    count(id=(12, '(14'))
+    count(id=('[12', '(14'))
+得到 2
+    ZLEXCOUNT Unit.id [12 .. 14]
+    count(id=(12, '[14'))
+    count(id=('[12', '[14'))
+    count(id=(12, 14))
+    count(id=(np.float32(12.0), np.float64(14.0)))
+得到 2
+    ZLEXCOUNT Unit.id [13 .. 14]
+    count(id=('(12', '[14'))
+得到 6
+    ZLEXCOUNT Unit.id [12 .. 9223372036854775807]
+    count(id=(12, inf))
+得到 8
+    ZLEXCOUNT Unit.id [-9223372036854775808 .. 14]
+    count(id=(-inf, 14))
+得到 12
+    ZLEXCOUNT Unit.id [-9223372036854775808 .. 9223372036854775807]
+    count(id=(-inf, inf))
+    count(id=(-inf, inf), phantom_check=True)
+    count(id=(-inf, inf), phantom_check=False)
+    count(id=(-inf, inf), phantom_check=0)
+    count(id=(-inf, inf), phantom_check=1)
+    count(id=(-inf, inf), phantom_check=2)
+    count(id=(-inf, inf), phantom_check=None)
+    count(id=(-inf, inf), phantom_check='')
+    count(id=(-inf, inf), phantom_check='x')
+    count(id=(-inf, inf), phantom_check=np.True_)
+    count(id=(-inf, inf), phantom_check=np.False_)
+    count(id=(-inf, inf), phantom_check=0.0)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['id']
+    count(id=(13, 13, 13))
+    count(id=None)
+得到 ValueError: Unit 的查询条件 ['id', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(id=13, owner=1, note=1)
+得到 行 13
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    get(key=115)
+    get('key', 115)
+    upsert(key=115)
+    get(key='115')
+    get('key', '115')
+    upsert(key='115')
+    get(key=115.0)
+    get('key', 115.0)
+    upsert(key=115.0)
+    get(key=np.float64(115.0))
+    get('key', np.float64(115.0))
+    upsert(key=np.float64(115.0))
+    get(key=' 115')
+    get('key', ' 115')
+    upsert(key=' 115')
+    get(key='115.0')
+    get('key', '115.0')
+    upsert(key='115.0')
+    get(key=b'115')
+    get('key', b'115')
+    upsert(key=b'115')
+    get(key=np.int64(115))
+    get('key', np.int64(115))
+    upsert(key=np.int64(115))
+    get('key', 115, {})
+    get(index_name='key', query_value=115)
+    get('key', 115, _group={})
+    get(key=115, _group={})
+得到 [行 13]
+    ZRANGE Unit.key [115 .. 115] limit 10
+    HGETALL Unit 13
+    range(key=(115, 115))
+    range(key=('115', '115'))
+    range(key=(115.0, 115.0))
+    range(key=(np.float64(115.0), np.float64(115.0)))
+    range(key=(' 115', ' 115'))
+    range(key=('115.0', '115.0'))
+    range(key=(b'115', b'115'))
+    range(key=(np.int64(115), np.int64(115)))
+    range(key=(115, None))
+    range(key=('115', 115))
+    range(key=(115, '115'))
+    range(key=(115.0, 115))
+    range(key=(115, 115.0))
+    range(key=(115, 115.5))
+    range(key=(np.float64(115.0), 115))
+    range(key=(115, np.float64(115.0)))
+    range(key=(' 115', 115))
+    range(key=(115, ' 115'))
+    range(key=('115.0', 115))
+    range(key=(115, '115.0'))
+    range(key=(b'115', 115))
+    range(key=(115, b'115'))
+    range(key=(np.int64(115), 115))
+    range(key=(115, np.int64(115)))
+    range(key=(115, '[115'))
+    range(key=('[115', '[115'))
+    range(key=('(114', '(116'))
+    range(key=(114.5, 115.5))
+    range('key', 115)
+    range('key', 115, 115)
+    range('key', 115, 115, _group=None)
+    range(index_name='key', _left=115)
+    range(key=array([115, 115]))
+    range('key', 115, 115, _group={})
+    range(key=(115, 115), _group={})
+得到 1
+    ZLEXCOUNT Unit.key [115 .. 115]
+    count(key=(115, 115))
+    count(key=('115', '115'))
+    count(key=(115.0, 115.0))
+    count(key=(np.float64(115.0), np.float64(115.0)))
+    count(key=(' 115', ' 115'))
+    count(key=('115.0', '115.0'))
+    count(key=(b'115', b'115'))
+    count(key=(np.int64(115), np.int64(115)))
+    count(key=(115, None))
+    count(key=('115', 115))
+    count(key=(115, '115'))
+    count(key=(115.0, 115))
+    count(key=(115, 115.0))
+    count(key=(115, 115.5))
+    count(key=(np.float64(115.0), 115))
+    count(key=(115, np.float64(115.0)))
+    count(key=(' 115', 115))
+    count(key=(115, ' 115'))
+    count(key=('115.0', 115))
+    count(key=(115, '115.0'))
+    count(key=(b'115', 115))
+    count(key=(115, b'115'))
+    count(key=(np.int64(115), 115))
+    count(key=(115, np.int64(115)))
+    count(key=(115, '[115'))
+    count(key=('[115', '[115'))
+    count(key=('(114', '(116'))
+    count(key=(114.5, 115.5))
+    count('key', 115)
+    count('key', 115, 115)
+    count('key', 115, 115, _group=None)
+    count(index_name='key', _left=115)
+    count(key=array([115, 115]))
+    count('key', 115, 115, _group={})
+    count(key=(115, 115), _group={})
+得到 ValueError: upsert 的锚定值放不进 Unit.key 列：115.5。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(key=115.5)
+得到 None
+    ZRANGE Unit.key [1 .. 1] limit 1
+    get(key=True)
+    get('key', True)
+得到 {'_version': 0, 'code': b'', 'grade': 0, 'id': 1000001, 'key': 1, 'kind': '', 'name': '', 'note': 0, 'owner': 0, 'rank': 0.0, 'score': 0.0, 'slot': 0, 'zone': 0}
+    ZRANGE Unit.key [1 .. 1] limit 1
+    upsert(key=True)
+得到 []
+    ZRANGE Unit.key [1 .. 1] limit 10
+    range(key=(True, True))
+得到 0
+    ZLEXCOUNT Unit.key [1 .. 1]
+    count(key=(True, True))
+得到 ValueError: Unit 的查询：key 的值不能是 None
+    get(key=None)
+    range(key=(None, None))
+    count(key=(None, None))
+    range(key=(None, 115))
+    count(key=(None, 115))
+    range(key=(None, 115), limit=0)
+得到 ValueError: Unit 的 upsert：key 的值不能是 None
+    upsert(key=None)
+得到 ValueError: upsert 的锚定值放不进 Unit.key 列：np.float32(0.1)。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(key=np.float32(0.1))
+得到 ValueError: upsert 的锚定值放不进 Unit.key 列：1180591620717411303424。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(key=2**70)
+得到 ValueError: upsert 的锚定值放不进 Unit.key 列：-1180591620717411303424。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(key=-2**70)
+得到 ValueError: upsert 的锚定值放不进 Unit.key 列：inf。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(key=inf)
+得到 ValueError: Unit 的查询条件 ['key', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(key=115, note=1)
+    get(key=115, note=1)
+得到 ValueError: 区间的下界大于上界：下界=115.5，上界=115（desc=True 时也按 (下界, 上界) 传）
+    range(key=(115.5, 115))
+    count(key=(115.5, 115))
+    range(key=(115.5, 115), limit=0)
+得到 [行 -9223372036854775808, 行 20, 行 9, 行 16, 行 6, 行 14, 行 10, 行 19, 行 2, 行 17]
+    ZRANGE Unit.key [1 .. 115] limit 10
+    HGETALL Unit -9223372036854775808 20 9 16 6 14 10 19 2 17
+    range(key=(True, 115))
+    range(key=(np.float32(0.1), 115))
+得到 ValueError: 区间的下界大于上界：下界=115，上界=True（desc=True 时也按 (下界, 上界) 传）
+    range(key=(115, True))
+    count(key=(115, True))
+得到 ValueError: 区间的下界大于上界：下界=115，上界=0.10000000149011612（desc=True 时也按 (下界, 上界) 传）
+    range(key=(115, np.float32(0.1)))
+    count(key=(115, np.float32(0.1)))
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=115（desc=True 时也按 (下界, 上界) 传）
+    range(key=(2**70, 115))
+    count(key=(2**70, 115))
+    range(key=(2**70, 115), limit=0)
+得到 [行 13]
+    ZRANGE Unit.key [115 .. 2147483647] limit 10
+    HGETALL Unit 13
+    range(key=(115, 2**70))
+    range(key=(115, inf))
+得到 [行 -9223372036854775808, 行 20, 行 9, 行 16, 行 6, 行 14, 行 10, 行 19, 行 2, 行 17]
+    ZRANGE Unit.key [-2147483648 .. 115] limit 10
+    HGETALL Unit -9223372036854775808 20 9 16 6 14 10 19 2 17
+    range(key=(-2**70, 115))
+得到 ValueError: 区间的下界大于上界：下界=115，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(key=(115, -2**70))
+    count(key=(115, -2**70))
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=115（desc=True 时也按 (下界, 上界) 传）
+    range(key=(inf, 115))
+    count(key=(inf, 115))
+    range(key=(inf, 115), limit=0)
+得到 [行 13]
+    ZRANGE Unit.key [114 .. 115] limit 10
+    HGETALL Unit 13
+    range(key=(114, '(116'))
+    range(key=('[114', '(116'))
+得到 [行 13]
+    ZRANGE Unit.key [114 .. 116] limit 10
+    HGETALL Unit 13
+    range(key=(114, '[116'))
+    range(key=('[114', '[116'))
+    range(key=(114, 116))
+    range(key=(np.float32(114.0), np.float64(116.0)))
+得到 [行 13]
+    ZRANGE Unit.key [115 .. 116] limit 10
+    HGETALL Unit 13
+    range(key=('(114', '[116'))
+得到 ValueError: 区间的下界大于上界：下界=116，上界=114（desc=True 时也按 (下界, 上界) 传）
+    range(key=(116, 114))
+    count(key=(116, 114))
+得到 [行 13]
+    ZRANGE Unit.key [114 .. 2147483647] limit 10
+    HGETALL Unit 13
+    range(key=(114, inf))
+得到 [行 -9223372036854775808, 行 20, 行 9, 行 16, 行 6, 行 14, 行 10, 行 19, 行 2, 行 17]
+    ZRANGE Unit.key [-2147483648 .. 116] limit 10
+    HGETALL Unit -9223372036854775808 20 9 16 6 14 10 19 2 17
+    range(key=(-inf, 116))
+得到 [行 -9223372036854775808, 行 20, 行 9, 行 16, 行 6, 行 14, 行 10, 行 19, 行 2, 行 17]
+    ZRANGE Unit.key [-2147483648 .. 2147483647] limit 10
+    HGETALL Unit -9223372036854775808 20 9 16 6 14 10 19 2 17
+    range(key=(-inf, inf))
+得到 [行 13]
+    ZRANGE Unit.key [115 .. 115] desc limit 2
+    HGETALL Unit 13
+    range('key', 115, 115, 2, True, False, None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['key']
+    range(key=(115, 115, 115))
+    range(key=None)
+得到 ValueError: Unit.key 不是复合索引，不能给分组值
+    range(key=(115, 115), note=1)
+    range(key=(115, 115), owner=1, note=1)
+    range('key', 115, 115, _group={'note': 1})
+    range('key', 115, 115, note=1)
+    count(key=(115, 115), note=1)
+    count(key=(115, 115), owner=1, note=1)
+    count('key', 115, 115, _group={'note': 1})
+    count('key', 115, 115, note=1)
+    get('key', 115, _group={'note': 1})
+    get('key', 115, note=1)
+得到 ValueError: Unit 组件没有叫 115 的索引
+    range(115, 115, 'key')
+    count(115, 115, 'key')
+    get(115, 'key')
+得到 12
+    ZLEXCOUNT Unit.key [1 .. 115]
+    count(key=(True, 115))
+    count(key=(np.float32(0.1), 115))
+得到 1
+    ZLEXCOUNT Unit.key [115 .. 2147483647]
+    count(key=(115, 2**70))
+    count(key=(115, inf))
+得到 12
+    ZLEXCOUNT Unit.key [-2147483648 .. 115]
+    count(key=(-2**70, 115))
+得到 1
+    ZLEXCOUNT Unit.key [114 .. 115]
+    count(key=(114, '(116'))
+    count(key=('[114', '(116'))
+得到 1
+    ZLEXCOUNT Unit.key [114 .. 116]
+    count(key=(114, '[116'))
+    count(key=('[114', '[116'))
+    count(key=(114, 116))
+    count(key=(np.float32(114.0), np.float64(116.0)))
+得到 1
+    ZLEXCOUNT Unit.key [115 .. 116]
+    count(key=('(114', '[116'))
+得到 1
+    ZLEXCOUNT Unit.key [114 .. 2147483647]
+    count(key=(114, inf))
+得到 12
+    ZLEXCOUNT Unit.key [-2147483648 .. 116]
+    count(key=(-inf, 116))
+得到 12
+    ZLEXCOUNT Unit.key [-2147483648 .. 2147483647]
+    count(key=(-inf, inf))
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['key']
+    count(key=(115, 115, 115))
+    count(key=None)
+得到 ValueError: Unit 的查询条件 ['key', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(key=115, owner=1, note=1)
+得到 行 13
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    get(name='17')
+    get('name', '17')
+    upsert(name='17')
+    get(name=np.str_('17'))
+    get('name', np.str_('17'))
+    upsert(name=np.str_('17'))
+    get('name', '17', {})
+    get(index_name='name', query_value='17')
+    get('name', '17', _group={})
+    get(name='17', _group={})
+得到 [行 13]
+    ZRANGE Unit.name ['17' .. '17'] limit 10
+    HGETALL Unit 13
+    range(name=('17', '17'))
+    range(name=(np.str_('17'), np.str_('17')))
+    range(name=('17', None))
+    range(name=(np.str_('17'), '17'))
+    range(name=('17', np.str_('17')))
+    range(name=('17', '[17'))
+    range(name=('[17', '[17'))
+    range('name', '17')
+    range('name', '17', '17')
+    range('name', '17', '17', _group=None)
+    range(index_name='name', _left='17')
+    range(name=array(['17', '17'], dtype='<U2'))
+    range('name', '17', '17', _group={})
+    range(name=('17', '17'), _group={})
+得到 1
+    ZLEXCOUNT Unit.name ['17' .. '17']
+    count(name=('17', '17'))
+    count(name=(np.str_('17'), np.str_('17')))
+    count(name=('17', None))
+    count(name=(np.str_('17'), '17'))
+    count(name=('17', np.str_('17')))
+    count(name=('17', '[17'))
+    count(name=('[17', '[17'))
+    count('name', '17')
+    count('name', '17', '17')
+    count('name', '17', '17', _group=None)
+    count(index_name='name', _left='17')
+    count(name=array(['17', '17'], dtype='<U2'))
+    count('name', '17', '17', _group={})
+    count(name=('17', '17'), _group={})
+得到 ValueError: upsert 的锚定值超过了 Unit.name 的列宽 3：'17zzzz'。新行存进去会被截断，之后拿这个值查不到它
+    ZRANGE Unit.name ['17zzzz' .. '17zzzz'] limit 1
+    upsert(name='17zzzz')
+得到 None
+    ZRANGE Unit.name ["b'17'" .. "b'17'"] limit 1
+    get(name=b'17')
+    get('name', b'17')
+得到 ValueError: upsert 的锚定值放不进 Unit.name 列：b'17'。新行存进去就不是它了，之后拿这个值查不到这一行
+    ZRANGE Unit.name ["b'17'" .. "b'17'"] limit 1
+    upsert(name=b'17')
+得到 []
+    ZRANGE Unit.name ["b'17'" .. "b'17'"] limit 10
+    range(name=(b'17', b'17'))
+得到 0
+    ZLEXCOUNT Unit.name ["b'17'" .. "b'17'"]
+    count(name=(b'17', b'17'))
+得到 ValueError: 字符串类型的查询变量类型必须是str/bytes，你的：left=<class 'int'>(17), right=<class 'int'>(17)
+    get(name=17)
+    get('name', 17)
+    upsert(name=17)
+    range(name=(17, 17))
+    count(name=(17, 17))
+得到 ValueError: Unit 的查询：name 的值不能是 None
+    get(name=None)
+    range(name=(None, None))
+    count(name=(None, None))
+    range(name=(None, '17'))
+    count(name=(None, '17'))
+    range(name=(None, '17'), limit=0)
+得到 ValueError: Unit 的 upsert：name 的值不能是 None
+    upsert(name=None)
+得到 ValueError: Unit 的查询条件 ['name', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(name='17', note=1)
+    get(name='17', note=1)
+得到 ValueError: 区间的下界大于上界：下界='17zzzz'，上界='17'（desc=True 时也按 (下界, 上界) 传）
+    range(name=('17zzzz', '17'))
+    count(name=('17zzzz', '17'))
+    range(name=('17zzzz', '17'), limit=0)
+得到 [行 13]
+    ZRANGE Unit.name ['17' .. '17zzzz'] limit 10
+    HGETALL Unit 13
+    range(name=('17', '17zzzz'))
+得到 ValueError: 区间的下界大于上界：下界=b'17'，上界='17'（desc=True 时也按 (下界, 上界) 传）
+    range(name=(b'17', '17'))
+    count(name=(b'17', '17'))
+    range(name=(b'17', '17'), limit=0)
+得到 [行 13, 行 16, 行 20, 行 14, 行 19]
+    ZRANGE Unit.name ['17' .. "b'17'"] limit 10
+    HGETALL Unit 13 16 20 14 19
+    range(name=('17', b'17'))
+得到 ValueError: 字符串类型的查询变量类型必须是str/bytes，你的：left=<class 'int'>(17), right=<class 'str'>(17)
+    range(name=(17, '17'))
+    count(name=(17, '17'))
+    range(name=(17, '17'), limit=0)
+得到 ValueError: 字符串类型的查询变量类型必须是str/bytes，你的：left=<class 'str'>(17), right=<class 'int'>(17)
+    range(name=('17', 17))
+    count(name=('17', 17))
+得到 [行 13]
+    ZRANGE Unit.name ['17' .. '17'] desc limit 2
+    HGETALL Unit 13
+    range('name', '17', '17', 2, True, False, None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['name']
+    range(name=('17', '17', '17'))
+    range(name=None)
+得到 ValueError: Unit.name 不是复合索引，不能给分组值
+    range(name=('17', '17'), note=1)
+    range(name=('17', '17'), owner=1, note=1)
+    range('name', '17', '17', _group={'note': 1})
+    range('name', '17', '17', note=1)
+    count(name=('17', '17'), note=1)
+    count(name=('17', '17'), owner=1, note=1)
+    count('name', '17', '17', _group={'note': 1})
+    count('name', '17', '17', note=1)
+    get('name', '17', _group={'note': 1})
+    get('name', '17', note=1)
+得到 ValueError: Unit 组件没有叫 17 的索引
+    range('17', '17', 'name')
+    count('17', '17', 'name')
+    get('17', 'name')
+得到 1
+    ZLEXCOUNT Unit.name ['17' .. '17zzzz']
+    count(name=('17', '17zzzz'))
+得到 5
+    ZLEXCOUNT Unit.name ['17' .. "b'17'"]
+    count(name=('17', b'17'))
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['name']
+    count(name=('17', '17', '17'))
+    count(name=None)
+得到 ValueError: Unit 的查询条件 ['name', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(name='17', owner=1, note=1)
+得到 行 2
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    get(owner=-1)
+    get('owner', -1)
+    get(owner='-1')
+    get('owner', '-1')
+    get(owner=-1.0)
+    get('owner', -1.0)
+    get(owner=np.float64(-1.0))
+    get('owner', np.float64(-1.0))
+    get(owner=' -1')
+    get('owner', ' -1')
+    get(owner='-1.0')
+    get('owner', '-1.0')
+    get(owner=b'-1')
+    get('owner', b'-1')
+    get(owner=np.int64(-1))
+    get('owner', np.int64(-1))
+    get('owner', -1, {})
+    get(index_name='owner', query_value=-1)
+    get('owner', -1, _group={})
+    get(owner=-1, _group={})
+得到 ValueError: upsert只能用于unique索引，Unit组件的owner不是unique索引
+    upsert(owner=-1)
+    upsert(owner='-1')
+    upsert(owner=-1.0)
+    upsert(owner=-0.5)
+    upsert(owner=np.float64(-1.0))
+    upsert(owner=True)
+    upsert(owner=np.float32(0.1))
+    upsert(owner=2**70)
+    upsert(owner=-2**70)
+    upsert(owner=nan)
+    upsert(owner=inf)
+    upsert(owner='x')
+    upsert(owner='')
+    upsert(owner=' -1')
+    upsert(owner='-1.0')
+    upsert(owner=b'-1')
+    upsert(owner=np.int64(-1))
+得到 [行 2, 行 10, 行 13, 行 14, 行 20]
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    range(owner=(-1, -1))
+    range(owner=('-1', '-1'))
+    range(owner=(-1.0, -1.0))
+    range(owner=(np.float64(-1.0), np.float64(-1.0)))
+    range(owner=(' -1', ' -1'))
+    range(owner=('-1.0', '-1.0'))
+    range(owner=(b'-1', b'-1'))
+    range(owner=(np.int64(-1), np.int64(-1)))
+    range(owner=(-1, None))
+    range(owner=('-1', -1))
+    range(owner=(-1, '-1'))
+    range(owner=(-1.0, -1))
+    range(owner=(-1, -1.0))
+    range(owner=(-1, -0.5))
+    range(owner=(np.float64(-1.0), -1))
+    range(owner=(-1, np.float64(-1.0)))
+    range(owner=(' -1', -1))
+    range(owner=(-1, ' -1'))
+    range(owner=('-1.0', -1))
+    range(owner=(-1, '-1.0'))
+    range(owner=(b'-1', -1))
+    range(owner=(-1, b'-1'))
+    range(owner=(np.int64(-1), -1))
+    range(owner=(-1, np.int64(-1)))
+    range(owner=(-1, '[-1'))
+    range(owner=('[-1', '[-1'))
+    range(owner=('(-2', '(0'))
+    range(owner=(-1.5, -0.5))
+    range('owner', -1)
+    range('owner', -1, -1)
+    range('owner', -1, -1, _group=None)
+    range(index_name='owner', _left=-1)
+    range(owner=array([-1, -1]))
+    range('owner', -1, -1, _group={})
+    range(owner=(-1, -1), _group={})
+得到 5
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    count(owner=(-1, -1))
+    count(owner=('-1', '-1'))
+    count(owner=(-1.0, -1.0))
+    count(owner=(np.float64(-1.0), np.float64(-1.0)))
+    count(owner=(' -1', ' -1'))
+    count(owner=('-1.0', '-1.0'))
+    count(owner=(b'-1', b'-1'))
+    count(owner=(np.int64(-1), np.int64(-1)))
+    count(owner=(-1, None))
+    count(owner=('-1', -1))
+    count(owner=(-1, '-1'))
+    count(owner=(-1.0, -1))
+    count(owner=(-1, -1.0))
+    count(owner=(-1, -0.5))
+    count(owner=(np.float64(-1.0), -1))
+    count(owner=(-1, np.float64(-1.0)))
+    count(owner=(' -1', -1))
+    count(owner=(-1, ' -1'))
+    count(owner=('-1.0', -1))
+    count(owner=(-1, '-1.0'))
+    count(owner=(b'-1', -1))
+    count(owner=(-1, b'-1'))
+    count(owner=(np.int64(-1), -1))
+    count(owner=(-1, np.int64(-1)))
+    count(owner=(-1, '[-1'))
+    count(owner=('[-1', '[-1'))
+    count(owner=('(-2', '(0'))
+    count(owner=(-1.5, -0.5))
+    count('owner', -1)
+    count('owner', -1, -1)
+    count('owner', -1, -1, _group=None)
+    count(index_name='owner', _left=-1)
+    count(owner=array([-1, -1]))
+    count('owner', -1, -1, _group={})
+    count(owner=(-1, -1), _group={})
+得到 行 4
+    ZRANGE Unit.owner [1 .. 1] limit 1
+    HGETALL Unit 4
+    get(owner=True)
+    get('owner', True)
+得到 [行 4, 行 6]
+    ZRANGE Unit.owner [1 .. 1] limit 10
+    HGETALL Unit 4 6
+    range(owner=(True, True))
+得到 2
+    ZLEXCOUNT Unit.owner [1 .. 1]
+    count(owner=(True, True))
+得到 ValueError: Unit 的查询：owner 的值不能是 None
+    get(owner=None)
+    range(owner=(None, None))
+    count(owner=(None, None))
+    range(owner=(None, -1))
+    count(owner=(None, -1))
+    range(owner=(None, -1), limit=0)
+得到 ValueError: Unit 的 upsert：owner 的值不能是 None
+    upsert(owner=None)
+得到 ValueError: Unit 的查询条件 ['note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(owner=-1, note=1)
+    get(owner=-1, note=1)
+    get(owner=1, note=1)
+得到 ValueError: 区间的下界大于上界：下界=-0.5，上界=-1（desc=True 时也按 (下界, 上界) 传）
+    range(owner=(-0.5, -1))
+    count(owner=(-0.5, -1))
+    range(owner=(-0.5, -1), limit=0)
+得到 ValueError: 区间的下界大于上界：下界=True，上界=-1（desc=True 时也按 (下界, 上界) 传）
+    range(owner=(True, -1))
+    count(owner=(True, -1))
+    range(owner=(True, -1), limit=0)
+得到 [行 2, 行 10, 行 13, 行 14, 行 20, 行 -9223372036854775808, 行 19, 行 4, 行 6]
+    ZRANGE Unit.owner [-1 .. 1] limit 10
+    HGETALL Unit 2 10 13 14 20 -9223372036854775808 19 4 6
+    range(owner=(-1, True))
+得到 ValueError: 区间的下界大于上界：下界=0.10000000149011612，上界=-1（desc=True 时也按 (下界, 上界) 传）
+    range(owner=(np.float32(0.1), -1))
+    count(owner=(np.float32(0.1), -1))
+    range(owner=(np.float32(0.1), -1), limit=0)
+得到 [行 2, 行 10, 行 13, 行 14, 行 20, 行 -9223372036854775808, 行 19]
+    ZRANGE Unit.owner [-1 .. 0] limit 10
+    HGETALL Unit 2 10 13 14 20 -9223372036854775808 19
+    range(owner=(-1, np.float32(0.1)))
+    range(owner=('(-2', '[0'))
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=-1（desc=True 时也按 (下界, 上界) 传）
+    range(owner=(2**70, -1))
+    count(owner=(2**70, -1))
+    range(owner=(2**70, -1), limit=0)
+得到 [行 2, 行 10, 行 13, 行 14, 行 20, 行 -9223372036854775808, 行 19, 行 4, 行 6, 行 9]
+    ZRANGE Unit.owner [-1 .. 9223372036854775807] limit 10
+    HGETALL Unit 2 10 13 14 20 -9223372036854775808 19 4 6 9
+    range(owner=(-1, 2**70))
+    range(owner=(-1, inf))
+得到 [行 2, 行 10, 行 13, 行 14, 行 20]
+    ZRANGE Unit.owner [-9223372036854775808 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    range(owner=(-2**70, -1))
+得到 ValueError: 区间的下界大于上界：下界=-1，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(owner=(-1, -2**70))
+    count(owner=(-1, -2**70))
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=-1（desc=True 时也按 (下界, 上界) 传）
+    range(owner=(inf, -1))
+    count(owner=(inf, -1))
+    range(owner=(inf, -1), limit=0)
+得到 [行 2, 行 10, 行 13, 行 14, 行 20]
+    ZRANGE Unit.owner [-2 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    range(owner=(-2, '(0'))
+    range(owner=('[-2', '(0'))
+得到 [行 2, 行 10, 行 13, 行 14, 行 20, 行 -9223372036854775808, 行 19]
+    ZRANGE Unit.owner [-2 .. 0] limit 10
+    HGETALL Unit 2 10 13 14 20 -9223372036854775808 19
+    range(owner=(-2, '[0'))
+    range(owner=('[-2', '[0'))
+    range(owner=(-2, 0))
+    range(owner=(np.float32(-2.0), np.float64(0.0)))
+得到 ValueError: 区间的下界大于上界：下界=0，上界=-2（desc=True 时也按 (下界, 上界) 传）
+    range(owner=(0, -2))
+    count(owner=(0, -2))
+得到 [行 2, 行 10, 行 13, 行 14, 行 20, 行 -9223372036854775808, 行 19, 行 4, 行 6, 行 9]
+    ZRANGE Unit.owner [-2 .. 9223372036854775807] limit 10
+    HGETALL Unit 2 10 13 14 20 -9223372036854775808 19 4 6 9
+    range(owner=(-2, inf))
+得到 [行 2, 行 10, 行 13, 行 14, 行 20, 行 -9223372036854775808, 行 19]
+    ZRANGE Unit.owner [-9223372036854775808 .. 0] limit 10
+    HGETALL Unit 2 10 13 14 20 -9223372036854775808 19
+    range(owner=(-inf, 0))
+得到 [行 2, 行 10, 行 13, 行 14, 行 20, 行 -9223372036854775808, 行 19, 行 4, 行 6, 行 9]
+    ZRANGE Unit.owner [-9223372036854775808 .. 9223372036854775807] limit 10
+    HGETALL Unit 2 10 13 14 20 -9223372036854775808 19 4 6 9
+    range(owner=(-inf, inf))
+得到 [行 20, 行 14]
+    ZRANGE Unit.owner [-1 .. -1] desc limit 2
+    HGETALL Unit 20 14
+    range('owner', -1, -1, 2, True, False, None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['owner']
+    range(owner=(-1, -1, -1))
+    range(owner=None)
+得到 ValueError: Unit.owner 不是复合索引，不能给分组值
+    range(owner=(-1, -1), note=1)
+    range('owner', -1, -1, _group={'note': 1})
+    range('owner', -1, -1, note=1)
+    count(owner=(-1, -1), note=1)
+    count('owner', -1, -1, _group={'note': 1})
+    count('owner', -1, -1, note=1)
+    get('owner', -1, _group={'note': 1})
+    get('owner', -1, note=1)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['note', 'owner']
+    range(owner=1, note=1)
+得到 ValueError: Unit 组件没有叫 -1 的索引
+    range(-1, -1, 'owner')
+    count(-1, -1, 'owner')
+    get(-1, 'owner')
+得到 9
+    ZLEXCOUNT Unit.owner [-1 .. 1]
+    count(owner=(-1, True))
+得到 7
+    ZLEXCOUNT Unit.owner [-1 .. 0]
+    count(owner=(-1, np.float32(0.1)))
+    count(owner=('(-2', '[0'))
+得到 12
+    ZLEXCOUNT Unit.owner [-1 .. 9223372036854775807]
+    count(owner=(-1, 2**70))
+    count(owner=(-1, inf))
+得到 5
+    ZLEXCOUNT Unit.owner [-9223372036854775808 .. -1]
+    count(owner=(-2**70, -1))
+得到 5
+    ZLEXCOUNT Unit.owner [-2 .. -1]
+    count(owner=(-2, '(0'))
+    count(owner=('[-2', '(0'))
+得到 7
+    ZLEXCOUNT Unit.owner [-2 .. 0]
+    count(owner=(-2, '[0'))
+    count(owner=('[-2', '[0'))
+    count(owner=(-2, 0))
+    count(owner=(np.float32(-2.0), np.float64(0.0)))
+得到 12
+    ZLEXCOUNT Unit.owner [-2 .. 9223372036854775807]
+    count(owner=(-2, inf))
+得到 7
+    ZLEXCOUNT Unit.owner [-9223372036854775808 .. 0]
+    count(owner=(-inf, 0))
+得到 12
+    ZLEXCOUNT Unit.owner [-9223372036854775808 .. 9223372036854775807]
+    count(owner=(-inf, inf))
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['owner']
+    count(owner=(-1, -1, -1))
+    count(owner=None)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['note', 'owner']
+    count(owner=1, note=1)
+得到 行 13
+    ZRANGE Unit.rank['', 2] [2.5 .. 2.5] limit 1
+    HGETALL Unit 13
+    get(rank=2.5, kind='', zone=2)
+    get('rank', 2.5, kind='', zone=2)
+    get(rank='2.5', kind='', zone=2)
+    get('rank', '2.5', kind='', zone=2)
+    get(rank=np.float64(2.5), kind='', zone=2)
+    get('rank', np.float64(2.5), kind='', zone=2)
+    get(rank=' 2.5', kind='', zone=2)
+    get('rank', ' 2.5', kind='', zone=2)
+    get(rank=b'2.5', kind='', zone=2)
+    get('rank', b'2.5', kind='', zone=2)
+    get(kind='', zone=2, rank=2.5)
+    get('rank', 2.5, {'kind': '', 'zone': 2})
+    get(index_name='rank', query_value=2.5, kind='', zone=2)
+    get(rank=2.5, kind=np.str_(''), zone=2)
+    get(rank=2.5, kind='', zone='2')
+    get(rank=2.5, kind='', zone=2.0)
+    get(rank=2.5, kind='', zone=np.float64(2.0))
+    get(rank=2.5, kind='', zone=' 2')
+    get(rank=2.5, kind='', zone='2.0')
+    get(rank=2.5, kind='', zone=b'2')
+    get(rank=2.5, kind='', zone=np.int64(2))
+得到 ValueError: Unit 的查询条件 ['kind', 'rank', 'zone'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(rank=2.5, kind='', zone=2)
+    upsert(rank='2.5', kind='', zone=2)
+    upsert(rank=3.0, kind='', zone=2)
+    upsert(rank=np.float64(2.5), kind='', zone=2)
+    upsert(rank=True, kind='', zone=2)
+    upsert(rank=None, kind='', zone=2)
+    upsert(rank=np.float32(0.1), kind='', zone=2)
+    upsert(rank=2**70, kind='', zone=2)
+    upsert(rank=-2**70, kind='', zone=2)
+    upsert(rank=nan, kind='', zone=2)
+    upsert(rank=inf, kind='', zone=2)
+    upsert(rank='x', kind='', zone=2)
+    upsert(rank='', kind='', zone=2)
+    upsert(rank=' 2.5', kind='', zone=2)
+    upsert(rank='2.5.0', kind='', zone=2)
+    upsert(rank=b'2.5', kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [2.5 .. 2.5] limit 10
+    HGETALL Unit 13
+    range(rank=(2.5, 2.5), kind='', zone=2)
+    range(rank=('2.5', '2.5'), kind='', zone=2)
+    range(rank=(np.float64(2.5), np.float64(2.5)), kind='', zone=2)
+    range(rank=(' 2.5', ' 2.5'), kind='', zone=2)
+    range(rank=(b'2.5', b'2.5'), kind='', zone=2)
+    range(rank=(2.5, None), kind='', zone=2)
+    range(rank=('2.5', 2.5), kind='', zone=2)
+    range(rank=(2.5, '2.5'), kind='', zone=2)
+    range(rank=(np.float64(2.5), 2.5), kind='', zone=2)
+    range(rank=(2.5, np.float64(2.5)), kind='', zone=2)
+    range(rank=(' 2.5', 2.5), kind='', zone=2)
+    range(rank=(2.5, ' 2.5'), kind='', zone=2)
+    range(rank=(b'2.5', 2.5), kind='', zone=2)
+    range(rank=(2.5, b'2.5'), kind='', zone=2)
+    range(rank=(2.5, '[2.5'), kind='', zone=2)
+    range(rank=('[2.5', '[2.5'), kind='', zone=2)
+    range('rank', 2.5, kind='', zone=2)
+    range('rank', 2.5, 2.5, kind='', zone=2)
+    range('rank', 2.5, 2.5, _group={'kind': '', 'zone': 2})
+    range(index_name='rank', _left=2.5, kind='', zone=2)
+    range(rank=array([2.5, 2.5]), kind='', zone=2)
+    range(rank=(2.5, 2.5), kind=np.str_(''), zone=2)
+    range(rank=(2.5, 2.5), kind='', zone='2')
+    range(rank=(2.5, 2.5), kind='', zone=2.0)
+    range(rank=(2.5, 2.5), kind='', zone=np.float64(2.0))
+    range(rank=(2.5, 2.5), kind='', zone=' 2')
+    range(rank=(2.5, 2.5), kind='', zone='2.0')
+    range(rank=(2.5, 2.5), kind='', zone=b'2')
+    range(rank=(2.5, 2.5), kind='', zone=np.int64(2))
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [2.5 .. 2.5]
+    count(rank=(2.5, 2.5), kind='', zone=2)
+    count(rank=('2.5', '2.5'), kind='', zone=2)
+    count(rank=(np.float64(2.5), np.float64(2.5)), kind='', zone=2)
+    count(rank=(' 2.5', ' 2.5'), kind='', zone=2)
+    count(rank=(b'2.5', b'2.5'), kind='', zone=2)
+    count(rank=(2.5, None), kind='', zone=2)
+    count(rank=('2.5', 2.5), kind='', zone=2)
+    count(rank=(2.5, '2.5'), kind='', zone=2)
+    count(rank=(np.float64(2.5), 2.5), kind='', zone=2)
+    count(rank=(2.5, np.float64(2.5)), kind='', zone=2)
+    count(rank=(' 2.5', 2.5), kind='', zone=2)
+    count(rank=(2.5, ' 2.5'), kind='', zone=2)
+    count(rank=(b'2.5', 2.5), kind='', zone=2)
+    count(rank=(2.5, b'2.5'), kind='', zone=2)
+    count(rank=(2.5, '[2.5'), kind='', zone=2)
+    count(rank=('[2.5', '[2.5'), kind='', zone=2)
+    count('rank', 2.5, kind='', zone=2)
+    count('rank', 2.5, 2.5, kind='', zone=2)
+    count('rank', 2.5, 2.5, _group={'kind': '', 'zone': 2})
+    count(index_name='rank', _left=2.5, kind='', zone=2)
+    count(rank=array([2.5, 2.5]), kind='', zone=2)
+得到 None
+    ZRANGE Unit.rank['', 2] [3.0 .. 3.0] limit 1
+    get(rank=3.0, kind='', zone=2)
+    get('rank', 3.0, kind='', zone=2)
+得到 []
+    ZRANGE Unit.rank['', 2] [3.0 .. 3.0] limit 10
+    range(rank=(3.0, 3.0), kind='', zone=2)
+得到 0
+    ZLEXCOUNT Unit.rank['', 2] [3.0 .. 3.0]
+    count(rank=(3.0, 3.0), kind='', zone=2)
+得到 None
+    ZRANGE Unit.rank['', 2] [1.0 .. 1.0] limit 1
+    get(rank=True, kind='', zone=2)
+    get('rank', True, kind='', zone=2)
+得到 []
+    ZRANGE Unit.rank['', 2] [1.0 .. 1.0] limit 10
+    range(rank=(True, True), kind='', zone=2)
+得到 0
+    ZLEXCOUNT Unit.rank['', 2] [1.0 .. 1.0]
+    count(rank=(True, True), kind='', zone=2)
+得到 ValueError: Unit 的查询：rank 的值不能是 None
+    get(rank=None, kind='', zone=2)
+    range(rank=(None, None), kind='', zone=2)
+    count(rank=(None, None), kind='', zone=2)
+    range(rank=(None, 2.5), kind='', zone=2)
+    count(rank=(None, 2.5), kind='', zone=2)
+    range(rank=(None, 2.5), kind='', zone=2, limit=0)
+    get(rank=None)
+得到 None
+    ZRANGE Unit.rank['', 2] [0.10000000149011612 .. 0.10000000149011612] limit 1
+    get(rank=np.float32(0.1), kind='', zone=2)
+    get('rank', np.float32(0.1), kind='', zone=2)
+得到 []
+    ZRANGE Unit.rank['', 2] [0.10000000149011612 .. 0.10000000149011612] limit 10
+    range(rank=(np.float32(0.1), np.float32(0.1)), kind='', zone=2)
+得到 0
+    ZLEXCOUNT Unit.rank['', 2] [0.10000000149011612 .. 0.10000000149011612]
+    count(rank=(np.float32(0.1), np.float32(0.1)), kind='', zone=2)
+得到 None
+    ZRANGE Unit.rank['', 2] [1.1805916207174113e+21 .. 1.1805916207174113e+21] limit 1
+    get(rank=2**70, kind='', zone=2)
+    get('rank', 2**70, kind='', zone=2)
+得到 []
+    ZRANGE Unit.rank['', 2] [1.1805916207174113e+21 .. 1.1805916207174113e+21] limit 10
+    range(rank=(2**70, 2**70), kind='', zone=2)
+得到 0
+    ZLEXCOUNT Unit.rank['', 2] [1.1805916207174113e+21 .. 1.1805916207174113e+21]
+    count(rank=(2**70, 2**70), kind='', zone=2)
+得到 None
+    ZRANGE Unit.rank['', 2] [-1.1805916207174113e+21 .. -1.1805916207174113e+21] limit 1
+    get(rank=-2**70, kind='', zone=2)
+    get('rank', -2**70, kind='', zone=2)
+得到 []
+    ZRANGE Unit.rank['', 2] [-1.1805916207174113e+21 .. -1.1805916207174113e+21] limit 10
+    range(rank=(-2**70, -2**70), kind='', zone=2)
+得到 0
+    ZLEXCOUNT Unit.rank['', 2] [-1.1805916207174113e+21 .. -1.1805916207174113e+21]
+    count(rank=(-2**70, -2**70), kind='', zone=2)
+得到 None
+    ZRANGE Unit.rank['', 2] [nan .. nan] limit 1
+    get(rank=nan, kind='', zone=2)
+    get('rank', nan, kind='', zone=2)
+得到 []
+    ZRANGE Unit.rank['', 2] [nan .. nan] limit 10
+    range(rank=(nan, nan), kind='', zone=2)
+得到 0
+    ZLEXCOUNT Unit.rank['', 2] [nan .. nan]
+    count(rank=(nan, nan), kind='', zone=2)
+得到 None
+    ZRANGE Unit.rank['', 2] [inf .. inf] limit 1
+    get(rank=inf, kind='', zone=2)
+    get('rank', inf, kind='', zone=2)
+得到 []
+    ZRANGE Unit.rank['', 2] [inf .. inf] limit 10
+    range(rank=(inf, inf), kind='', zone=2)
+得到 0
+    ZLEXCOUNT Unit.rank['', 2] [inf .. inf]
+    count(rank=(inf, inf), kind='', zone=2)
+得到 ValueError: could not convert string to float: '2.5.0'
+    get(rank='2.5.0', kind='', zone=2)
+    get('rank', '2.5.0', kind='', zone=2)
+    range(rank=('2.5.0', '2.5.0'), kind='', zone=2)
+    count(rank=('2.5.0', '2.5.0'), kind='', zone=2)
+    range(rank=('2.5.0', 2.5), kind='', zone=2)
+    range(rank=(2.5, '2.5.0'), kind='', zone=2)
+    count(rank=('2.5.0', 2.5), kind='', zone=2)
+    count(rank=(2.5, '2.5.0'), kind='', zone=2)
+    range(rank=('2.5.0', 2.5), kind='', zone=2, limit=0)
+得到 ValueError: Unit 的查询条件 ['kind', 'note', 'rank', 'zone'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(rank=2.5, kind='', zone=2, note=1)
+得到 ValueError: 区间的下界大于上界：下界=3.0，上界=2.5（desc=True 时也按 (下界, 上界) 传）
+    range(rank=(3.0, 2.5), kind='', zone=2)
+    count(rank=(3.0, 2.5), kind='', zone=2)
+    range(rank=(3.0, 2.5), kind='', zone=2, limit=0)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [2.5 .. 3.0] limit 10
+    HGETALL Unit 13
+    range(rank=(2.5, 3.0), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [1.0 .. 2.5] limit 10
+    HGETALL Unit 13
+    range(rank=(True, 2.5), kind='', zone=2)
+得到 ValueError: 区间的下界大于上界：下界=2.5，上界=True（desc=True 时也按 (下界, 上界) 传）
+    range(rank=(2.5, True), kind='', zone=2)
+    count(rank=(2.5, True), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [0.10000000149011612 .. 2.5] limit 10
+    HGETALL Unit 13
+    range(rank=(np.float32(0.1), 2.5), kind='', zone=2)
+得到 ValueError: 区间的下界大于上界：下界=2.5，上界=0.10000000149011612（desc=True 时也按 (下界, 上界) 传）
+    range(rank=(2.5, np.float32(0.1)), kind='', zone=2)
+    count(rank=(2.5, np.float32(0.1)), kind='', zone=2)
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=2.5（desc=True 时也按 (下界, 上界) 传）
+    range(rank=(2**70, 2.5), kind='', zone=2)
+    count(rank=(2**70, 2.5), kind='', zone=2)
+    range(rank=(2**70, 2.5), kind='', zone=2, limit=0)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [2.5 .. 1.1805916207174113e+21] limit 10
+    HGETALL Unit 13
+    range(rank=(2.5, 2**70), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [-1.1805916207174113e+21 .. 2.5] limit 10
+    HGETALL Unit 13
+    range(rank=(-2**70, 2.5), kind='', zone=2)
+得到 ValueError: 区间的下界大于上界：下界=2.5，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(rank=(2.5, -2**70), kind='', zone=2)
+    count(rank=(2.5, -2**70), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [nan .. 2.5] limit 10
+    HGETALL Unit 13
+    range(rank=(nan, 2.5), kind='', zone=2)
+得到 ValueError: 区间的下界大于上界：下界=2.5，上界=nan（desc=True 时也按 (下界, 上界) 传）
+    range(rank=(2.5, nan), kind='', zone=2)
+    count(rank=(2.5, nan), kind='', zone=2)
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=2.5（desc=True 时也按 (下界, 上界) 传）
+    range(rank=(inf, 2.5), kind='', zone=2)
+    count(rank=(inf, 2.5), kind='', zone=2)
+    range(rank=(inf, 2.5), kind='', zone=2, limit=0)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [2.5 .. inf] limit 10
+    HGETALL Unit 13
+    range(rank=(2.5, inf), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [1.5 .. 3.5) limit 10
+    HGETALL Unit 13
+    range(rank=(1.5, '(3.5'), kind='', zone=2)
+    range(rank=('[1.5', '(3.5'), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [1.5 .. 3.5] limit 10
+    HGETALL Unit 13
+    range(rank=(1.5, '[3.5'), kind='', zone=2)
+    range(rank=('[1.5', '[3.5'), kind='', zone=2)
+    range(rank=(1.5, 3.5), kind='', zone=2)
+    range(rank=(np.float32(1.5), np.float64(3.5)), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] (1.5 .. 3.5) limit 10
+    HGETALL Unit 13
+    range(rank=('(1.5', '(3.5'), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] (1.5 .. 3.5] limit 10
+    HGETALL Unit 13
+    range(rank=('(1.5', '[3.5'), kind='', zone=2)
+得到 ValueError: 区间的下界大于上界：下界=3.5，上界=1.5（desc=True 时也按 (下界, 上界) 传）
+    range(rank=(3.5, 1.5), kind='', zone=2)
+    count(rank=(3.5, 1.5), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [1.5 .. inf] limit 10
+    HGETALL Unit 13
+    range(rank=(1.5, inf), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [-inf .. 3.5] limit 10
+    HGETALL Unit 13
+    range(rank=(-inf, 3.5), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [-inf .. inf] limit 10
+    HGETALL Unit 13
+    range(rank=(-inf, inf), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [2.0 .. 3.0] limit 10
+    HGETALL Unit 13
+    range(rank=(2.0, 3.0), kind='', zone=2)
+得到 []
+    ZRANGE Unit.rank['', 2] [2.7 .. 3.3] limit 10
+    range(rank=(2.7, 3.3), kind='', zone=2)
+得到 [行 13]
+    ZRANGE Unit.rank['', 2] [2.5 .. 2.5] desc limit 2
+    HGETALL Unit 13
+    range('rank', 2.5, 2.5, 2, True, False, {'kind': '', 'zone': 2})
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['kind', 'rank', 'zone']
+    range(rank=(2.5, 2.5, 2.5), kind='', zone=2)
+得到 ValueError: Unit.rank 的分组列是 kind, zone，分组值要正好给出这些列，收到：['note']
+    range(rank=(2.5, 2.5), note=1)
+    range('rank', 2.5, 2.5, _group={'note': 1})
+    count(rank=(2.5, 2.5), note=1)
+    count('rank', 2.5, 2.5, _group={'note': 1})
+    get('rank', 2.5, _group={'note': 1})
+得到 ValueError: Unit.rank 的分组列是 kind, zone，分组值要正好给出这些列，收到：['owner', 'note']
+    range(rank=(2.5, 2.5), owner=1, note=1)
+    count(rank=(2.5, 2.5), owner=1, note=1)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['rank']
+    range(rank=None)
+得到 ValueError: Unit 的查询：kwargs 写法里分组值直接写成 字段=值，不要再给 _group
+    range('rank', 2.5, 2.5, kind='', zone=2, _group={'kind': '', 'zone': 2})
+    range(kind='', zone=2, rank=(2.5, 2.5), _group={'kind': '', 'zone': 2})
+    count('rank', 2.5, 2.5, kind='', zone=2, _group={'kind': '', 'zone': 2})
+    count(kind='', zone=2, rank=(2.5, 2.5), _group={'kind': '', 'zone': 2})
+    get('rank', 2.5, kind='', zone=2, _group={'kind': '', 'zone': 2})
+    get(kind='', zone=2, rank=2.5, _group={'kind': '', 'zone': 2})
+    range('slot', 9, 9, zone=2, _group={'zone': 2})
+    range(zone=2, slot=(9, 9), _group={'zone': 2})
+    count('slot', 9, 9, zone=2, _group={'zone': 2})
+    count(zone=2, slot=(9, 9), _group={'zone': 2})
+    get('slot', 9, zone=2, _group={'zone': 2})
+    get(zone=2, slot=9, _group={'zone': 2})
+得到 ValueError: Unit.rank 是按 kind, zone 分组的索引，查询要同时给出这些分组列的值
+    range('rank', 2.5, 2.5, {'kind': '', 'zone': 2})
+得到 ValueError: Unit 组件没有叫 2.5 的索引
+    range(2.5, 2.5, 'rank', kind='', zone=2)
+    count(2.5, 2.5, 'rank', kind='', zone=2)
+    get(2.5, 'rank', kind='', zone=2)
+得到 ValueError: Unit.rank 的分组列是 kind, zone，分组值要正好给出这些列，收到：['kind', 'zone', 'note']
+    range('rank', 2.5, 2.5, kind='', zone=2, note=1)
+    count('rank', 2.5, 2.5, kind='', zone=2, note=1)
+    get('rank', 2.5, kind='', zone=2, note=1)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [2.5 .. 3.0]
+    count(rank=(2.5, 3.0), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [1.0 .. 2.5]
+    count(rank=(True, 2.5), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [0.10000000149011612 .. 2.5]
+    count(rank=(np.float32(0.1), 2.5), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [2.5 .. 1.1805916207174113e+21]
+    count(rank=(2.5, 2**70), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [-1.1805916207174113e+21 .. 2.5]
+    count(rank=(-2**70, 2.5), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [nan .. 2.5]
+    count(rank=(nan, 2.5), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [2.5 .. inf]
+    count(rank=(2.5, inf), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [1.5 .. 3.5)
+    count(rank=(1.5, '(3.5'), kind='', zone=2)
+    count(rank=('[1.5', '(3.5'), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [1.5 .. 3.5]
+    count(rank=(1.5, '[3.5'), kind='', zone=2)
+    count(rank=('[1.5', '[3.5'), kind='', zone=2)
+    count(rank=(1.5, 3.5), kind='', zone=2)
+    count(rank=(np.float32(1.5), np.float64(3.5)), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] (1.5 .. 3.5)
+    count(rank=('(1.5', '(3.5'), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] (1.5 .. 3.5]
+    count(rank=('(1.5', '[3.5'), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [1.5 .. inf]
+    count(rank=(1.5, inf), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [-inf .. 3.5]
+    count(rank=(-inf, 3.5), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [-inf .. inf]
+    count(rank=(-inf, inf), kind='', zone=2)
+得到 1
+    ZLEXCOUNT Unit.rank['', 2] [2.0 .. 3.0]
+    count(rank=(2.0, 3.0), kind='', zone=2)
+得到 0
+    ZLEXCOUNT Unit.rank['', 2] [2.7 .. 3.3]
+    count(rank=(2.7, 3.3), kind='', zone=2)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['kind', 'rank', 'zone']
+    count(rank=(2.5, 2.5, 2.5), kind='', zone=2)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['rank']
+    count(rank=None)
+得到 ValueError: Unit 的查询条件 ['note', 'rank'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(rank=2.5, note=1)
+得到 ValueError: Unit 的查询条件 ['note', 'owner', 'rank'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(rank=2.5, owner=1, note=1)
+得到 ValueError: Unit.kind 的分组值 'zzzz' 不合法：超过列宽 2
+    get(rank=2.5, kind='zzzz', zone=2)
+    range(rank=(2.5, 2.5), kind='zzzz', zone=2)
+得到 ValueError: Unit.kind 的分组值 b'' 不合法：str 列只收 str
+    get(rank=2.5, kind=b'', zone=2)
+    range(rank=(2.5, 2.5), kind=b'', zone=2)
+得到 ValueError: Unit.kind 的分组值 5 不合法：str 列只收 str
+    get(rank=2.5, kind=5, zone=2)
+    range(rank=(2.5, 2.5), kind=5, zone=2)
+得到 ValueError: Unit.kind 的分组值 None 不合法：str 列只收 str
+    get(rank=2.5, kind=None, zone=2)
+    range(rank=(2.5, 2.5), kind=None, zone=2)
+得到 ValueError: Unit.zone 的分组值 2.5 不合法：不是整数
+    get(rank=2.5, kind='', zone=2.5)
+    range(rank=(2.5, 2.5), kind='', zone=2.5)
+    get(slot=9, zone=2.5)
+    range(slot=(9, 9), zone=2.5)
+得到 None
+    ZRANGE Unit.rank['', 1] [2.5 .. 2.5] limit 1
+    get(rank=2.5, kind='', zone=True)
+得到 []
+    ZRANGE Unit.rank['', 1] [2.5 .. 2.5] limit 10
+    range(rank=(2.5, 2.5), kind='', zone=True)
+得到 ValueError: Unit.zone 的分组值 None 不合法：整数列只收数字或数字字符串
+    get(rank=2.5, kind='', zone=None)
+    range(rank=(2.5, 2.5), kind='', zone=None)
+    get(slot=9, zone=None)
+    range(slot=(9, 9), zone=None)
+得到 ValueError: Unit.zone 的分组值 np.float32(0.1) 不合法：不是整数
+    get(rank=2.5, kind='', zone=np.float32(0.1))
+    range(rank=(2.5, 2.5), kind='', zone=np.float32(0.1))
+    get(slot=9, zone=np.float32(0.1))
+    range(slot=(9, 9), zone=np.float32(0.1))
+得到 ValueError: Unit.zone 的分组值 1180591620717411303424 不合法：超出 int16 的范围
+    get(rank=2.5, kind='', zone=2**70)
+    range(rank=(2.5, 2.5), kind='', zone=2**70)
+    get(slot=9, zone=2**70)
+    range(slot=(9, 9), zone=2**70)
+得到 ValueError: Unit.zone 的分组值 -1180591620717411303424 不合法：超出 int16 的范围
+    get(rank=2.5, kind='', zone=-2**70)
+    range(rank=(2.5, 2.5), kind='', zone=-2**70)
+    get(slot=9, zone=-2**70)
+    range(slot=(9, 9), zone=-2**70)
+得到 ValueError: Unit.zone 的分组值 nan 不合法：不是整数
+    get(rank=2.5, kind='', zone=nan)
+    range(rank=(2.5, 2.5), kind='', zone=nan)
+    get(slot=9, zone=nan)
+    range(slot=(9, 9), zone=nan)
+得到 ValueError: Unit.zone 的分组值 inf 不合法：不是整数
+    get(rank=2.5, kind='', zone=inf)
+    range(rank=(2.5, 2.5), kind='', zone=inf)
+    get(slot=9, zone=inf)
+    range(slot=(9, 9), zone=inf)
+得到 ValueError: Unit.zone 的分组值 'x' 不合法：不是数字
+    get(rank=2.5, kind='', zone='x')
+    range(rank=(2.5, 2.5), kind='', zone='x')
+    get(slot=9, zone='x')
+    range(slot=(9, 9), zone='x')
+得到 ValueError: Unit.zone 的分组值 '' 不合法：不是数字
+    get(rank=2.5, kind='', zone='')
+    range(rank=(2.5, 2.5), kind='', zone='')
+    get(slot=9, zone='')
+    range(slot=(9, 9), zone='')
+得到 行 13
+    ZRANGE Unit.score [-2.5 .. -2.5] limit 1
+    HGETALL Unit 13
+    get(score=-2.5)
+    get('score', -2.5)
+    get(score='-2.5')
+    get('score', '-2.5')
+    get(score=np.float64(-2.5))
+    get('score', np.float64(-2.5))
+    get(score=' -2.5')
+    get('score', ' -2.5')
+    get(score=b'-2.5')
+    get('score', b'-2.5')
+    get('score', -2.5, {})
+    get(index_name='score', query_value=-2.5)
+    get('score', -2.5, _group={})
+    get(score=-2.5, _group={})
+得到 ValueError: upsert只能用于unique索引，Unit组件的score不是unique索引
+    upsert(score=-2.5)
+    upsert(score='-2.5')
+    upsert(score=-2.0)
+    upsert(score=np.float64(-2.5))
+    upsert(score=True)
+    upsert(score=np.float32(0.1))
+    upsert(score=2**70)
+    upsert(score=-2**70)
+    upsert(score=nan)
+    upsert(score=inf)
+    upsert(score='x')
+    upsert(score='')
+    upsert(score=' -2.5')
+    upsert(score='-2.5.0')
+    upsert(score=b'-2.5')
+得到 [行 13, 行 19]
+    ZRANGE Unit.score [-2.5 .. -2.5] limit 10
+    HGETALL Unit 13 19
+    range(score=(-2.5, -2.5))
+    range(score=('-2.5', '-2.5'))
+    range(score=(np.float64(-2.5), np.float64(-2.5)))
+    range(score=(' -2.5', ' -2.5'))
+    range(score=(b'-2.5', b'-2.5'))
+    range(score=(-2.5, None))
+    range(score=('-2.5', -2.5))
+    range(score=(-2.5, '-2.5'))
+    range(score=(np.float64(-2.5), -2.5))
+    range(score=(-2.5, np.float64(-2.5)))
+    range(score=(' -2.5', -2.5))
+    range(score=(-2.5, ' -2.5'))
+    range(score=(b'-2.5', -2.5))
+    range(score=(-2.5, b'-2.5'))
+    range(score=(-2.5, '[-2.5'))
+    range(score=('[-2.5', '[-2.5'))
+    range('score', -2.5)
+    range('score', -2.5, -2.5)
+    range('score', -2.5, -2.5, _group=None)
+    range(index_name='score', _left=-2.5)
+    range(score=array([-2.5, -2.5]))
+    range('score', -2.5, -2.5, _group={})
+    range(score=(-2.5, -2.5), _group={})
+得到 2
+    ZLEXCOUNT Unit.score [-2.5 .. -2.5]
+    count(score=(-2.5, -2.5))
+    count(score=('-2.5', '-2.5'))
+    count(score=(np.float64(-2.5), np.float64(-2.5)))
+    count(score=(' -2.5', ' -2.5'))
+    count(score=(b'-2.5', b'-2.5'))
+    count(score=(-2.5, None))
+    count(score=('-2.5', -2.5))
+    count(score=(-2.5, '-2.5'))
+    count(score=(np.float64(-2.5), -2.5))
+    count(score=(-2.5, np.float64(-2.5)))
+    count(score=(' -2.5', -2.5))
+    count(score=(-2.5, ' -2.5'))
+    count(score=(b'-2.5', -2.5))
+    count(score=(-2.5, b'-2.5'))
+    count(score=(-2.5, '[-2.5'))
+    count(score=('[-2.5', '[-2.5'))
+    count('score', -2.5)
+    count('score', -2.5, -2.5)
+    count('score', -2.5, -2.5, _group=None)
+    count(index_name='score', _left=-2.5)
+    count(score=array([-2.5, -2.5]))
+    count('score', -2.5, -2.5, _group={})
+    count(score=(-2.5, -2.5), _group={})
+得到 None
+    ZRANGE Unit.score [-2.0 .. -2.0] limit 1
+    get(score=-2.0)
+    get('score', -2.0)
+得到 []
+    ZRANGE Unit.score [-2.0 .. -2.0] limit 10
+    range(score=(-2.0, -2.0))
+得到 0
+    ZLEXCOUNT Unit.score [-2.0 .. -2.0]
+    count(score=(-2.0, -2.0))
+得到 None
+    ZRANGE Unit.score [1.0 .. 1.0] limit 1
+    get(score=True)
+    get('score', True)
+得到 []
+    ZRANGE Unit.score [1.0 .. 1.0] limit 10
+    range(score=(True, True))
+得到 0
+    ZLEXCOUNT Unit.score [1.0 .. 1.0]
+    count(score=(True, True))
+得到 ValueError: Unit 的查询：score 的值不能是 None
+    get(score=None)
+    range(score=(None, None))
+    count(score=(None, None))
+    range(score=(None, -2.5))
+    count(score=(None, -2.5))
+    range(score=(None, -2.5), limit=0)
+得到 ValueError: Unit 的 upsert：score 的值不能是 None
+    upsert(score=None)
+得到 None
+    ZRANGE Unit.score [0.10000000149011612 .. 0.10000000149011612] limit 1
+    get(score=np.float32(0.1))
+    get('score', np.float32(0.1))
+得到 []
+    ZRANGE Unit.score [0.10000000149011612 .. 0.10000000149011612] limit 10
+    range(score=(np.float32(0.1), np.float32(0.1)))
+得到 0
+    ZLEXCOUNT Unit.score [0.10000000149011612 .. 0.10000000149011612]
+    count(score=(np.float32(0.1), np.float32(0.1)))
+得到 None
+    ZRANGE Unit.score [1.1805916207174113e+21 .. 1.1805916207174113e+21] limit 1
+    get(score=2**70)
+    get('score', 2**70)
+得到 []
+    ZRANGE Unit.score [1.1805916207174113e+21 .. 1.1805916207174113e+21] limit 10
+    range(score=(2**70, 2**70))
+得到 0
+    ZLEXCOUNT Unit.score [1.1805916207174113e+21 .. 1.1805916207174113e+21]
+    count(score=(2**70, 2**70))
+得到 None
+    ZRANGE Unit.score [-1.1805916207174113e+21 .. -1.1805916207174113e+21] limit 1
+    get(score=-2**70)
+    get('score', -2**70)
+得到 []
+    ZRANGE Unit.score [-1.1805916207174113e+21 .. -1.1805916207174113e+21] limit 10
+    range(score=(-2**70, -2**70))
+得到 0
+    ZLEXCOUNT Unit.score [-1.1805916207174113e+21 .. -1.1805916207174113e+21]
+    count(score=(-2**70, -2**70))
+得到 行 -9223372036854775808
+    ZRANGE Unit.score [nan .. nan] limit 1
+    HGETALL Unit -9223372036854775808
+    get(score=nan)
+    get('score', nan)
+得到 [行 -9223372036854775808]
+    ZRANGE Unit.score [nan .. nan] limit 10
+    HGETALL Unit -9223372036854775808
+    range(score=(nan, nan))
+得到 1
+    ZLEXCOUNT Unit.score [nan .. nan]
+    count(score=(nan, nan))
+得到 行 6
+    ZRANGE Unit.score [inf .. inf] limit 1
+    HGETALL Unit 6
+    get(score=inf)
+    get('score', inf)
+得到 [行 6, 行 10]
+    ZRANGE Unit.score [inf .. inf] limit 10
+    HGETALL Unit 6 10
+    range(score=(inf, inf))
+得到 2
+    ZLEXCOUNT Unit.score [inf .. inf]
+    count(score=(inf, inf))
+得到 ValueError: could not convert string to float: '-2.5.0'
+    get(score='-2.5.0')
+    get('score', '-2.5.0')
+    range(score=('-2.5.0', '-2.5.0'))
+    count(score=('-2.5.0', '-2.5.0'))
+    range(score=('-2.5.0', -2.5))
+    range(score=(-2.5, '-2.5.0'))
+    count(score=('-2.5.0', -2.5))
+    count(score=(-2.5, '-2.5.0'))
+    range(score=('-2.5.0', -2.5), limit=0)
+得到 ValueError: Unit 的查询条件 ['note', 'score'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(score=-2.5, note=1)
+    get(score=-2.5, note=1)
+得到 ValueError: 区间的下界大于上界：下界=-2.0，上界=-2.5（desc=True 时也按 (下界, 上界) 传）
+    range(score=(-2.0, -2.5))
+    count(score=(-2.0, -2.5))
+    range(score=(-2.0, -2.5), limit=0)
+得到 [行 13, 行 19]
+    ZRANGE Unit.score [-2.5 .. -2.0] limit 10
+    HGETALL Unit 13 19
+    range(score=(-2.5, -2.0))
+得到 ValueError: 区间的下界大于上界：下界=True，上界=-2.5（desc=True 时也按 (下界, 上界) 传）
+    range(score=(True, -2.5))
+    count(score=(True, -2.5))
+    range(score=(True, -2.5), limit=0)
+得到 [行 13, 行 19, 行 2, 行 9, 行 16, 行 20, 行 -9223372036854775808, 行 14, 行 17]
+    ZRANGE Unit.score [-2.5 .. 1.0] limit 10
+    HGETALL Unit 13 19 2 9 16 20 -9223372036854775808 14 17
+    range(score=(-2.5, True))
+得到 ValueError: 区间的下界大于上界：下界=0.10000000149011612，上界=-2.5（desc=True 时也按 (下界, 上界) 传）
+    range(score=(np.float32(0.1), -2.5))
+    count(score=(np.float32(0.1), -2.5))
+    range(score=(np.float32(0.1), -2.5), limit=0)
+得到 [行 13, 行 19, 行 2, 行 9, 行 16, 行 20, 行 -9223372036854775808]
+    ZRANGE Unit.score [-2.5 .. 0.10000000149011612] limit 10
+    HGETALL Unit 13 19 2 9 16 20 -9223372036854775808
+    range(score=(-2.5, np.float32(0.1)))
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=-2.5（desc=True 时也按 (下界, 上界) 传）
+    range(score=(2**70, -2.5))
+    count(score=(2**70, -2.5))
+    range(score=(2**70, -2.5), limit=0)
+得到 [行 13, 行 19, 行 2, 行 9, 行 16, 行 20, 行 -9223372036854775808, 行 14, 行 17, 行 4]
+    ZRANGE Unit.score [-2.5 .. 1.1805916207174113e+21] limit 10
+    HGETALL Unit 13 19 2 9 16 20 -9223372036854775808 14 17 4
+    range(score=(-2.5, 2**70))
+得到 [行 13, 行 19]
+    ZRANGE Unit.score [-1.1805916207174113e+21 .. -2.5] limit 10
+    HGETALL Unit 13 19
+    range(score=(-2**70, -2.5))
+得到 ValueError: 区间的下界大于上界：下界=-2.5，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(score=(-2.5, -2**70))
+    count(score=(-2.5, -2**70))
+得到 ValueError: 区间的下界大于上界：下界=nan，上界=-2.5（desc=True 时也按 (下界, 上界) 传）
+    range(score=(nan, -2.5))
+    count(score=(nan, -2.5))
+    range(score=(nan, -2.5), limit=0)
+得到 [行 13, 行 19, 行 2, 行 9, 行 16, 行 20, 行 -9223372036854775808]
+    ZRANGE Unit.score [-2.5 .. nan] limit 10
+    HGETALL Unit 13 19 2 9 16 20 -9223372036854775808
+    range(score=(-2.5, nan))
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=-2.5（desc=True 时也按 (下界, 上界) 传）
+    range(score=(inf, -2.5))
+    count(score=(inf, -2.5))
+    range(score=(inf, -2.5), limit=0)
+得到 [行 13, 行 19, 行 2, 行 9, 行 16, 行 20, 行 -9223372036854775808, 行 14, 行 17, 行 4]
+    ZRANGE Unit.score [-2.5 .. inf] limit 10
+    HGETALL Unit 13 19 2 9 16 20 -9223372036854775808 14 17 4
+    range(score=(-2.5, inf))
+得到 [行 13, 行 19]
+    ZRANGE Unit.score [-3.5 .. -1.5) limit 10
+    HGETALL Unit 13 19
+    range(score=(-3.5, '(-1.5'))
+    range(score=('[-3.5', '(-1.5'))
+得到 [行 13, 行 19]
+    ZRANGE Unit.score [-3.5 .. -1.5] limit 10
+    HGETALL Unit 13 19
+    range(score=(-3.5, '[-1.5'))
+    range(score=('[-3.5', '[-1.5'))
+    range(score=(-3.5, -1.5))
+    range(score=(np.float32(-3.5), np.float64(-1.5)))
+得到 [行 13, 行 19]
+    ZRANGE Unit.score (-3.5 .. -1.5) limit 10
+    HGETALL Unit 13 19
+    range(score=('(-3.5', '(-1.5'))
+得到 [行 13, 行 19]
+    ZRANGE Unit.score (-3.5 .. -1.5] limit 10
+    HGETALL Unit 13 19
+    range(score=('(-3.5', '[-1.5'))
+得到 ValueError: 区间的下界大于上界：下界=-1.5，上界=-3.5（desc=True 时也按 (下界, 上界) 传）
+    range(score=(-1.5, -3.5))
+    count(score=(-1.5, -3.5))
+得到 [行 13, 行 19, 行 2, 行 9, 行 16, 行 20, 行 -9223372036854775808, 行 14, 行 17, 行 4]
+    ZRANGE Unit.score [-3.5 .. inf] limit 10
+    HGETALL Unit 13 19 2 9 16 20 -9223372036854775808 14 17 4
+    range(score=(-3.5, inf))
+得到 [行 13, 行 19]
+    ZRANGE Unit.score [-inf .. -1.5] limit 10
+    HGETALL Unit 13 19
+    range(score=(-inf, -1.5))
+得到 [行 13, 行 19, 行 2, 行 9, 行 16, 行 20, 行 -9223372036854775808, 行 14, 行 17, 行 4]
+    ZRANGE Unit.score [-inf .. inf] limit 10
+    HGETALL Unit 13 19 2 9 16 20 -9223372036854775808 14 17 4
+    range(score=(-inf, inf))
+得到 [行 13, 行 19]
+    ZRANGE Unit.score [-3.0 .. -2.0] limit 10
+    HGETALL Unit 13 19
+    range(score=(-3.0, -2.0))
+得到 []
+    ZRANGE Unit.score [-2.299999952316284 .. -1.7000000476837158] limit 10
+    range(score=(-2.3, -1.7))
+得到 [行 19, 行 13]
+    ZRANGE Unit.score [-2.5 .. -2.5] desc limit 2
+    HGETALL Unit 19 13
+    range('score', -2.5, -2.5, 2, True, False, None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['score']
+    range(score=(-2.5, -2.5, -2.5))
+    range(score=None)
+得到 ValueError: Unit.score 不是复合索引，不能给分组值
+    range(score=(-2.5, -2.5), note=1)
+    range(score=(-2.5, -2.5), owner=1, note=1)
+    range('score', -2.5, -2.5, _group={'note': 1})
+    range('score', -2.5, -2.5, note=1)
+    count(score=(-2.5, -2.5), note=1)
+    count(score=(-2.5, -2.5), owner=1, note=1)
+    count('score', -2.5, -2.5, _group={'note': 1})
+    count('score', -2.5, -2.5, note=1)
+    get('score', -2.5, _group={'note': 1})
+    get('score', -2.5, note=1)
+得到 ValueError: Unit 组件没有叫 -2.5 的索引
+    range(-2.5, -2.5, 'score')
+    count(-2.5, -2.5, 'score')
+    get(-2.5, 'score')
+得到 2
+    ZLEXCOUNT Unit.score [-2.5 .. -2.0]
+    count(score=(-2.5, -2.0))
+得到 9
+    ZLEXCOUNT Unit.score [-2.5 .. 1.0]
+    count(score=(-2.5, True))
+得到 7
+    ZLEXCOUNT Unit.score [-2.5 .. 0.10000000149011612]
+    count(score=(-2.5, np.float32(0.1)))
+得到 10
+    ZLEXCOUNT Unit.score [-2.5 .. 1.1805916207174113e+21]
+    count(score=(-2.5, 2**70))
+得到 2
+    ZLEXCOUNT Unit.score [-1.1805916207174113e+21 .. -2.5]
+    count(score=(-2**70, -2.5))
+得到 7
+    ZLEXCOUNT Unit.score [-2.5 .. nan]
+    count(score=(-2.5, nan))
+得到 12
+    ZLEXCOUNT Unit.score [-2.5 .. inf]
+    count(score=(-2.5, inf))
+得到 2
+    ZLEXCOUNT Unit.score [-3.5 .. -1.5)
+    count(score=(-3.5, '(-1.5'))
+    count(score=('[-3.5', '(-1.5'))
+得到 2
+    ZLEXCOUNT Unit.score [-3.5 .. -1.5]
+    count(score=(-3.5, '[-1.5'))
+    count(score=('[-3.5', '[-1.5'))
+    count(score=(-3.5, -1.5))
+    count(score=(np.float32(-3.5), np.float64(-1.5)))
+得到 2
+    ZLEXCOUNT Unit.score (-3.5 .. -1.5)
+    count(score=('(-3.5', '(-1.5'))
+得到 2
+    ZLEXCOUNT Unit.score (-3.5 .. -1.5]
+    count(score=('(-3.5', '[-1.5'))
+得到 12
+    ZLEXCOUNT Unit.score [-3.5 .. inf]
+    count(score=(-3.5, inf))
+得到 2
+    ZLEXCOUNT Unit.score [-inf .. -1.5]
+    count(score=(-inf, -1.5))
+得到 12
+    ZLEXCOUNT Unit.score [-inf .. inf]
+    count(score=(-inf, inf))
+得到 2
+    ZLEXCOUNT Unit.score [-3.0 .. -2.0]
+    count(score=(-3.0, -2.0))
+得到 0
+    ZLEXCOUNT Unit.score [-2.299999952316284 .. -1.7000000476837158]
+    count(score=(-2.3, -1.7))
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['score']
+    count(score=(-2.5, -2.5, -2.5))
+    count(score=None)
+得到 ValueError: Unit 的查询条件 ['note', 'owner', 'score'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(score=-2.5, owner=1, note=1)
+得到 行 13
+    ZRANGE Unit.slot[2] [9 .. 9] limit 1
+    HGETALL Unit 13
+    get(slot=9, zone=2)
+    get('slot', 9, zone=2)
+    upsert(slot=9, zone=2)
+    get(slot='9', zone=2)
+    get('slot', '9', zone=2)
+    upsert(slot='9', zone=2)
+    get(slot=9.0, zone=2)
+    get('slot', 9.0, zone=2)
+    upsert(slot=9.0, zone=2)
+    get(slot=np.float64(9.0), zone=2)
+    get('slot', np.float64(9.0), zone=2)
+    upsert(slot=np.float64(9.0), zone=2)
+    get(slot=' 9', zone=2)
+    get('slot', ' 9', zone=2)
+    upsert(slot=' 9', zone=2)
+    get(slot='9.0', zone=2)
+    get('slot', '9.0', zone=2)
+    upsert(slot='9.0', zone=2)
+    get(slot=b'9', zone=2)
+    get('slot', b'9', zone=2)
+    upsert(slot=b'9', zone=2)
+    get(slot=np.int64(9), zone=2)
+    get('slot', np.int64(9), zone=2)
+    upsert(slot=np.int64(9), zone=2)
+    get(zone=2, slot=9)
+    get('slot', 9, {'zone': 2})
+    get(index_name='slot', query_value=9, zone=2)
+    get(slot=9, zone='2')
+    get(slot=9, zone=2.0)
+    get(slot=9, zone=np.float64(2.0))
+    get(slot=9, zone=' 2')
+    get(slot=9, zone='2.0')
+    get(slot=9, zone=b'2')
+    get(slot=9, zone=np.int64(2))
+得到 [行 13]
+    ZRANGE Unit.slot[2] [9 .. 9] limit 10
+    HGETALL Unit 13
+    range(slot=(9, 9), zone=2)
+    range(slot=('9', '9'), zone=2)
+    range(slot=(9.0, 9.0), zone=2)
+    range(slot=(np.float64(9.0), np.float64(9.0)), zone=2)
+    range(slot=(' 9', ' 9'), zone=2)
+    range(slot=('9.0', '9.0'), zone=2)
+    range(slot=(b'9', b'9'), zone=2)
+    range(slot=(np.int64(9), np.int64(9)), zone=2)
+    range(slot=(9, None), zone=2)
+    range(slot=('9', 9), zone=2)
+    range(slot=(9, '9'), zone=2)
+    range(slot=(9.0, 9), zone=2)
+    range(slot=(9, 9.0), zone=2)
+    range(slot=(9, 9.5), zone=2)
+    range(slot=(np.float64(9.0), 9), zone=2)
+    range(slot=(9, np.float64(9.0)), zone=2)
+    range(slot=(' 9', 9), zone=2)
+    range(slot=(9, ' 9'), zone=2)
+    range(slot=('9.0', 9), zone=2)
+    range(slot=(9, '9.0'), zone=2)
+    range(slot=(b'9', 9), zone=2)
+    range(slot=(9, b'9'), zone=2)
+    range(slot=(np.int64(9), 9), zone=2)
+    range(slot=(9, np.int64(9)), zone=2)
+    range(slot=(9, '[9'), zone=2)
+    range(slot=('[9', '[9'), zone=2)
+    range(slot=('(8', '(10'), zone=2)
+    range(slot=(8.5, 9.5), zone=2)
+    range('slot', 9, zone=2)
+    range('slot', 9, 9, zone=2)
+    range('slot', 9, 9, _group={'zone': 2})
+    range(index_name='slot', _left=9, zone=2)
+    range(slot=array([9, 9]), zone=2)
+    range(slot=(9, 9), zone='2')
+    range(slot=(9, 9), zone=2.0)
+    range(slot=(9, 9), zone=np.float64(2.0))
+    range(slot=(9, 9), zone=' 2')
+    range(slot=(9, 9), zone='2.0')
+    range(slot=(9, 9), zone=b'2')
+    range(slot=(9, 9), zone=np.int64(2))
+得到 1
+    ZLEXCOUNT Unit.slot[2] [9 .. 9]
+    count(slot=(9, 9), zone=2)
+    count(slot=('9', '9'), zone=2)
+    count(slot=(9.0, 9.0), zone=2)
+    count(slot=(np.float64(9.0), np.float64(9.0)), zone=2)
+    count(slot=(' 9', ' 9'), zone=2)
+    count(slot=('9.0', '9.0'), zone=2)
+    count(slot=(b'9', b'9'), zone=2)
+    count(slot=(np.int64(9), np.int64(9)), zone=2)
+    count(slot=(9, None), zone=2)
+    count(slot=('9', 9), zone=2)
+    count(slot=(9, '9'), zone=2)
+    count(slot=(9.0, 9), zone=2)
+    count(slot=(9, 9.0), zone=2)
+    count(slot=(9, 9.5), zone=2)
+    count(slot=(np.float64(9.0), 9), zone=2)
+    count(slot=(9, np.float64(9.0)), zone=2)
+    count(slot=(' 9', 9), zone=2)
+    count(slot=(9, ' 9'), zone=2)
+    count(slot=('9.0', 9), zone=2)
+    count(slot=(9, '9.0'), zone=2)
+    count(slot=(b'9', 9), zone=2)
+    count(slot=(9, b'9'), zone=2)
+    count(slot=(np.int64(9), 9), zone=2)
+    count(slot=(9, np.int64(9)), zone=2)
+    count(slot=(9, '[9'), zone=2)
+    count(slot=('[9', '[9'), zone=2)
+    count(slot=('(8', '(10'), zone=2)
+    count(slot=(8.5, 9.5), zone=2)
+    count('slot', 9, zone=2)
+    count('slot', 9, 9, zone=2)
+    count('slot', 9, 9, _group={'zone': 2})
+    count(index_name='slot', _left=9, zone=2)
+    count(slot=array([9, 9]), zone=2)
+得到 ValueError: upsert 的锚定值放不进 Unit.slot 列：9.5。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(slot=9.5, zone=2)
+得到 None
+    ZRANGE Unit.slot[2] [1 .. 1] limit 1
+    get(slot=True, zone=2)
+    get('slot', True, zone=2)
+得到 {'_version': 0, 'code': b'', 'grade': 0, 'id': 1000001, 'key': 0, 'kind': '', 'name': '', 'note': 0, 'owner': 0, 'rank': 0.0, 'score': 0.0, 'slot': 1, 'zone': 2}
+    ZRANGE Unit.slot[2] [1 .. 1] limit 1
+    upsert(slot=True, zone=2)
+得到 []
+    ZRANGE Unit.slot[2] [1 .. 1] limit 10
+    range(slot=(True, True), zone=2)
+得到 0
+    ZLEXCOUNT Unit.slot[2] [1 .. 1]
+    count(slot=(True, True), zone=2)
+得到 ValueError: Unit 的查询：slot 的值不能是 None
+    get(slot=None, zone=2)
+    range(slot=(None, None), zone=2)
+    count(slot=(None, None), zone=2)
+    range(slot=(None, 9), zone=2)
+    count(slot=(None, 9), zone=2)
+    range(slot=(None, 9), zone=2, limit=0)
+    get(slot=None)
+得到 ValueError: Unit 的 upsert：slot 的值不能是 None
+    upsert(slot=None, zone=2)
+得到 ValueError: upsert 的锚定值放不进 Unit.slot 列：np.float32(0.1)。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(slot=np.float32(0.1), zone=2)
+得到 ValueError: upsert 的锚定值放不进 Unit.slot 列：1180591620717411303424。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(slot=2**70, zone=2)
+得到 ValueError: upsert 的锚定值放不进 Unit.slot 列：-1180591620717411303424。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(slot=-2**70, zone=2)
+得到 ValueError: upsert 的锚定值放不进 Unit.slot 列：inf。新行存进去就不是它了，之后拿这个值查不到这一行
+    upsert(slot=inf, zone=2)
+得到 ValueError: Unit 的查询条件 ['note', 'slot', 'zone'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(slot=9, zone=2, note=1)
+得到 ValueError: 区间的下界大于上界：下界=9.5，上界=9（desc=True 时也按 (下界, 上界) 传）
+    range(slot=(9.5, 9), zone=2)
+    count(slot=(9.5, 9), zone=2)
+    range(slot=(9.5, 9), zone=2, limit=0)
+得到 [行 20, 行 13]
+    ZRANGE Unit.slot[2] [1 .. 9] limit 10
+    HGETALL Unit 20 13
+    range(slot=(True, 9), zone=2)
+    range(slot=(np.float32(0.1), 9), zone=2)
+得到 ValueError: 区间的下界大于上界：下界=9，上界=True（desc=True 时也按 (下界, 上界) 传）
+    range(slot=(9, True), zone=2)
+    count(slot=(9, True), zone=2)
+得到 ValueError: 区间的下界大于上界：下界=9，上界=0.10000000149011612（desc=True 时也按 (下界, 上界) 传）
+    range(slot=(9, np.float32(0.1)), zone=2)
+    count(slot=(9, np.float32(0.1)), zone=2)
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=9（desc=True 时也按 (下界, 上界) 传）
+    range(slot=(2**70, 9), zone=2)
+    count(slot=(2**70, 9), zone=2)
+    range(slot=(2**70, 9), zone=2, limit=0)
+得到 [行 13, 行 10]
+    ZRANGE Unit.slot[2] [9 .. 255] limit 10
+    HGETALL Unit 13 10
+    range(slot=(9, 2**70), zone=2)
+    range(slot=(9, inf), zone=2)
+得到 [行 4, 行 20, 行 13]
+    ZRANGE Unit.slot[2] [0 .. 9] limit 10
+    HGETALL Unit 4 20 13
+    range(slot=(-2**70, 9), zone=2)
+得到 ValueError: 区间的下界大于上界：下界=9，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(slot=(9, -2**70), zone=2)
+    count(slot=(9, -2**70), zone=2)
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=9（desc=True 时也按 (下界, 上界) 传）
+    range(slot=(inf, 9), zone=2)
+    count(slot=(inf, 9), zone=2)
+    range(slot=(inf, 9), zone=2, limit=0)
+得到 [行 13]
+    ZRANGE Unit.slot[2] [8 .. 9] limit 10
+    HGETALL Unit 13
+    range(slot=(8, '(10'), zone=2)
+    range(slot=('[8', '(10'), zone=2)
+得到 [行 13]
+    ZRANGE Unit.slot[2] [8 .. 10] limit 10
+    HGETALL Unit 13
+    range(slot=(8, '[10'), zone=2)
+    range(slot=('[8', '[10'), zone=2)
+    range(slot=(8, 10), zone=2)
+    range(slot=(np.float32(8.0), np.float64(10.0)), zone=2)
+得到 [行 13]
+    ZRANGE Unit.slot[2] [9 .. 10] limit 10
+    HGETALL Unit 13
+    range(slot=('(8', '[10'), zone=2)
+得到 ValueError: 区间的下界大于上界：下界=10，上界=8（desc=True 时也按 (下界, 上界) 传）
+    range(slot=(10, 8), zone=2)
+    count(slot=(10, 8), zone=2)
+得到 [行 13, 行 10]
+    ZRANGE Unit.slot[2] [8 .. 255] limit 10
+    HGETALL Unit 13 10
+    range(slot=(8, inf), zone=2)
+得到 [行 4, 行 20, 行 13]
+    ZRANGE Unit.slot[2] [0 .. 10] limit 10
+    HGETALL Unit 4 20 13
+    range(slot=(-inf, 10), zone=2)
+得到 [行 4, 行 20, 行 13, 行 10]
+    ZRANGE Unit.slot[2] [0 .. 255] limit 10
+    HGETALL Unit 4 20 13 10
+    range(slot=(-inf, inf), zone=2)
+得到 [行 13]
+    ZRANGE Unit.slot[2] [9 .. 9] desc limit 2
+    HGETALL Unit 13
+    range('slot', 9, 9, 2, True, False, {'zone': 2})
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['slot', 'zone']
+    range(slot=(9, 9, 9), zone=2)
+得到 ValueError: Unit.slot 的分组列是 zone，分组值要正好给出这些列，收到：['note']
+    range(slot=(9, 9), note=1)
+    range('slot', 9, 9, _group={'note': 1})
+    count(slot=(9, 9), note=1)
+    count('slot', 9, 9, _group={'note': 1})
+    get('slot', 9, _group={'note': 1})
+得到 ValueError: Unit.slot 的分组列是 zone，分组值要正好给出这些列，收到：['owner', 'note']
+    range(slot=(9, 9), owner=1, note=1)
+    count(slot=(9, 9), owner=1, note=1)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['slot']
+    range(slot=None)
+得到 ValueError: Unit.slot 是按 zone 分组的索引，查询要同时给出这些分组列的值
+    range('slot', 9, 9, {'zone': 2})
+得到 ValueError: Unit 组件没有叫 9 的索引
+    range(9, 9, 'slot', zone=2)
+    count(9, 9, 'slot', zone=2)
+    get(9, 'slot', zone=2)
+得到 ValueError: Unit.slot 的分组列是 zone，分组值要正好给出这些列，收到：['zone', 'note']
+    range('slot', 9, 9, zone=2, note=1)
+    count('slot', 9, 9, zone=2, note=1)
+    get('slot', 9, zone=2, note=1)
+得到 2
+    ZLEXCOUNT Unit.slot[2] [1 .. 9]
+    count(slot=(True, 9), zone=2)
+    count(slot=(np.float32(0.1), 9), zone=2)
+得到 2
+    ZLEXCOUNT Unit.slot[2] [9 .. 255]
+    count(slot=(9, 2**70), zone=2)
+    count(slot=(9, inf), zone=2)
+得到 3
+    ZLEXCOUNT Unit.slot[2] [0 .. 9]
+    count(slot=(-2**70, 9), zone=2)
+得到 1
+    ZLEXCOUNT Unit.slot[2] [8 .. 9]
+    count(slot=(8, '(10'), zone=2)
+    count(slot=('[8', '(10'), zone=2)
+得到 1
+    ZLEXCOUNT Unit.slot[2] [8 .. 10]
+    count(slot=(8, '[10'), zone=2)
+    count(slot=('[8', '[10'), zone=2)
+    count(slot=(8, 10), zone=2)
+    count(slot=(np.float32(8.0), np.float64(10.0)), zone=2)
+得到 1
+    ZLEXCOUNT Unit.slot[2] [9 .. 10]
+    count(slot=('(8', '[10'), zone=2)
+得到 2
+    ZLEXCOUNT Unit.slot[2] [8 .. 255]
+    count(slot=(8, inf), zone=2)
+得到 3
+    ZLEXCOUNT Unit.slot[2] [0 .. 10]
+    count(slot=(-inf, 10), zone=2)
+得到 4
+    ZLEXCOUNT Unit.slot[2] [0 .. 255]
+    count(slot=(-inf, inf), zone=2)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['slot', 'zone']
+    count(slot=(9, 9, 9), zone=2)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['slot']
+    count(slot=None)
+得到 ValueError: Unit 的查询条件 ['note', 'slot'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(slot=9, note=1)
+得到 ValueError: Unit 的查询条件 ['note', 'owner', 'slot'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(slot=9, owner=1, note=1)
+得到 None
+    ZRANGE Unit.slot[1] [9 .. 9] limit 1
+    get(slot=9, zone=True)
+得到 []
+    ZRANGE Unit.slot[1] [9 .. 9] limit 10
+    range(slot=(9, 9), zone=True)
+得到 [行 -9223372036854775808]
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit 1
+    HGETALL Unit -9223372036854775808
+    range(id=(-inf, inf), limit=1)
+    range(id=(-inf, inf), limit=np.int8(1))
+得到 [行 -9223372036854775808, 行 2]
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit 2
+    HGETALL Unit -9223372036854775808 2
+    range(id=(-inf, inf), limit=2)
+    range(id=(-inf, inf), limit=np.int64(2))
+得到 [行 -9223372036854775808, 行 2, 行 4, 行 6, 行 9, 行 10, 行 13, 行 14, 行 16, 行 17, 行 19, 行 20]
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    range(id=(-inf, inf), limit=-1)
+    range(id=(-inf, inf), limit=2**63)
+    range(id=(-inf, inf), limit=-9223372036854775809)
+    range(id=(-inf, inf), limit=2**70)
+得到 [行 -9223372036854775808, 行 2, 行 4, 行 6, 行 9, 行 10, 行 13, 行 14, 行 16, 行 17, 行 19, 行 20]
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -7
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    range(id=(-inf, inf), limit=-7)
+得到 [行 -9223372036854775808, 行 2, 行 4, 行 6, 行 9, 行 10, 行 13, 行 14, 行 16, 行 17, 行 19, 行 20]
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit 9223372036854775807
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    range(id=(-inf, inf), limit=9223372036854775807)
+得到 [行 -9223372036854775808, 行 2, 行 4, 行 6, 行 9, 行 10, 行 13, 行 14, 行 16, 行 17, 行 19, 行 20]
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit 9223372036854775806
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    range(id=(-inf, inf), limit=9223372036854775806)
+得到 [行 -9223372036854775808, 行 2, 行 4]
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit 3
+    HGETALL Unit -9223372036854775808 2 4
+    range(id=(-inf, inf), limit=np.uint64(3))
+    range(id=(-inf, inf), limit=3, desc=False)
+    range(id=(-inf, inf), limit=3, desc=0)
+    range(id=(-inf, inf), limit=3, desc=None)
+    range(id=(-inf, inf), limit=3, desc='')
+    range(id=(-inf, inf), limit=3, desc=np.False_)
+    range(id=(-inf, inf), limit=3, desc=0.0)
+得到 TypeError: range 的 limit 必须是整数，收到：True
+    range(id=(-inf, inf), limit=True)
+得到 TypeError: range 的 limit 必须是整数，收到：False
+    range(id=(-inf, inf), limit=False)
+得到 TypeError: range 的 limit 必须是整数，收到：np.True_
+    range(id=(-inf, inf), limit=np.True_)
+得到 TypeError: range 的 limit 必须是整数，收到：1.0
+    range(id=(-inf, inf), limit=1.0)
+得到 TypeError: range 的 limit 必须是整数，收到：np.float64(1.0)
+    range(id=(-inf, inf), limit=np.float64(1.0))
+得到 TypeError: range 的 limit 必须是整数，收到：None
+    range(id=(-inf, inf), limit=None)
+得到 TypeError: range 的 limit 必须是整数，收到：'3'
+    range(id=(-inf, inf), limit='3')
+得到 TypeError: range 的 limit 必须是整数，收到：(1,)
+    range(id=(-inf, inf), limit=(1))
+得到 [行 20, 行 19, 行 17]
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] desc limit 3
+    HGETALL Unit 20 19 17
+    range(id=(-inf, inf), limit=3, desc=True)
+    range(id=(-inf, inf), limit=3, desc=1)
+    range(id=(-inf, inf), limit=3, desc=2)
+    range(id=(-inf, inf), limit=3, desc='x')
+    range(id=(-inf, inf), limit=3, desc=np.True_)
+得到 [行 2, 行 4]
+    ZRANGE Unit.id [1 .. 9] limit 2
+    HGETALL Unit 2 4
+    range('id', 1, 9, 2)
+得到 [行 9, 行 6]
+    ZRANGE Unit.id [1 .. 9] desc limit 2
+    HGETALL Unit 9 6
+    range('id', 1, 9, 2, True)
+    range('id', 1, 9, 2, True, False)
+    range('id', 1, 9, 2, True, False, None)
+得到 TypeError: get_by_id() takes exactly one argument (0 given)
+    get_by_id()
+得到 TypeError: get_by_id() takes exactly one argument (2 given)
+    get_by_id(13, 1)
+得到 TypeError: get_by_id() got an unexpected keyword argument 'id'
+    get_by_id(id=13)
+
+======== Entry ========
+行 9：{'_version': 2147483647, 'id': 9, 'note': 2, 'owner': 0, 'seq': 0, 'uid': -10}
+行 3：{'_version': 2147483647, 'id': 3, 'note': 0, 'owner': 2, 'seq': -3, 'uid': 56}
+行 8：{'_version': 2147483647, 'id': 8, 'note': 2, 'owner': 3, 'seq': 0, 'uid': 57}
+行 9223372036854775807：{'_version': 2147483647, 'id': 9223372036854775807, 'note': 2, 'owner': 1, 'seq': 1, 'uid': 27}
+行 10：{'_version': 2147483647, 'id': 10, 'note': 0, 'owner': 0, 'seq': 2, 'uid': 28}
+行 12：{'_version': 2147483647, 'id': 12, 'note': 0, 'owner': 1, 'seq': 2, 'uid': 8}
+行 14：{'_version': 2147483647, 'id': 14, 'note': 1, 'owner': 0, 'seq': 3, 'uid': -3}
+行 6：{'_version': 2147483647, 'id': 6, 'note': 2, 'owner': 1, 'seq': 3, 'uid': 2}
+行 2：{'_version': 2147483647, 'id': 2, 'note': 2, 'owner': 3, 'seq': 2, 'uid': 16}
+行 -9223372036854775808：{'_version': 2147483647, 'id': -9223372036854775808, 'note': 2, 'owner': 2, 'seq': 2, 'uid': -15}
+行 -3：{'_version': 2147483647, 'id': -3, 'note': 1, 'owner': 2, 'seq': 3, 'uid': 17}
+行 1：{'_version': 2147483647, 'id': 1, 'note': 2, 'owner': 0, 'seq': 4, 'uid': 43}
+得到 行 9
+    ZRANGE Entry.seq[0] [0 .. 0] limit 1
+    HGETALL Entry 9
+    get(seq=0, owner=0)
+    get('seq', 0, owner=0)
+    get(seq='0', owner=0)
+    get('seq', '0', owner=0)
+    get(seq=0.0, owner=0)
+    get('seq', 0.0, owner=0)
+    get(seq=np.float64(0.0), owner=0)
+    get('seq', np.float64(0.0), owner=0)
+    get(seq=' 0', owner=0)
+    get('seq', ' 0', owner=0)
+    get(seq='0.0', owner=0)
+    get('seq', '0.0', owner=0)
+    get(seq=b'0', owner=0)
+    get('seq', b'0', owner=0)
+    get(seq=np.int64(0), owner=0)
+    get('seq', np.int64(0), owner=0)
+    get(owner=0, seq=0)
+    get('seq', 0, {'owner': 0})
+    get(index_name='seq', query_value=0, owner=0)
+    get(seq=0, owner='0')
+    get(seq=0, owner=0.0)
+    get(seq=0, owner=np.float64(0.0))
+    get(seq=0, owner=' 0')
+    get(seq=0, owner='0.0')
+    get(seq=0, owner=b'0')
+    get(seq=0, owner=np.int64(0))
+得到 ValueError: Entry 的查询条件 ['owner', 'seq'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(seq=0, owner=0)
+    upsert(seq='0', owner=0)
+    upsert(seq=0.0, owner=0)
+    upsert(seq=0.5, owner=0)
+    upsert(seq=np.float64(0.0), owner=0)
+    upsert(seq=True, owner=0)
+    upsert(seq=None, owner=0)
+    upsert(seq=np.float32(0.1), owner=0)
+    upsert(seq=2**70, owner=0)
+    upsert(seq=-2**70, owner=0)
+    upsert(seq=nan, owner=0)
+    upsert(seq=inf, owner=0)
+    upsert(seq='x', owner=0)
+    upsert(seq='', owner=0)
+    upsert(seq=' 0', owner=0)
+    upsert(seq='0.0', owner=0)
+    upsert(seq=b'0', owner=0)
+    upsert(seq=np.int64(0), owner=0)
+得到 [行 9]
+    ZRANGE Entry.seq[0] [0 .. 0] limit 10
+    HGETALL Entry 9
+    range(seq=(0, 0), owner=0)
+    range(seq=('0', '0'), owner=0)
+    range(seq=(0.0, 0.0), owner=0)
+    range(seq=(np.float64(0.0), np.float64(0.0)), owner=0)
+    range(seq=(' 0', ' 0'), owner=0)
+    range(seq=('0.0', '0.0'), owner=0)
+    range(seq=(b'0', b'0'), owner=0)
+    range(seq=(np.int64(0), np.int64(0)), owner=0)
+    range(seq=(0, None), owner=0)
+    range(seq=('0', 0), owner=0)
+    range(seq=(0, '0'), owner=0)
+    range(seq=(0.0, 0), owner=0)
+    range(seq=(0, 0.0), owner=0)
+    range(seq=(0, 0.5), owner=0)
+    range(seq=(np.float64(0.0), 0), owner=0)
+    range(seq=(0, np.float64(0.0)), owner=0)
+    range(seq=(0, np.float32(0.1)), owner=0)
+    range(seq=(' 0', 0), owner=0)
+    range(seq=(0, ' 0'), owner=0)
+    range(seq=('0.0', 0), owner=0)
+    range(seq=(0, '0.0'), owner=0)
+    range(seq=(b'0', 0), owner=0)
+    range(seq=(0, b'0'), owner=0)
+    range(seq=(np.int64(0), 0), owner=0)
+    range(seq=(0, np.int64(0)), owner=0)
+    range(seq=(0, '[0'), owner=0)
+    range(seq=('[0', '[0'), owner=0)
+    range(seq=('(-1', '(1'), owner=0)
+    range(seq=(-0.5, 0.5), owner=0)
+    range('seq', 0, owner=0)
+    range('seq', 0, 0, owner=0)
+    range('seq', 0, 0, _group={'owner': 0})
+    range(index_name='seq', _left=0, owner=0)
+    range(seq=array([0, 0]), owner=0)
+    range(seq=(0, 0), owner='0')
+    range(seq=(0, 0), owner=0.0)
+    range(seq=(0, 0), owner=np.float64(0.0))
+    range(seq=(0, 0), owner=' 0')
+    range(seq=(0, 0), owner='0.0')
+    range(seq=(0, 0), owner=b'0')
+    range(seq=(0, 0), owner=np.int64(0))
+得到 1
+    ZLEXCOUNT Entry.seq[0] [0 .. 0]
+    count(seq=(0, 0), owner=0)
+    count(seq=('0', '0'), owner=0)
+    count(seq=(0.0, 0.0), owner=0)
+    count(seq=(np.float64(0.0), np.float64(0.0)), owner=0)
+    count(seq=(' 0', ' 0'), owner=0)
+    count(seq=('0.0', '0.0'), owner=0)
+    count(seq=(b'0', b'0'), owner=0)
+    count(seq=(np.int64(0), np.int64(0)), owner=0)
+    count(seq=(0, None), owner=0)
+    count(seq=('0', 0), owner=0)
+    count(seq=(0, '0'), owner=0)
+    count(seq=(0.0, 0), owner=0)
+    count(seq=(0, 0.0), owner=0)
+    count(seq=(0, 0.5), owner=0)
+    count(seq=(np.float64(0.0), 0), owner=0)
+    count(seq=(0, np.float64(0.0)), owner=0)
+    count(seq=(0, np.float32(0.1)), owner=0)
+    count(seq=(' 0', 0), owner=0)
+    count(seq=(0, ' 0'), owner=0)
+    count(seq=('0.0', 0), owner=0)
+    count(seq=(0, '0.0'), owner=0)
+    count(seq=(b'0', 0), owner=0)
+    count(seq=(0, b'0'), owner=0)
+    count(seq=(np.int64(0), 0), owner=0)
+    count(seq=(0, np.int64(0)), owner=0)
+    count(seq=(0, '[0'), owner=0)
+    count(seq=('[0', '[0'), owner=0)
+    count(seq=('(-1', '(1'), owner=0)
+    count(seq=(-0.5, 0.5), owner=0)
+    count('seq', 0, owner=0)
+    count('seq', 0, 0, owner=0)
+    count('seq', 0, 0, _group={'owner': 0})
+    count(index_name='seq', _left=0, owner=0)
+    count(seq=array([0, 0]), owner=0)
+得到 None
+    列里放不下的值，发什么命令不管
+    get(seq=0.5, owner=0)
+    get('seq', 0.5, owner=0)
+    get(seq=np.float32(0.1), owner=0)
+    get('seq', np.float32(0.1), owner=0)
+    get(seq=2**70, owner=0)
+    get('seq', 2**70, owner=0)
+    get(seq=-2**70, owner=0)
+    get('seq', -2**70, owner=0)
+    get(seq=inf, owner=0)
+    get('seq', inf, owner=0)
+得到 []
+    列里放不下的值，发什么命令不管
+    range(seq=(0.5, 0.5), owner=0)
+    range(seq=(np.float32(0.1), np.float32(0.1)), owner=0)
+    range(seq=(2**70, 2**70), owner=0)
+    range(seq=(-2**70, -2**70), owner=0)
+    range(seq=(inf, inf), owner=0)
+得到 0
+    列里放不下的值，发什么命令不管
+    count(seq=(0.5, 0.5), owner=0)
+    count(seq=(np.float32(0.1), np.float32(0.1)), owner=0)
+    count(seq=(2**70, 2**70), owner=0)
+    count(seq=(-2**70, -2**70), owner=0)
+    count(seq=(inf, inf), owner=0)
+得到 None
+    ZRANGE Entry.seq[0] [1 .. 1] limit 1
+    get(seq=True, owner=0)
+    get('seq', True, owner=0)
+得到 []
+    ZRANGE Entry.seq[0] [1 .. 1] limit 10
+    range(seq=(True, True), owner=0)
+得到 0
+    ZLEXCOUNT Entry.seq[0] [1 .. 1]
+    count(seq=(True, True), owner=0)
+得到 ValueError: Entry 的查询：seq 的值不能是 None
+    get(seq=None, owner=0)
+    range(seq=(None, None), owner=0)
+    count(seq=(None, None), owner=0)
+    range(seq=(None, 0), owner=0)
+    count(seq=(None, 0), owner=0)
+    range(seq=(None, 0), owner=0, limit=0)
+    get(seq=None)
+得到 ValueError: Entry 的 get：位置参数写法要同时给出 index_name 和 query_value，否则都不给、改用 字段=值 的 kwargs 写法
+    get('seq', None, owner=0)
+    get('seq')
+    get(None, 0)
+得到 ValueError: 整数索引的区间边界不能是 NaN
+    get(seq=nan, owner=0)
+    get('seq', nan, owner=0)
+    range(seq=(nan, nan), owner=0)
+    count(seq=(nan, nan), owner=0)
+    range(seq=(nan, 0), owner=0)
+    range(seq=(0, nan), owner=0)
+    count(seq=(nan, 0), owner=0)
+    count(seq=(0, nan), owner=0)
+    range(seq=(nan, 0), owner=0, limit=0)
+得到 ValueError: could not convert string to float: 'x'
+    get(seq='x', owner=0)
+    get('seq', 'x', owner=0)
+    range(seq=('x', 'x'), owner=0)
+    count(seq=('x', 'x'), owner=0)
+    range(seq=('x', 0), owner=0)
+    range(seq=(0, 'x'), owner=0)
+    count(seq=('x', 0), owner=0)
+    count(seq=(0, 'x'), owner=0)
+    range(seq=('x', 0), owner=0, limit=0)
+得到 ValueError: could not convert string to float: ''
+    get(seq='', owner=0)
+    get('seq', '', owner=0)
+    range(seq=('', ''), owner=0)
+    count(seq=('', ''), owner=0)
+    range(seq=('', 0), owner=0)
+    range(seq=(0, ''), owner=0)
+    count(seq=('', 0), owner=0)
+    count(seq=(0, ''), owner=0)
+    range(seq=('', 0), owner=0, limit=0)
+得到 ValueError: Entry 的查询条件 ['note', 'owner', 'seq'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(seq=0, owner=0, note=1)
+    get(seq=0, owner=1, note=1)
+得到 ValueError: 区间的下界大于上界：下界=0.5，上界=0（desc=True 时也按 (下界, 上界) 传）
+    range(seq=(0.5, 0), owner=0)
+    count(seq=(0.5, 0), owner=0)
+    range(seq=(0.5, 0), owner=0, limit=0)
+得到 ValueError: 区间的下界大于上界：下界=True，上界=0（desc=True 时也按 (下界, 上界) 传）
+    range(seq=(True, 0), owner=0)
+    count(seq=(True, 0), owner=0)
+    range(seq=(True, 0), owner=0, limit=0)
+得到 [行 9]
+    ZRANGE Entry.seq[0] [0 .. 1] limit 10
+    HGETALL Entry 9
+    range(seq=(0, True), owner=0)
+    range(seq=('(-1', '[1'), owner=0)
+得到 ValueError: 区间的下界大于上界：下界=0.10000000149011612，上界=0（desc=True 时也按 (下界, 上界) 传）
+    range(seq=(np.float32(0.1), 0), owner=0)
+    count(seq=(np.float32(0.1), 0), owner=0)
+    range(seq=(np.float32(0.1), 0), owner=0, limit=0)
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=0（desc=True 时也按 (下界, 上界) 传）
+    range(seq=(2**70, 0), owner=0)
+    count(seq=(2**70, 0), owner=0)
+    range(seq=(2**70, 0), owner=0, limit=0)
+得到 [行 9, 行 10, 行 14, 行 1]
+    ZRANGE Entry.seq[0] [0 .. 9223372036854775807] limit 10
+    HGETALL Entry 9 10 14 1
+    range(seq=(0, 2**70), owner=0)
+    range(seq=(0, inf), owner=0)
+得到 [行 9]
+    ZRANGE Entry.seq[0] [-9223372036854775808 .. 0] limit 10
+    HGETALL Entry 9
+    range(seq=(-2**70, 0), owner=0)
+得到 ValueError: 区间的下界大于上界：下界=0，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(seq=(0, -2**70), owner=0)
+    count(seq=(0, -2**70), owner=0)
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=0（desc=True 时也按 (下界, 上界) 传）
+    range(seq=(inf, 0), owner=0)
+    count(seq=(inf, 0), owner=0)
+    range(seq=(inf, 0), owner=0, limit=0)
+得到 []
+    range(seq=(0, '(0'), owner=0)
+    range(seq=('(0', '(0'), owner=0)
+    range(seq=('(0', '[0'), owner=0)
+    range(seq=('[0', '(0'), owner=0)
+    range(seq=(inf, inf), owner=0)
+    range(seq=(0.2, 0.8), owner=0)
+    range(seq=(0, 0), owner=0, limit=0)
+    range(seq=('0', 0), owner=0, limit=0)
+    range(seq=(0.0, 0), owner=0, limit=0)
+    range(seq=(np.float64(0.0), 0), owner=0, limit=0)
+    range(seq=(-2**70, 0), owner=0, limit=0)
+    range(seq=(' 0', 0), owner=0, limit=0)
+    range(seq=('0.0', 0), owner=0, limit=0)
+    range(seq=(b'0', 0), owner=0, limit=0)
+    range(seq=(np.int64(0), 0), owner=0, limit=0)
+得到 [行 9]
+    ZRANGE Entry.seq[0] [-1 .. 0] limit 10
+    HGETALL Entry 9
+    range(seq=(-1, '(1'), owner=0)
+    range(seq=('[-1', '(1'), owner=0)
+得到 [行 9]
+    ZRANGE Entry.seq[0] [-1 .. 1] limit 10
+    HGETALL Entry 9
+    range(seq=(-1, '[1'), owner=0)
+    range(seq=('[-1', '[1'), owner=0)
+    range(seq=(-1, 1), owner=0)
+    range(seq=(np.float32(-1.0), np.float64(1.0)), owner=0)
+得到 ValueError: 区间的下界大于上界：下界=1，上界=-1（desc=True 时也按 (下界, 上界) 传）
+    range(seq=(1, -1), owner=0)
+    count(seq=(1, -1), owner=0)
+得到 [行 9, 行 10, 行 14, 行 1]
+    ZRANGE Entry.seq[0] [-1 .. 9223372036854775807] limit 10
+    HGETALL Entry 9 10 14 1
+    range(seq=(-1, inf), owner=0)
+得到 [行 9]
+    ZRANGE Entry.seq[0] [-9223372036854775808 .. 1] limit 10
+    HGETALL Entry 9
+    range(seq=(-inf, 1), owner=0)
+得到 [行 9, 行 10, 行 14, 行 1]
+    ZRANGE Entry.seq[0] [-9223372036854775808 .. 9223372036854775807] limit 10
+    HGETALL Entry 9 10 14 1
+    range(seq=(-inf, inf), owner=0)
+得到 [行 9]
+    ZRANGE Entry.seq[0] [0 .. 0] desc limit 2
+    HGETALL Entry 9
+    range('seq', 0, 0, 2, True, False, {'owner': 0})
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['owner', 'seq']
+    range(seq=(0, 0, 0), owner=0)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：[]
+    range()
+得到 ValueError: Entry 组件没有叫 note 的索引
+    range(note=(0, 0))
+    count(note=(0, 0))
+    get(note=0)
+得到 ValueError: Entry 组件没有叫 nope 的索引
+    range(nope=(0, 0))
+    count(nope=(0, 0))
+    get(nope=0)
+得到 AssertionError: 不使用kwargs形式时，left不能为空
+    range('seq')
+    count('seq')
+得到 ValueError: Entry.seq 的分组列是 owner，分组值要正好给出这些列，收到：['note']
+    range(seq=(0, 0), note=1)
+    range('seq', 0, 0, _group={'note': 1})
+    count(seq=(0, 0), note=1)
+    count('seq', 0, 0, _group={'note': 1})
+    get('seq', 0, _group={'note': 1})
+得到 ValueError: Entry.seq 的分组列是 owner，分组值要正好给出这些列，收到：['owner', 'note']
+    range(seq=(0, 0), owner=1, note=1)
+    range('seq', 0, 0, owner=0, note=1)
+    count(seq=(0, 0), owner=1, note=1)
+    count('seq', 0, 0, owner=0, note=1)
+    get('seq', 0, owner=0, note=1)
+得到 AssertionError: 不使用kwargs形式时，index_name不能为空
+    range(None, 0)
+    range(0, 0, 'seq', owner=0)
+    count(None, 0)
+    count(0, 0, 'seq', owner=0)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['seq']
+    range(seq=None)
+得到 ValueError: Entry 的查询：kwargs 写法里分组值直接写成 字段=值，不要再给 _group
+    range('seq', 0, 0, owner=0, _group={'owner': 0})
+    range(owner=0, seq=(0, 0), _group={'owner': 0})
+    count('seq', 0, 0, owner=0, _group={'owner': 0})
+    count(owner=0, seq=(0, 0), _group={'owner': 0})
+    get('seq', 0, owner=0, _group={'owner': 0})
+    get(owner=0, seq=0, _group={'owner': 0})
+得到 ValueError: Entry.seq 是按 owner 分组的索引，查询要同时给出这些分组列的值
+    range('seq', 0, 0, {'owner': 0})
+得到 ValueError: 分组值必须是 {分组列: 值} 的 dict，收到：[1]
+    range('seq', 0, 0, _group=(1))
+    count('seq', 0, 0, _group=(1))
+    get('seq', 0, _group=(1))
+得到 1
+    ZLEXCOUNT Entry.seq[0] [0 .. 1]
+    count(seq=(0, True), owner=0)
+    count(seq=('(-1', '[1'), owner=0)
+得到 4
+    ZLEXCOUNT Entry.seq[0] [0 .. 9223372036854775807]
+    count(seq=(0, 2**70), owner=0)
+    count(seq=(0, inf), owner=0)
+得到 1
+    ZLEXCOUNT Entry.seq[0] [-9223372036854775808 .. 0]
+    count(seq=(-2**70, 0), owner=0)
+得到 0
+    count(seq=(0, '(0'), owner=0)
+    count(seq=('(0', '(0'), owner=0)
+    count(seq=('(0', '[0'), owner=0)
+    count(seq=('[0', '(0'), owner=0)
+    count(seq=(inf, inf), owner=0)
+    count(seq=(0.2, 0.8), owner=0)
+得到 1
+    ZLEXCOUNT Entry.seq[0] [-1 .. 0]
+    count(seq=(-1, '(1'), owner=0)
+    count(seq=('[-1', '(1'), owner=0)
+得到 1
+    ZLEXCOUNT Entry.seq[0] [-1 .. 1]
+    count(seq=(-1, '[1'), owner=0)
+    count(seq=('[-1', '[1'), owner=0)
+    count(seq=(-1, 1), owner=0)
+    count(seq=(np.float32(-1.0), np.float64(1.0)), owner=0)
+得到 4
+    ZLEXCOUNT Entry.seq[0] [-1 .. 9223372036854775807]
+    count(seq=(-1, inf), owner=0)
+得到 1
+    ZLEXCOUNT Entry.seq[0] [-9223372036854775808 .. 1]
+    count(seq=(-inf, 1), owner=0)
+得到 4
+    ZLEXCOUNT Entry.seq[0] [-9223372036854775808 .. 9223372036854775807]
+    count(seq=(-inf, inf), owner=0)
+得到 TypeError: SessionRepository.count() takes from 1 to 4 positional arguments but 8 were given
+    count('seq', 0, 0, 2, True, False, {'owner': 0})
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['owner', 'seq']
+    count(seq=(0, 0, 0), owner=0)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：[]
+    count()
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['seq']
+    count(seq=None)
+得到 TypeError: SessionRepository.count() takes from 1 to 4 positional arguments but 5 were given
+    count('seq', 0, 0, {'owner': 0})
+得到 ValueError: Entry 的查询条件 [] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get()
+得到 ValueError: Entry 的查询条件 ['note', 'seq'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(seq=0, note=1)
+得到 ValueError: Entry 组件没有叫 0 的索引
+    get(0, 'seq', owner=0)
+得到 ValueError: Entry.owner 的分组值 0.5 不合法：不是整数
+    get(seq=0, owner=0.5)
+    range(seq=(0, 0), owner=0.5)
+得到 None
+    ZRANGE Entry.seq[1] [0 .. 0] limit 1
+    get(seq=0, owner=True)
+得到 []
+    ZRANGE Entry.seq[1] [0 .. 0] limit 10
+    range(seq=(0, 0), owner=True)
+得到 ValueError: Entry.owner 的分组值 None 不合法：整数列只收数字或数字字符串
+    get(seq=0, owner=None)
+    range(seq=(0, 0), owner=None)
+得到 ValueError: Entry.owner 的分组值 np.float32(0.1) 不合法：不是整数
+    get(seq=0, owner=np.float32(0.1))
+    range(seq=(0, 0), owner=np.float32(0.1))
+得到 ValueError: Entry.owner 的分组值 1180591620717411303424 不合法：超出 int32 的范围
+    get(seq=0, owner=2**70)
+    range(seq=(0, 0), owner=2**70)
+得到 ValueError: Entry.owner 的分组值 -1180591620717411303424 不合法：超出 int32 的范围
+    get(seq=0, owner=-2**70)
+    range(seq=(0, 0), owner=-2**70)
+得到 ValueError: Entry.owner 的分组值 nan 不合法：不是整数
+    get(seq=0, owner=nan)
+    range(seq=(0, 0), owner=nan)
+得到 ValueError: Entry.owner 的分组值 inf 不合法：不是整数
+    get(seq=0, owner=inf)
+    range(seq=(0, 0), owner=inf)
+得到 ValueError: Entry.owner 的分组值 'x' 不合法：不是数字
+    get(seq=0, owner='x')
+    range(seq=(0, 0), owner='x')
+得到 ValueError: Entry.owner 的分组值 '' 不合法：不是数字
+    get(seq=0, owner='')
+    range(seq=(0, 0), owner='')
+
+======== Pair ========
+行 -9223372036854775808：{'_version': 2, 'a': 2, 'b': 9, 'id': -9223372036854775808, 'note': 0}
+行 2：{'_version': 2, 'a': 2, 'b': 2, 'id': 2, 'note': 1}
+行 18：{'_version': 2, 'a': 2, 'b': 16, 'id': 18, 'note': 0}
+行 9：{'_version': 2, 'a': 1, 'b': 22, 'id': 9, 'note': 0}
+行 5：{'_version': 2, 'a': 1, 'b': 2, 'id': 5, 'note': 0}
+行 8：{'_version': 2, 'a': 0, 'b': 1, 'id': 8, 'note': 2}
+行 16：{'_version': 2, 'a': 1, 'b': 18, 'id': 16, 'note': 1}
+行 12：{'_version': 2, 'a': 0, 'b': 0, 'id': 12, 'note': 2}
+行 10：{'_version': 2, 'a': 1, 'b': 9223372036854775808, 'id': 10, 'note': 0}
+行 11：{'_version': 2, 'a': 1, 'b': 8, 'id': 11, 'note': 2}
+行 6：{'_version': 2, 'a': 0, 'b': 17, 'id': 6, 'note': 0}
+行 -3：{'_version': 2, 'a': 2, 'b': 9223372036854775808, 'id': -3, 'note': 1}
+得到 ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个索引，请用 index_name、_group 参数指定
+    get(a=2, b=9)
+    get(a='2', b=9)
+    get(a=2.0, b=9)
+    get(a=2.5, b=9)
+    get(a=np.float64(2.0), b=9)
+    get(a=True, b=9)
+    get(a=None, b=9)
+    get(a=np.float32(0.1), b=9)
+    get(a=2**70, b=9)
+    get(a=-2**70, b=9)
+    get(a=nan, b=9)
+    get(a=inf, b=9)
+    get(a='x', b=9)
+    get(a='', b=9)
+    get(a=' 2', b=9)
+    get(a='2.0', b=9)
+    get(a=b'2', b=9)
+    get(a=np.int64(2), b=9)
+    get(a=2, b='9')
+    get(a=2, b=9.0)
+    get(a=2, b=9.5)
+    get(a=2, b=np.float64(9.0))
+    get(a=2, b=True)
+    get(a=2, b=None)
+    get(a=2, b=np.float32(0.1))
+    get(a=2, b=2**70)
+    get(a=2, b=-2**70)
+    get(a=2, b=nan)
+    get(a=2, b=inf)
+    get(a=2, b='x')
+    get(a=2, b='')
+    get(a=2, b=' 9')
+    get(a=2, b='9.0')
+    get(a=2, b=b'9')
+    get(a=2, b=np.int64(9))
+得到 行 -9223372036854775808
+    ZRANGE Pair.a[9] [2 .. 2] limit 1
+    HGETALL Pair -9223372036854775808
+    get('a', 2, b=9)
+    get('a', '2', b=9)
+    get('a', 2.0, b=9)
+    get('a', np.float64(2.0), b=9)
+    get('a', ' 2', b=9)
+    get('a', '2.0', b=9)
+    get('a', b'2', b=9)
+    get('a', np.int64(2), b=9)
+    get('a', 2, {'b': 9})
+    get(index_name='a', query_value=2, b=9)
+得到 ValueError: Pair 的 upsert 条件 ['a', 'b'] 同时匹配了 ['a', 'b'] 几个 unique 索引，无法区分
+    upsert(a=2, b=9)
+    upsert(a='2', b=9)
+    upsert(a=2.0, b=9)
+    upsert(a=2.5, b=9)
+    upsert(a=np.float64(2.0), b=9)
+    upsert(a=True, b=9)
+    upsert(a=None, b=9)
+    upsert(a=np.float32(0.1), b=9)
+    upsert(a=2**70, b=9)
+    upsert(a=-2**70, b=9)
+    upsert(a=nan, b=9)
+    upsert(a=inf, b=9)
+    upsert(a='x', b=9)
+    upsert(a='', b=9)
+    upsert(a=' 2', b=9)
+    upsert(a='2.0', b=9)
+    upsert(a=b'2', b=9)
+    upsert(a=np.int64(2), b=9)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [2 .. 2] limit 10
+    HGETALL Pair -9223372036854775808
+    range(a=(2, 2), b=9)
+    range(a=('2', '2'), b=9)
+    range(a=(2.0, 2.0), b=9)
+    range(a=(np.float64(2.0), np.float64(2.0)), b=9)
+    range(a=(' 2', ' 2'), b=9)
+    range(a=('2.0', '2.0'), b=9)
+    range(a=(b'2', b'2'), b=9)
+    range(a=(np.int64(2), np.int64(2)), b=9)
+    range(a=(2, None), b=9)
+    range(a=('2', 2), b=9)
+    range(a=(2, '2'), b=9)
+    range(a=(2.0, 2), b=9)
+    range(a=(2, 2.0), b=9)
+    range(a=(2, 2.5), b=9)
+    range(a=(np.float64(2.0), 2), b=9)
+    range(a=(2, np.float64(2.0)), b=9)
+    range(a=(' 2', 2), b=9)
+    range(a=(2, ' 2'), b=9)
+    range(a=('2.0', 2), b=9)
+    range(a=(2, '2.0'), b=9)
+    range(a=(b'2', 2), b=9)
+    range(a=(2, b'2'), b=9)
+    range(a=(np.int64(2), 2), b=9)
+    range(a=(2, np.int64(2)), b=9)
+    range(a=(2, '[2'), b=9)
+    range(a=('[2', '[2'), b=9)
+    range(a=('(1', '(3'), b=9)
+    range(a=(1.5, 2.5), b=9)
+    range('a', 2, b=9)
+    range('a', 2, 2, b=9)
+    range('a', 2, 2, _group={'b': 9})
+    range(index_name='a', _left=2, b=9)
+    range(a=array([2, 2]), b=9)
+    range(a=(2, 2), b='9')
+    range(a=(2, 2), b=9.0)
+    range(a=(2, 2), b=np.float64(9.0))
+    range(a=(2, 2), b=' 9')
+    range(a=(2, 2), b='9.0')
+    range(a=(2, 2), b=b'9')
+    range(a=(2, 2), b=np.int64(9))
+得到 1
+    ZLEXCOUNT Pair.a[9] [2 .. 2]
+    count(a=(2, 2), b=9)
+    count(a=('2', '2'), b=9)
+    count(a=(2.0, 2.0), b=9)
+    count(a=(np.float64(2.0), np.float64(2.0)), b=9)
+    count(a=(' 2', ' 2'), b=9)
+    count(a=('2.0', '2.0'), b=9)
+    count(a=(b'2', b'2'), b=9)
+    count(a=(np.int64(2), np.int64(2)), b=9)
+    count(a=(2, None), b=9)
+    count(a=('2', 2), b=9)
+    count(a=(2, '2'), b=9)
+    count(a=(2.0, 2), b=9)
+    count(a=(2, 2.0), b=9)
+    count(a=(2, 2.5), b=9)
+    count(a=(np.float64(2.0), 2), b=9)
+    count(a=(2, np.float64(2.0)), b=9)
+    count(a=(' 2', 2), b=9)
+    count(a=(2, ' 2'), b=9)
+    count(a=('2.0', 2), b=9)
+    count(a=(2, '2.0'), b=9)
+    count(a=(b'2', 2), b=9)
+    count(a=(2, b'2'), b=9)
+    count(a=(np.int64(2), 2), b=9)
+    count(a=(2, np.int64(2)), b=9)
+    count(a=(2, '[2'), b=9)
+    count(a=('[2', '[2'), b=9)
+    count(a=('(1', '(3'), b=9)
+    count(a=(1.5, 2.5), b=9)
+    count('a', 2, b=9)
+    count('a', 2, 2, b=9)
+    count('a', 2, 2, _group={'b': 9})
+    count(index_name='a', _left=2, b=9)
+    count(a=array([2, 2]), b=9)
+得到 None
+    列里放不下的值，发什么命令不管
+    get('a', 2.5, b=9)
+    get('a', np.float32(0.1), b=9)
+    get('a', 2**70, b=9)
+    get('a', -2**70, b=9)
+    get('a', inf, b=9)
+    get('b', 9.5, a=2)
+    get('b', np.float32(0.1), a=2)
+    get('b', 2**70, a=2)
+    get('b', -2**70, a=2)
+    get('b', inf, a=2)
+得到 []
+    列里放不下的值，发什么命令不管
+    range(a=(2.5, 2.5), b=9)
+    range(a=(np.float32(0.1), np.float32(0.1)), b=9)
+    range(a=(2**70, 2**70), b=9)
+    range(a=(-2**70, -2**70), b=9)
+    range(a=(inf, inf), b=9)
+    range(b=(9.5, 9.5), a=2)
+    range(b=(np.float32(0.1), np.float32(0.1)), a=2)
+    range(b=(2**70, 2**70), a=2)
+    range(b=(-2**70, -2**70), a=2)
+    range(b=(inf, inf), a=2)
+得到 0
+    列里放不下的值，发什么命令不管
+    count(a=(2.5, 2.5), b=9)
+    count(a=(np.float32(0.1), np.float32(0.1)), b=9)
+    count(a=(2**70, 2**70), b=9)
+    count(a=(-2**70, -2**70), b=9)
+    count(a=(inf, inf), b=9)
+    count(b=(9.5, 9.5), a=2)
+    count(b=(np.float32(0.1), np.float32(0.1)), a=2)
+    count(b=(2**70, 2**70), a=2)
+    count(b=(-2**70, -2**70), a=2)
+    count(b=(inf, inf), a=2)
+得到 None
+    ZRANGE Pair.a[9] [1 .. 1] limit 1
+    get('a', True, b=9)
+得到 []
+    ZRANGE Pair.a[9] [1 .. 1] limit 10
+    range(a=(True, True), b=9)
+得到 0
+    ZLEXCOUNT Pair.a[9] [1 .. 1]
+    count(a=(True, True), b=9)
+得到 ValueError: Pair 的 get：位置参数写法要同时给出 index_name 和 query_value，否则都不给、改用 字段=值 的 kwargs 写法
+    get('a', None, b=9)
+    get('a')
+    get(None, 2)
+    get('b', None, a=2)
+    get('b')
+    get(None, 9)
+得到 ValueError: Pair 的查询：a 的值不能是 None
+    range(a=(None, None), b=9)
+    count(a=(None, None), b=9)
+    range(a=(None, 2), b=9)
+    count(a=(None, 2), b=9)
+    range(a=(None, 2), b=9, limit=0)
+    get(a=None)
+得到 ValueError: 整数索引的区间边界不能是 NaN
+    get('a', nan, b=9)
+    range(a=(nan, nan), b=9)
+    count(a=(nan, nan), b=9)
+    range(a=(nan, 2), b=9)
+    range(a=(2, nan), b=9)
+    count(a=(nan, 2), b=9)
+    count(a=(2, nan), b=9)
+    range(a=(nan, 2), b=9, limit=0)
+    get('b', nan, a=2)
+    range(b=(nan, nan), a=2)
+    count(b=(nan, nan), a=2)
+    range(b=(nan, 9), a=2)
+    range(b=(9, nan), a=2)
+    count(b=(nan, 9), a=2)
+    count(b=(9, nan), a=2)
+    range(b=(nan, 9), a=2, limit=0)
+得到 ValueError: could not convert string to float: 'x'
+    get('a', 'x', b=9)
+    range(a=('x', 'x'), b=9)
+    count(a=('x', 'x'), b=9)
+    range(a=('x', 2), b=9)
+    range(a=(2, 'x'), b=9)
+    count(a=('x', 2), b=9)
+    count(a=(2, 'x'), b=9)
+    range(a=('x', 2), b=9, limit=0)
+    get('b', 'x', a=2)
+    range(b=('x', 'x'), a=2)
+    count(b=('x', 'x'), a=2)
+    range(b=('x', 9), a=2)
+    range(b=(9, 'x'), a=2)
+    count(b=('x', 9), a=2)
+    count(b=(9, 'x'), a=2)
+    range(b=('x', 9), a=2, limit=0)
+得到 ValueError: could not convert string to float: ''
+    get('a', '', b=9)
+    range(a=('', ''), b=9)
+    count(a=('', ''), b=9)
+    range(a=('', 2), b=9)
+    range(a=(2, ''), b=9)
+    count(a=('', 2), b=9)
+    count(a=(2, ''), b=9)
+    range(a=('', 2), b=9, limit=0)
+    get('b', '', a=2)
+    range(b=('', ''), a=2)
+    count(b=('', ''), a=2)
+    range(b=('', 9), a=2)
+    range(b=(9, ''), a=2)
+    count(b=('', 9), a=2)
+    count(b=(9, ''), a=2)
+    range(b=('', 9), a=2, limit=0)
+得到 ValueError: Pair 的查询条件 ['a', 'b', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(a=2, b=9, note=1)
+    upsert(b=9, a=2, note=1)
+得到 ValueError: Pair 的查询条件 ['a', 'b'] 同时匹配了 ['b', 'a'] 几个索引，请用 index_name、_group 参数指定
+    get(b=9, a=2)
+    get(b='9', a=2)
+    get(b=9.0, a=2)
+    get(b=9.5, a=2)
+    get(b=np.float64(9.0), a=2)
+    get(b=True, a=2)
+    get(b=None, a=2)
+    get(b=np.float32(0.1), a=2)
+    get(b=2**70, a=2)
+    get(b=-2**70, a=2)
+    get(b=nan, a=2)
+    get(b=inf, a=2)
+    get(b='x', a=2)
+    get(b='', a=2)
+    get(b=' 9', a=2)
+    get(b='9.0', a=2)
+    get(b=b'9', a=2)
+    get(b=np.int64(9), a=2)
+    get(b=9, a='2')
+    get(b=9, a=2.0)
+    get(b=9, a=2.5)
+    get(b=9, a=np.float64(2.0))
+    get(b=9, a=True)
+    get(b=9, a=None)
+    get(b=9, a=np.float32(0.1))
+    get(b=9, a=2**70)
+    get(b=9, a=-2**70)
+    get(b=9, a=nan)
+    get(b=9, a=inf)
+    get(b=9, a='x')
+    get(b=9, a='')
+    get(b=9, a=' 2')
+    get(b=9, a='2.0')
+    get(b=9, a=b'2')
+    get(b=9, a=np.int64(2))
+得到 ValueError: 区间的下界大于上界：下界=2.5，上界=2（desc=True 时也按 (下界, 上界) 传）
+    range(a=(2.5, 2), b=9)
+    count(a=(2.5, 2), b=9)
+    range(a=(2.5, 2), b=9, limit=0)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [1 .. 2] limit 10
+    HGETALL Pair -9223372036854775808
+    range(a=(True, 2), b=9)
+    range(a=(np.float32(0.1), 2), b=9)
+    range(a=(1, '(3'), b=9)
+    range(a=('[1', '(3'), b=9)
+得到 ValueError: 区间的下界大于上界：下界=2，上界=True（desc=True 时也按 (下界, 上界) 传）
+    range(a=(2, True), b=9)
+    count(a=(2, True), b=9)
+得到 ValueError: 区间的下界大于上界：下界=2，上界=0.10000000149011612（desc=True 时也按 (下界, 上界) 传）
+    range(a=(2, np.float32(0.1)), b=9)
+    count(a=(2, np.float32(0.1)), b=9)
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=2（desc=True 时也按 (下界, 上界) 传）
+    range(a=(2**70, 2), b=9)
+    count(a=(2**70, 2), b=9)
+    range(a=(2**70, 2), b=9, limit=0)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [2 .. 2147483647] limit 10
+    HGETALL Pair -9223372036854775808
+    range(a=(2, 2**70), b=9)
+    range(a=(2, inf), b=9)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [-2147483648 .. 2] limit 10
+    HGETALL Pair -9223372036854775808
+    range(a=(-2**70, 2), b=9)
+得到 ValueError: 区间的下界大于上界：下界=2，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(a=(2, -2**70), b=9)
+    count(a=(2, -2**70), b=9)
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=2（desc=True 时也按 (下界, 上界) 传）
+    range(a=(inf, 2), b=9)
+    count(a=(inf, 2), b=9)
+    range(a=(inf, 2), b=9, limit=0)
+得到 []
+    range(a=(2, '(2'), b=9)
+    range(a=('(2', '(2'), b=9)
+    range(a=('(2', '[2'), b=9)
+    range(a=('[2', '(2'), b=9)
+    range(a=(inf, inf), b=9)
+    range(a=(2.2, 2.8), b=9)
+    range(a=(2, 2), b=9, limit=0)
+    range(a=('2', 2), b=9, limit=0)
+    range(a=(2.0, 2), b=9, limit=0)
+    range(a=(np.float64(2.0), 2), b=9, limit=0)
+    range(a=(True, 2), b=9, limit=0)
+    range(a=(np.float32(0.1), 2), b=9, limit=0)
+    range(a=(-2**70, 2), b=9, limit=0)
+    range(a=(' 2', 2), b=9, limit=0)
+    range(a=('2.0', 2), b=9, limit=0)
+    range(a=(b'2', 2), b=9, limit=0)
+    range(a=(np.int64(2), 2), b=9, limit=0)
+    range(b=(9, '(9'), a=2)
+    range(b=('(9', '(9'), a=2)
+    range(b=('(9', '[9'), a=2)
+    range(b=('[9', '(9'), a=2)
+    range(b=(inf, inf), a=2)
+    range(b=(9.2, 9.8), a=2)
+    range(b=(9, 9), a=2, limit=0)
+    range(b=('9', 9), a=2, limit=0)
+    range(b=(9.0, 9), a=2, limit=0)
+    range(b=(np.float64(9.0), 9), a=2, limit=0)
+    range(b=(True, 9), a=2, limit=0)
+    range(b=(np.float32(0.1), 9), a=2, limit=0)
+    range(b=(-2**70, 9), a=2, limit=0)
+    range(b=(' 9', 9), a=2, limit=0)
+    range(b=('9.0', 9), a=2, limit=0)
+    range(b=(b'9', 9), a=2, limit=0)
+    range(b=(np.int64(9), 9), a=2, limit=0)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [1 .. 3] limit 10
+    HGETALL Pair -9223372036854775808
+    range(a=(1, '[3'), b=9)
+    range(a=('[1', '[3'), b=9)
+    range(a=(1, 3), b=9)
+    range(a=(np.float32(1.0), np.float64(3.0)), b=9)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [2 .. 3] limit 10
+    HGETALL Pair -9223372036854775808
+    range(a=('(1', '[3'), b=9)
+得到 ValueError: 区间的下界大于上界：下界=3，上界=1（desc=True 时也按 (下界, 上界) 传）
+    range(a=(3, 1), b=9)
+    count(a=(3, 1), b=9)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [1 .. 2147483647] limit 10
+    HGETALL Pair -9223372036854775808
+    range(a=(1, inf), b=9)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [-2147483648 .. 3] limit 10
+    HGETALL Pair -9223372036854775808
+    range(a=(-inf, 3), b=9)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [-2147483648 .. 2147483647] limit 10
+    HGETALL Pair -9223372036854775808
+    range(a=(-inf, inf), b=9)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.a[9] [2 .. 2] desc limit 2
+    HGETALL Pair -9223372036854775808
+    range('a', 2, 2, 2, True, False, {'b': 9})
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['a', 'b']
+    range(a=(2, 2, 2), b=9)
+    range(b=(9, 9, 9), a=2)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：[]
+    range()
+得到 ValueError: Pair 组件没有叫 note 的索引
+    range(note=(2, 2))
+    count(note=(2, 2))
+    get(note=2)
+    range(note=(9, 9))
+    count(note=(9, 9))
+    get(note=9)
+得到 ValueError: Pair 组件没有叫 nope 的索引
+    range(nope=(2, 2))
+    count(nope=(2, 2))
+    get(nope=2)
+    range(nope=(9, 9))
+    count(nope=(9, 9))
+    get(nope=9)
+得到 AssertionError: 不使用kwargs形式时，left不能为空
+    range('a')
+    count('a')
+    range('b')
+    count('b')
+得到 ValueError: Pair.a 的分组列是 b，分组值要正好给出这些列，收到：['note']
+    range(a=(2, 2), note=1)
+    range('a', 2, 2, _group={'note': 1})
+    count(a=(2, 2), note=1)
+    count('a', 2, 2, _group={'note': 1})
+    get('a', 2, _group={'note': 1})
+得到 ValueError: Pair.a 的分组列是 b，分组值要正好给出这些列，收到：['owner', 'note']
+    range(a=(2, 2), owner=1, note=1)
+    count(a=(2, 2), owner=1, note=1)
+得到 AssertionError: 不使用kwargs形式时，index_name不能为空
+    range(None, 2)
+    count(None, 2)
+    range(None, 9)
+    count(None, 9)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['a']
+    range(a=None)
+得到 ValueError: Pair 的查询：kwargs 写法里分组值直接写成 字段=值，不要再给 _group
+    range('a', 2, 2, b=9, _group={'b': 9})
+    range(b=9, a=(2, 2), _group={'b': 9})
+    count('a', 2, 2, b=9, _group={'b': 9})
+    count(b=9, a=(2, 2), _group={'b': 9})
+    get('a', 2, b=9, _group={'b': 9})
+    get(b=9, a=2, _group={'b': 9})
+    range('b', 9, 9, a=2, _group={'a': 2})
+    range(a=2, b=(9, 9), _group={'a': 2})
+    count('b', 9, 9, a=2, _group={'a': 2})
+    count(a=2, b=(9, 9), _group={'a': 2})
+    get('b', 9, a=2, _group={'a': 2})
+    get(a=2, b=9, _group={'a': 2})
+得到 ValueError: Pair.a 是按 b 分组的索引，查询要同时给出这些分组列的值
+    range('a', 2, 2, {'b': 9})
+得到 ValueError: 分组值必须是 {分组列: 值} 的 dict，收到：[1]
+    range('a', 2, 2, _group=(1))
+    count('a', 2, 2, _group=(1))
+    get('a', 2, _group=(1))
+    range('b', 9, 9, _group=(1))
+    count('b', 9, 9, _group=(1))
+    get('b', 9, _group=(1))
+得到 ValueError: Pair 组件没有叫 2 的索引
+    range(2, 2, 'a', b=9)
+    count(2, 2, 'a', b=9)
+    get(2, 'a', b=9)
+得到 ValueError: Pair.a 的分组列是 b，分组值要正好给出这些列，收到：['b', 'note']
+    range('a', 2, 2, b=9, note=1)
+    count('a', 2, 2, b=9, note=1)
+    get('a', 2, b=9, note=1)
+得到 1
+    ZLEXCOUNT Pair.a[9] [1 .. 2]
+    count(a=(True, 2), b=9)
+    count(a=(np.float32(0.1), 2), b=9)
+    count(a=(1, '(3'), b=9)
+    count(a=('[1', '(3'), b=9)
+得到 1
+    ZLEXCOUNT Pair.a[9] [2 .. 2147483647]
+    count(a=(2, 2**70), b=9)
+    count(a=(2, inf), b=9)
+得到 1
+    ZLEXCOUNT Pair.a[9] [-2147483648 .. 2]
+    count(a=(-2**70, 2), b=9)
+得到 0
+    count(a=(2, '(2'), b=9)
+    count(a=('(2', '(2'), b=9)
+    count(a=('(2', '[2'), b=9)
+    count(a=('[2', '(2'), b=9)
+    count(a=(inf, inf), b=9)
+    count(a=(2.2, 2.8), b=9)
+    count(b=(9, '(9'), a=2)
+    count(b=('(9', '(9'), a=2)
+    count(b=('(9', '[9'), a=2)
+    count(b=('[9', '(9'), a=2)
+    count(b=(inf, inf), a=2)
+    count(b=(9.2, 9.8), a=2)
+得到 1
+    ZLEXCOUNT Pair.a[9] [1 .. 3]
+    count(a=(1, '[3'), b=9)
+    count(a=('[1', '[3'), b=9)
+    count(a=(1, 3), b=9)
+    count(a=(np.float32(1.0), np.float64(3.0)), b=9)
+得到 1
+    ZLEXCOUNT Pair.a[9] [2 .. 3]
+    count(a=('(1', '[3'), b=9)
+得到 1
+    ZLEXCOUNT Pair.a[9] [1 .. 2147483647]
+    count(a=(1, inf), b=9)
+得到 1
+    ZLEXCOUNT Pair.a[9] [-2147483648 .. 3]
+    count(a=(-inf, 3), b=9)
+得到 1
+    ZLEXCOUNT Pair.a[9] [-2147483648 .. 2147483647]
+    count(a=(-inf, inf), b=9)
+得到 TypeError: SessionRepository.count() takes from 1 to 4 positional arguments but 8 were given
+    count('a', 2, 2, 2, True, False, {'b': 9})
+    count('b', 9, 9, 2, True, False, {'a': 2})
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['a', 'b']
+    count(a=(2, 2, 2), b=9)
+    count(b=(9, 9, 9), a=2)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：[]
+    count()
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['a']
+    count(a=None)
+得到 TypeError: SessionRepository.count() takes from 1 to 4 positional arguments but 5 were given
+    count('a', 2, 2, {'b': 9})
+    count('b', 9, 9, {'a': 2})
+得到 ValueError: Pair 的查询条件 [] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get()
+得到 ValueError: Pair 的查询条件 ['a', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(a=2, note=1)
+得到 ValueError: Pair 的查询条件 ['a', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(a=2, owner=1, note=1)
+得到 ValueError: Pair.b 的分组值 9.5 不合法：不是整数
+    range(a=(2, 2), b=9.5)
+得到 []
+    ZRANGE Pair.a[1] [2 .. 2] limit 10
+    range(a=(2, 2), b=True)
+得到 ValueError: Pair.b 的分组值 None 不合法：整数列只收数字或数字字符串
+    range(a=(2, 2), b=None)
+得到 ValueError: Pair.b 的分组值 np.float32(0.1) 不合法：不是整数
+    range(a=(2, 2), b=np.float32(0.1))
+得到 ValueError: Pair.b 的分组值 1180591620717411303424 不合法：超出 uint64 的范围
+    range(a=(2, 2), b=2**70)
+得到 ValueError: Pair.b 的分组值 -1180591620717411303424 不合法：超出 uint64 的范围
+    range(a=(2, 2), b=-2**70)
+得到 ValueError: Pair.b 的分组值 nan 不合法：不是整数
+    range(a=(2, 2), b=nan)
+得到 ValueError: Pair.b 的分组值 inf 不合法：不是整数
+    range(a=(2, 2), b=inf)
+得到 ValueError: Pair.b 的分组值 'x' 不合法：不是数字
+    range(a=(2, 2), b='x')
+得到 ValueError: Pair.b 的分组值 '' 不合法：不是数字
+    range(a=(2, 2), b='')
+得到 行 -9223372036854775808
+    ZRANGE Pair.b[2] [9 .. 9] limit 1
+    HGETALL Pair -9223372036854775808
+    get('b', 9, a=2)
+    get('b', '9', a=2)
+    get('b', 9.0, a=2)
+    get('b', np.float64(9.0), a=2)
+    get('b', ' 9', a=2)
+    get('b', '9.0', a=2)
+    get('b', b'9', a=2)
+    get('b', np.int64(9), a=2)
+    get('b', 9, {'a': 2})
+    get(index_name='b', query_value=9, a=2)
+得到 ValueError: Pair 的 upsert 条件 ['a', 'b'] 同时匹配了 ['b', 'a'] 几个 unique 索引，无法区分
+    upsert(b=9, a=2)
+    upsert(b='9', a=2)
+    upsert(b=9.0, a=2)
+    upsert(b=9.5, a=2)
+    upsert(b=np.float64(9.0), a=2)
+    upsert(b=True, a=2)
+    upsert(b=None, a=2)
+    upsert(b=np.float32(0.1), a=2)
+    upsert(b=2**70, a=2)
+    upsert(b=-2**70, a=2)
+    upsert(b=nan, a=2)
+    upsert(b=inf, a=2)
+    upsert(b='x', a=2)
+    upsert(b='', a=2)
+    upsert(b=' 9', a=2)
+    upsert(b='9.0', a=2)
+    upsert(b=b'9', a=2)
+    upsert(b=np.int64(9), a=2)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.b[2] [9 .. 9] limit 10
+    HGETALL Pair -9223372036854775808
+    range(b=(9, 9), a=2)
+    range(b=('9', '9'), a=2)
+    range(b=(9.0, 9.0), a=2)
+    range(b=(np.float64(9.0), np.float64(9.0)), a=2)
+    range(b=(' 9', ' 9'), a=2)
+    range(b=('9.0', '9.0'), a=2)
+    range(b=(b'9', b'9'), a=2)
+    range(b=(np.int64(9), np.int64(9)), a=2)
+    range(b=(9, None), a=2)
+    range(b=('9', 9), a=2)
+    range(b=(9, '9'), a=2)
+    range(b=(9.0, 9), a=2)
+    range(b=(9, 9.0), a=2)
+    range(b=(9, 9.5), a=2)
+    range(b=(np.float64(9.0), 9), a=2)
+    range(b=(9, np.float64(9.0)), a=2)
+    range(b=(' 9', 9), a=2)
+    range(b=(9, ' 9'), a=2)
+    range(b=('9.0', 9), a=2)
+    range(b=(9, '9.0'), a=2)
+    range(b=(b'9', 9), a=2)
+    range(b=(9, b'9'), a=2)
+    range(b=(np.int64(9), 9), a=2)
+    range(b=(9, np.int64(9)), a=2)
+    range(b=(9, '[9'), a=2)
+    range(b=('[9', '[9'), a=2)
+    range(b=('(8', '(10'), a=2)
+    range(b=(8.5, 9.5), a=2)
+    range('b', 9, a=2)
+    range('b', 9, 9, a=2)
+    range('b', 9, 9, _group={'a': 2})
+    range(index_name='b', _left=9, a=2)
+    range(b=array([9, 9]), a=2)
+    range(b=(9, 9), a='2')
+    range(b=(9, 9), a=2.0)
+    range(b=(9, 9), a=np.float64(2.0))
+    range(b=(9, 9), a=' 2')
+    range(b=(9, 9), a='2.0')
+    range(b=(9, 9), a=b'2')
+    range(b=(9, 9), a=np.int64(2))
+得到 1
+    ZLEXCOUNT Pair.b[2] [9 .. 9]
+    count(b=(9, 9), a=2)
+    count(b=('9', '9'), a=2)
+    count(b=(9.0, 9.0), a=2)
+    count(b=(np.float64(9.0), np.float64(9.0)), a=2)
+    count(b=(' 9', ' 9'), a=2)
+    count(b=('9.0', '9.0'), a=2)
+    count(b=(b'9', b'9'), a=2)
+    count(b=(np.int64(9), np.int64(9)), a=2)
+    count(b=(9, None), a=2)
+    count(b=('9', 9), a=2)
+    count(b=(9, '9'), a=2)
+    count(b=(9.0, 9), a=2)
+    count(b=(9, 9.0), a=2)
+    count(b=(9, 9.5), a=2)
+    count(b=(np.float64(9.0), 9), a=2)
+    count(b=(9, np.float64(9.0)), a=2)
+    count(b=(' 9', 9), a=2)
+    count(b=(9, ' 9'), a=2)
+    count(b=('9.0', 9), a=2)
+    count(b=(9, '9.0'), a=2)
+    count(b=(b'9', 9), a=2)
+    count(b=(9, b'9'), a=2)
+    count(b=(np.int64(9), 9), a=2)
+    count(b=(9, np.int64(9)), a=2)
+    count(b=(9, '[9'), a=2)
+    count(b=('[9', '[9'), a=2)
+    count(b=('(8', '(10'), a=2)
+    count(b=(8.5, 9.5), a=2)
+    count('b', 9, a=2)
+    count('b', 9, 9, a=2)
+    count('b', 9, 9, _group={'a': 2})
+    count(index_name='b', _left=9, a=2)
+    count(b=array([9, 9]), a=2)
+得到 None
+    ZRANGE Pair.b[2] [1 .. 1] limit 1
+    get('b', True, a=2)
+得到 []
+    ZRANGE Pair.b[2] [1 .. 1] limit 10
+    range(b=(True, True), a=2)
+得到 0
+    ZLEXCOUNT Pair.b[2] [1 .. 1]
+    count(b=(True, True), a=2)
+得到 ValueError: Pair 的查询：b 的值不能是 None
+    range(b=(None, None), a=2)
+    count(b=(None, None), a=2)
+    range(b=(None, 9), a=2)
+    count(b=(None, 9), a=2)
+    range(b=(None, 9), a=2, limit=0)
+    get(b=None)
+得到 ValueError: 区间的下界大于上界：下界=9.5，上界=9（desc=True 时也按 (下界, 上界) 传）
+    range(b=(9.5, 9), a=2)
+    count(b=(9.5, 9), a=2)
+    range(b=(9.5, 9), a=2, limit=0)
+得到 [行 2, 行 -9223372036854775808]
+    ZRANGE Pair.b[2] [1 .. 9] limit 10
+    HGETALL Pair 2 -9223372036854775808
+    range(b=(True, 9), a=2)
+    range(b=(np.float32(0.1), 9), a=2)
+得到 ValueError: 区间的下界大于上界：下界=9，上界=True（desc=True 时也按 (下界, 上界) 传）
+    range(b=(9, True), a=2)
+    count(b=(9, True), a=2)
+得到 ValueError: 区间的下界大于上界：下界=9，上界=0.10000000149011612（desc=True 时也按 (下界, 上界) 传）
+    range(b=(9, np.float32(0.1)), a=2)
+    count(b=(9, np.float32(0.1)), a=2)
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=9（desc=True 时也按 (下界, 上界) 传）
+    range(b=(2**70, 9), a=2)
+    count(b=(2**70, 9), a=2)
+    range(b=(2**70, 9), a=2, limit=0)
+得到 [行 -9223372036854775808, 行 18, 行 -3]
+    ZRANGE Pair.b[2] [9 .. 18446744073709551615] limit 10
+    HGETALL Pair -9223372036854775808 18 -3
+    range(b=(9, 2**70), a=2)
+    range(b=(9, inf), a=2)
+得到 [行 2, 行 -9223372036854775808]
+    ZRANGE Pair.b[2] [0 .. 9] limit 10
+    HGETALL Pair 2 -9223372036854775808
+    range(b=(-2**70, 9), a=2)
+得到 ValueError: 区间的下界大于上界：下界=9，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(b=(9, -2**70), a=2)
+    count(b=(9, -2**70), a=2)
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=9（desc=True 时也按 (下界, 上界) 传）
+    range(b=(inf, 9), a=2)
+    count(b=(inf, 9), a=2)
+    range(b=(inf, 9), a=2, limit=0)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.b[2] [8 .. 9] limit 10
+    HGETALL Pair -9223372036854775808
+    range(b=(8, '(10'), a=2)
+    range(b=('[8', '(10'), a=2)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.b[2] [8 .. 10] limit 10
+    HGETALL Pair -9223372036854775808
+    range(b=(8, '[10'), a=2)
+    range(b=('[8', '[10'), a=2)
+    range(b=(8, 10), a=2)
+    range(b=(np.float32(8.0), np.float64(10.0)), a=2)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.b[2] [9 .. 10] limit 10
+    HGETALL Pair -9223372036854775808
+    range(b=('(8', '[10'), a=2)
+得到 ValueError: 区间的下界大于上界：下界=10，上界=8（desc=True 时也按 (下界, 上界) 传）
+    range(b=(10, 8), a=2)
+    count(b=(10, 8), a=2)
+得到 [行 -9223372036854775808, 行 18, 行 -3]
+    ZRANGE Pair.b[2] [8 .. 18446744073709551615] limit 10
+    HGETALL Pair -9223372036854775808 18 -3
+    range(b=(8, inf), a=2)
+得到 [行 2, 行 -9223372036854775808]
+    ZRANGE Pair.b[2] [0 .. 10] limit 10
+    HGETALL Pair 2 -9223372036854775808
+    range(b=(-inf, 10), a=2)
+得到 [行 2, 行 -9223372036854775808, 行 18, 行 -3]
+    ZRANGE Pair.b[2] [0 .. 18446744073709551615] limit 10
+    HGETALL Pair 2 -9223372036854775808 18 -3
+    range(b=(-inf, inf), a=2)
+得到 [行 -9223372036854775808]
+    ZRANGE Pair.b[2] [9 .. 9] desc limit 2
+    HGETALL Pair -9223372036854775808
+    range('b', 9, 9, 2, True, False, {'a': 2})
+得到 ValueError: Pair.b 的分组列是 a，分组值要正好给出这些列，收到：['note']
+    range(b=(9, 9), note=1)
+    range('b', 9, 9, _group={'note': 1})
+    count(b=(9, 9), note=1)
+    count('b', 9, 9, _group={'note': 1})
+    get('b', 9, _group={'note': 1})
+得到 ValueError: Pair.b 的分组列是 a，分组值要正好给出这些列，收到：['owner', 'note']
+    range(b=(9, 9), owner=1, note=1)
+    count(b=(9, 9), owner=1, note=1)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['b']
+    range(b=None)
+得到 ValueError: Pair.b 是按 a 分组的索引，查询要同时给出这些分组列的值
+    range('b', 9, 9, {'a': 2})
+得到 ValueError: Pair 组件没有叫 9 的索引
+    range(9, 9, 'b', a=2)
+    count(9, 9, 'b', a=2)
+    get(9, 'b', a=2)
+得到 ValueError: Pair.b 的分组列是 a，分组值要正好给出这些列，收到：['a', 'note']
+    range('b', 9, 9, a=2, note=1)
+    count('b', 9, 9, a=2, note=1)
+    get('b', 9, a=2, note=1)
+得到 2
+    ZLEXCOUNT Pair.b[2] [1 .. 9]
+    count(b=(True, 9), a=2)
+    count(b=(np.float32(0.1), 9), a=2)
+得到 3
+    ZLEXCOUNT Pair.b[2] [9 .. 18446744073709551615]
+    count(b=(9, 2**70), a=2)
+    count(b=(9, inf), a=2)
+得到 2
+    ZLEXCOUNT Pair.b[2] [0 .. 9]
+    count(b=(-2**70, 9), a=2)
+得到 1
+    ZLEXCOUNT Pair.b[2] [8 .. 9]
+    count(b=(8, '(10'), a=2)
+    count(b=('[8', '(10'), a=2)
+得到 1
+    ZLEXCOUNT Pair.b[2] [8 .. 10]
+    count(b=(8, '[10'), a=2)
+    count(b=('[8', '[10'), a=2)
+    count(b=(8, 10), a=2)
+    count(b=(np.float32(8.0), np.float64(10.0)), a=2)
+得到 1
+    ZLEXCOUNT Pair.b[2] [9 .. 10]
+    count(b=('(8', '[10'), a=2)
+得到 3
+    ZLEXCOUNT Pair.b[2] [8 .. 18446744073709551615]
+    count(b=(8, inf), a=2)
+得到 2
+    ZLEXCOUNT Pair.b[2] [0 .. 10]
+    count(b=(-inf, 10), a=2)
+得到 4
+    ZLEXCOUNT Pair.b[2] [0 .. 18446744073709551615]
+    count(b=(-inf, inf), a=2)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['b']
+    count(b=None)
+得到 ValueError: Pair 的查询条件 ['b', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(b=9, note=1)
+得到 ValueError: Pair 的查询条件 ['b', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(b=9, owner=1, note=1)
+得到 ValueError: Pair.a 的分组值 2.5 不合法：不是整数
+    range(b=(9, 9), a=2.5)
+得到 []
+    ZRANGE Pair.b[1] [9 .. 9] limit 10
+    range(b=(9, 9), a=True)
+得到 ValueError: Pair.a 的分组值 None 不合法：整数列只收数字或数字字符串
+    range(b=(9, 9), a=None)
+得到 ValueError: Pair.a 的分组值 np.float32(0.1) 不合法：不是整数
+    range(b=(9, 9), a=np.float32(0.1))
+得到 ValueError: Pair.a 的分组值 1180591620717411303424 不合法：超出 int32 的范围
+    range(b=(9, 9), a=2**70)
+得到 ValueError: Pair.a 的分组值 -1180591620717411303424 不合法：超出 int32 的范围
+    range(b=(9, 9), a=-2**70)
+得到 ValueError: Pair.a 的分组值 nan 不合法：不是整数
+    range(b=(9, 9), a=nan)
+得到 ValueError: Pair.a 的分组值 inf 不合法：不是整数
+    range(b=(9, 9), a=inf)
+得到 ValueError: Pair.a 的分组值 'x' 不合法：不是数字
+    range(b=(9, 9), a='x')
+得到 ValueError: Pair.a 的分组值 '' 不合法：不是数字
+    range(b=(9, 9), a='')
+
+======== Rare ========
+行 0：{'_version': 3, 'heat': -2.25, 'id': 0, 'note': 1, 'owner': -1, 'uid': 48}
+行 12：{'_version': 3, 'heat': 0.0, 'id': 12, 'note': 2, 'owner': -1, 'uid': 3}
+行 4：{'_version': 3, 'heat': nan, 'id': 4, 'note': 2, 'owner': 3, 'uid': 53}
+行 5：{'_version': 3, 'heat': 1.5, 'id': 5, 'note': 0, 'owner': 3, 'uid': -23}
+行 9：{'_version': 3, 'heat': 0.0, 'id': 9, 'note': 0, 'owner': 1, 'uid': -17}
+行 1：{'_version': 3, 'heat': -2.25, 'id': 1, 'note': 1, 'owner': 0, 'uid': 42}
+行 2：{'_version': 3, 'heat': 0.0, 'id': 2, 'note': 0, 'owner': 2, 'uid': -41}
+行 18：{'_version': 3, 'heat': -2.25, 'id': 18, 'note': 1, 'owner': 3, 'uid': -44}
+行 7：{'_version': 3, 'heat': -2.25, 'id': 7, 'note': 0, 'owner': 3, 'uid': -28}
+行 11：{'_version': 3, 'heat': 0.0, 'id': 11, 'note': 1, 'owner': 1, 'uid': 12}
+行 -9223372036854775808：{'_version': 3, 'heat': 0.0, 'id': -9223372036854775808, 'note': 1, 'owner': 3, 'uid': -13}
+行 20：{'_version': 3, 'heat': -2.25, 'id': 20, 'note': 1, 'owner': 0, 'uid': 19}
+得到 行 0
+    ZRANGE Rare.heat [-2.25 .. -2.25] limit 1
+    HGETALL Rare 0
+    get(heat=-2.25)
+    get('heat', -2.25)
+    get(heat='-2.25')
+    get('heat', '-2.25')
+    get(heat=np.float64(-2.25))
+    get('heat', np.float64(-2.25))
+    get(heat=' -2.25')
+    get('heat', ' -2.25')
+    get(heat=b'-2.25')
+    get('heat', b'-2.25')
+    get('heat', -2.25, {})
+    get(index_name='heat', query_value=-2.25)
+    get('heat', -2.25, _group={})
+    get(heat=-2.25, _group={})
+得到 ValueError: upsert只能用于unique索引，Rare组件的heat不是unique索引
+    upsert(heat=-2.25)
+    upsert(heat='-2.25')
+    upsert(heat=-1.75)
+    upsert(heat=np.float64(-2.25))
+    upsert(heat=True)
+    upsert(heat=np.float32(0.1))
+    upsert(heat=2**70)
+    upsert(heat=-2**70)
+    upsert(heat=nan)
+    upsert(heat=inf)
+    upsert(heat='x')
+    upsert(heat='')
+    upsert(heat=' -2.25')
+    upsert(heat='-2.25.0')
+    upsert(heat=b'-2.25')
+得到 [行 0, 行 1, 行 7, 行 18, 行 20]
+    ZRANGE Rare.heat [-2.25 .. -2.25] limit 10
+    HGETALL Rare 0 1 7 18 20
+    range(heat=(-2.25, -2.25))
+    range(heat=('-2.25', '-2.25'))
+    range(heat=(np.float64(-2.25), np.float64(-2.25)))
+    range(heat=(' -2.25', ' -2.25'))
+    range(heat=(b'-2.25', b'-2.25'))
+    range(heat=(-2.25, None))
+    range(heat=('-2.25', -2.25))
+    range(heat=(-2.25, '-2.25'))
+    range(heat=(np.float64(-2.25), -2.25))
+    range(heat=(-2.25, np.float64(-2.25)))
+    range(heat=(' -2.25', -2.25))
+    range(heat=(-2.25, ' -2.25'))
+    range(heat=(b'-2.25', -2.25))
+    range(heat=(-2.25, b'-2.25'))
+    range(heat=(-2.25, '[-2.25'))
+    range(heat=('[-2.25', '[-2.25'))
+    range('heat', -2.25)
+    range('heat', -2.25, -2.25)
+    range('heat', -2.25, -2.25, _group=None)
+    range(index_name='heat', _left=-2.25)
+    range(heat=array([-2.25, -2.25]))
+    range('heat', -2.25, -2.25, _group={})
+    range(heat=(-2.25, -2.25), _group={})
+得到 5
+    ZLEXCOUNT Rare.heat [-2.25 .. -2.25]
+    count(heat=(-2.25, -2.25))
+    count(heat=('-2.25', '-2.25'))
+    count(heat=(np.float64(-2.25), np.float64(-2.25)))
+    count(heat=(' -2.25', ' -2.25'))
+    count(heat=(b'-2.25', b'-2.25'))
+    count(heat=(-2.25, None))
+    count(heat=('-2.25', -2.25))
+    count(heat=(-2.25, '-2.25'))
+    count(heat=(np.float64(-2.25), -2.25))
+    count(heat=(-2.25, np.float64(-2.25)))
+    count(heat=(' -2.25', -2.25))
+    count(heat=(-2.25, ' -2.25'))
+    count(heat=(b'-2.25', -2.25))
+    count(heat=(-2.25, b'-2.25'))
+    count(heat=(-2.25, '[-2.25'))
+    count(heat=('[-2.25', '[-2.25'))
+    count('heat', -2.25)
+    count('heat', -2.25, -2.25)
+    count('heat', -2.25, -2.25, _group=None)
+    count(index_name='heat', _left=-2.25)
+    count(heat=array([-2.25, -2.25]))
+    count('heat', -2.25, -2.25, _group={})
+    count(heat=(-2.25, -2.25), _group={})
+得到 None
+    ZRANGE Rare.heat [-1.75 .. -1.75] limit 1
+    get(heat=-1.75)
+    get('heat', -1.75)
+得到 []
+    ZRANGE Rare.heat [-1.75 .. -1.75] limit 10
+    range(heat=(-1.75, -1.75))
+得到 0
+    ZLEXCOUNT Rare.heat [-1.75 .. -1.75]
+    count(heat=(-1.75, -1.75))
+得到 None
+    ZRANGE Rare.heat [1.0 .. 1.0] limit 1
+    get(heat=True)
+    get('heat', True)
+得到 []
+    ZRANGE Rare.heat [1.0 .. 1.0] limit 10
+    range(heat=(True, True))
+得到 0
+    ZLEXCOUNT Rare.heat [1.0 .. 1.0]
+    count(heat=(True, True))
+得到 ValueError: Rare 的查询：heat 的值不能是 None
+    get(heat=None)
+    range(heat=(None, None))
+    count(heat=(None, None))
+    range(heat=(None, -2.25))
+    count(heat=(None, -2.25))
+    range(heat=(None, -2.25), limit=0)
+得到 ValueError: Rare 的 get：位置参数写法要同时给出 index_name 和 query_value，否则都不给、改用 字段=值 的 kwargs 写法
+    get('heat', None)
+    get('heat')
+    get(None, -2.25)
+得到 ValueError: Rare 的 upsert：heat 的值不能是 None
+    upsert(heat=None)
+得到 None
+    ZRANGE Rare.heat [0.0999755859375 .. 0.0999755859375] limit 1
+    get(heat=np.float32(0.1))
+    get('heat', np.float32(0.1))
+得到 []
+    ZRANGE Rare.heat [0.0999755859375 .. 0.0999755859375] limit 10
+    range(heat=(np.float32(0.1), np.float32(0.1)))
+得到 0
+    ZLEXCOUNT Rare.heat [0.0999755859375 .. 0.0999755859375]
+    count(heat=(np.float32(0.1), np.float32(0.1)))
+得到 None
+    ZRANGE Rare.heat [inf .. inf] limit 1
+    get(heat=2**70)
+    get('heat', 2**70)
+    get(heat=inf)
+    get('heat', inf)
+得到 []
+    ZRANGE Rare.heat [inf .. inf] limit 10
+    range(heat=(2**70, 2**70))
+    range(heat=(inf, inf))
+得到 0
+    ZLEXCOUNT Rare.heat [inf .. inf]
+    count(heat=(2**70, 2**70))
+    count(heat=(inf, inf))
+得到 None
+    ZRANGE Rare.heat [-inf .. -inf] limit 1
+    get(heat=-2**70)
+    get('heat', -2**70)
+得到 []
+    ZRANGE Rare.heat [-inf .. -inf] limit 10
+    range(heat=(-2**70, -2**70))
+得到 0
+    ZLEXCOUNT Rare.heat [-inf .. -inf]
+    count(heat=(-2**70, -2**70))
+得到 行 4
+    ZRANGE Rare.heat [nan .. nan] limit 1
+    HGETALL Rare 4
+    get(heat=nan)
+    get('heat', nan)
+得到 [行 4]
+    ZRANGE Rare.heat [nan .. nan] limit 10
+    HGETALL Rare 4
+    range(heat=(nan, nan))
+得到 1
+    ZLEXCOUNT Rare.heat [nan .. nan]
+    count(heat=(nan, nan))
+得到 ValueError: could not convert string to float: 'x'
+    get(heat='x')
+    get('heat', 'x')
+    range(heat=('x', 'x'))
+    count(heat=('x', 'x'))
+    range(heat=('x', -2.25))
+    range(heat=(-2.25, 'x'))
+    count(heat=('x', -2.25))
+    count(heat=(-2.25, 'x'))
+    range(heat=('x', -2.25), limit=0)
+得到 ValueError: could not convert string to float: ''
+    get(heat='')
+    get('heat', '')
+    range(heat=('', ''))
+    count(heat=('', ''))
+    range(heat=('', -2.25))
+    range(heat=(-2.25, ''))
+    count(heat=('', -2.25))
+    count(heat=(-2.25, ''))
+    range(heat=('', -2.25), limit=0)
+得到 ValueError: could not convert string to float: '-2.25.0'
+    get(heat='-2.25.0')
+    get('heat', '-2.25.0')
+    range(heat=('-2.25.0', '-2.25.0'))
+    count(heat=('-2.25.0', '-2.25.0'))
+    range(heat=('-2.25.0', -2.25))
+    range(heat=(-2.25, '-2.25.0'))
+    count(heat=('-2.25.0', -2.25))
+    count(heat=(-2.25, '-2.25.0'))
+    range(heat=('-2.25.0', -2.25), limit=0)
+得到 ValueError: Rare 的查询条件 ['heat', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    upsert(heat=-2.25, note=1)
+    get(heat=-2.25, note=1)
+得到 ValueError: 区间的下界大于上界：下界=-1.75，上界=-2.25（desc=True 时也按 (下界, 上界) 传）
+    range(heat=(-1.75, -2.25))
+    count(heat=(-1.75, -2.25))
+    range(heat=(-1.75, -2.25), limit=0)
+得到 [行 0, 行 1, 行 7, 行 18, 行 20]
+    ZRANGE Rare.heat [-2.25 .. -1.75] limit 10
+    HGETALL Rare 0 1 7 18 20
+    range(heat=(-2.25, -1.75))
+得到 ValueError: 区间的下界大于上界：下界=True，上界=-2.25（desc=True 时也按 (下界, 上界) 传）
+    range(heat=(True, -2.25))
+    count(heat=(True, -2.25))
+    range(heat=(True, -2.25), limit=0)
+得到 [行 0, 行 1, 行 7, 行 18, 行 20, 行 -9223372036854775808, 行 2, 行 9, 行 11, 行 12]
+    ZRANGE Rare.heat [-2.25 .. 1.0] limit 10
+    HGETALL Rare 0 1 7 18 20 -9223372036854775808 2 9 11 12
+    range(heat=(-2.25, True))
+得到 ValueError: 区间的下界大于上界：下界=0.10000000149011612，上界=-2.25（desc=True 时也按 (下界, 上界) 传）
+    range(heat=(np.float32(0.1), -2.25))
+    count(heat=(np.float32(0.1), -2.25))
+    range(heat=(np.float32(0.1), -2.25), limit=0)
+得到 [行 0, 行 1, 行 7, 行 18, 行 20, 行 -9223372036854775808, 行 2, 行 9, 行 11, 行 12]
+    ZRANGE Rare.heat [-2.25 .. 0.0999755859375] limit 10
+    HGETALL Rare 0 1 7 18 20 -9223372036854775808 2 9 11 12
+    range(heat=(-2.25, np.float32(0.1)))
+得到 ValueError: 区间的下界大于上界：下界=1180591620717411303424，上界=-2.25（desc=True 时也按 (下界, 上界) 传）
+    range(heat=(2**70, -2.25))
+    count(heat=(2**70, -2.25))
+    range(heat=(2**70, -2.25), limit=0)
+得到 [行 0, 行 1, 行 7, 行 18, 行 20, 行 -9223372036854775808, 行 2, 行 9, 行 11, 行 12]
+    ZRANGE Rare.heat [-2.25 .. inf] limit 10
+    HGETALL Rare 0 1 7 18 20 -9223372036854775808 2 9 11 12
+    range(heat=(-2.25, 2**70))
+    range(heat=(-2.25, inf))
+得到 [行 0, 行 1, 行 7, 行 18, 行 20]
+    ZRANGE Rare.heat [-inf .. -2.25] limit 10
+    HGETALL Rare 0 1 7 18 20
+    range(heat=(-2**70, -2.25))
+得到 ValueError: 区间的下界大于上界：下界=-2.25，上界=-1180591620717411303424（desc=True 时也按 (下界, 上界) 传）
+    range(heat=(-2.25, -2**70))
+    count(heat=(-2.25, -2**70))
+得到 ValueError: 区间的下界大于上界：下界=nan，上界=-2.25（desc=True 时也按 (下界, 上界) 传）
+    range(heat=(nan, -2.25))
+    count(heat=(nan, -2.25))
+    range(heat=(nan, -2.25), limit=0)
+得到 [行 0, 行 1, 行 7, 行 18, 行 20, 行 -9223372036854775808, 行 2, 行 9, 行 11, 行 12]
+    ZRANGE Rare.heat [-2.25 .. nan] limit 10
+    HGETALL Rare 0 1 7 18 20 -9223372036854775808 2 9 11 12
+    range(heat=(-2.25, nan))
+得到 ValueError: 区间的下界大于上界：下界=inf，上界=-2.25（desc=True 时也按 (下界, 上界) 传）
+    range(heat=(inf, -2.25))
+    count(heat=(inf, -2.25))
+    range(heat=(inf, -2.25), limit=0)
+得到 []
+    range(heat=(-2.25, '(-2.25'))
+    range(heat=('(-2.25', '(-2.25'))
+    range(heat=('(-2.25', '[-2.25'))
+    range(heat=('[-2.25', '(-2.25'))
+    range(heat=(-2.25, -2.25), limit=0)
+    range(heat=('-2.25', -2.25), limit=0)
+    range(heat=(np.float64(-2.25), -2.25), limit=0)
+    range(heat=(-2**70, -2.25), limit=0)
+    range(heat=(' -2.25', -2.25), limit=0)
+    range(heat=(b'-2.25', -2.25), limit=0)
+得到 [行 0, 行 1, 行 7, 行 18, 行 20]
+    ZRANGE Rare.heat [-3.25 .. -1.25) limit 10
+    HGETALL Rare 0 1 7 18 20
+    range(heat=(-3.25, '(-1.25'))
+    range(heat=('[-3.25', '(-1.25'))
+得到 [行 0, 行 1, 行 7, 行 18, 行 20]
+    ZRANGE Rare.heat [-3.25 .. -1.25] limit 10
+    HGETALL Rare 0 1 7 18 20
+    range(heat=(-3.25, '[-1.25'))
+    range(heat=('[-3.25', '[-1.25'))
+    range(heat=(-3.25, -1.25))
+    range(heat=(np.float32(-3.25), np.float64(-1.25)))
+得到 [行 0, 行 1, 行 7, 行 18, 行 20]
+    ZRANGE Rare.heat (-3.25 .. -1.25) limit 10
+    HGETALL Rare 0 1 7 18 20
+    range(heat=('(-3.25', '(-1.25'))
+得到 [行 0, 行 1, 行 7, 行 18, 行 20]
+    ZRANGE Rare.heat (-3.25 .. -1.25] limit 10
+    HGETALL Rare 0 1 7 18 20
+    range(heat=('(-3.25', '[-1.25'))
+得到 ValueError: 区间的下界大于上界：下界=-1.25，上界=-3.25（desc=True 时也按 (下界, 上界) 传）
+    range(heat=(-1.25, -3.25))
+    count(heat=(-1.25, -3.25))
+得到 [行 0, 行 1, 行 7, 行 18, 行 20, 行 -9223372036854775808, 行 2, 行 9, 行 11, 行 12]
+    ZRANGE Rare.heat [-3.25 .. inf] limit 10
+    HGETALL Rare 0 1 7 18 20 -9223372036854775808 2 9 11 12
+    range(heat=(-3.25, inf))
+得到 [行 0, 行 1, 行 7, 行 18, 行 20]
+    ZRANGE Rare.heat [-inf .. -1.25] limit 10
+    HGETALL Rare 0 1 7 18 20
+    range(heat=(-inf, -1.25))
+得到 [行 0, 行 1, 行 7, 行 18, 行 20, 行 -9223372036854775808, 行 2, 行 9, 行 11, 行 12]
+    ZRANGE Rare.heat [-inf .. inf] limit 10
+    HGETALL Rare 0 1 7 18 20 -9223372036854775808 2 9 11 12
+    range(heat=(-inf, inf))
+得到 [行 0, 行 1, 行 7, 行 18, 行 20]
+    ZRANGE Rare.heat [-2.75 .. -1.75] limit 10
+    HGETALL Rare 0 1 7 18 20
+    range(heat=(-2.75, -1.75))
+得到 []
+    ZRANGE Rare.heat [-2.05078125 .. -1.4501953125] limit 10
+    range(heat=(-2.05, -1.45))
+得到 [行 20, 行 18]
+    ZRANGE Rare.heat [-2.25 .. -2.25] desc limit 2
+    HGETALL Rare 20 18
+    range('heat', -2.25, -2.25, 2, True, False, None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['heat']
+    range(heat=(-2.25, -2.25, -2.25))
+    range(heat=None)
+得到 ValueError: range 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：[]
+    range()
+得到 ValueError: Rare 组件没有叫 note 的索引
+    range(note=(-2.25, -2.25))
+    count(note=(-2.25, -2.25))
+    get(note=-2.25)
+得到 ValueError: Rare 组件没有叫 nope 的索引
+    range(nope=(-2.25, -2.25))
+    count(nope=(-2.25, -2.25))
+    get(nope=-2.25)
+得到 AssertionError: 不使用kwargs形式时，left不能为空
+    range('heat')
+    count('heat')
+得到 ValueError: Rare.heat 不是复合索引，不能给分组值
+    range(heat=(-2.25, -2.25), note=1)
+    range(heat=(-2.25, -2.25), owner=1, note=1)
+    range('heat', -2.25, -2.25, _group={'note': 1})
+    range('heat', -2.25, -2.25, note=1)
+    count(heat=(-2.25, -2.25), note=1)
+    count(heat=(-2.25, -2.25), owner=1, note=1)
+    count('heat', -2.25, -2.25, _group={'note': 1})
+    count('heat', -2.25, -2.25, note=1)
+    get('heat', -2.25, _group={'note': 1})
+    get('heat', -2.25, note=1)
+得到 AssertionError: 不使用kwargs形式时，index_name不能为空
+    range(None, -2.25)
+    count(None, -2.25)
+得到 TypeError: range 的 limit 必须是整数，收到：{}
+    range('heat', -2.25, -2.25, {})
+得到 ValueError: 分组值必须是 {分组列: 值} 的 dict，收到：[1]
+    range('heat', -2.25, -2.25, _group=(1))
+    count('heat', -2.25, -2.25, _group=(1))
+    get('heat', -2.25, _group=(1))
+得到 ValueError: Rare 组件没有叫 -2.25 的索引
+    range(-2.25, -2.25, 'heat')
+    count(-2.25, -2.25, 'heat')
+    get(-2.25, 'heat')
+得到 5
+    ZLEXCOUNT Rare.heat [-2.25 .. -1.75]
+    count(heat=(-2.25, -1.75))
+得到 11
+    ZLEXCOUNT Rare.heat [-2.25 .. 1.0]
+    count(heat=(-2.25, True))
+得到 11
+    ZLEXCOUNT Rare.heat [-2.25 .. 0.0999755859375]
+    count(heat=(-2.25, np.float32(0.1)))
+得到 12
+    ZLEXCOUNT Rare.heat [-2.25 .. inf]
+    count(heat=(-2.25, 2**70))
+    count(heat=(-2.25, inf))
+得到 5
+    ZLEXCOUNT Rare.heat [-inf .. -2.25]
+    count(heat=(-2**70, -2.25))
+得到 11
+    ZLEXCOUNT Rare.heat [-2.25 .. nan]
+    count(heat=(-2.25, nan))
+得到 0
+    count(heat=(-2.25, '(-2.25'))
+    count(heat=('(-2.25', '(-2.25'))
+    count(heat=('(-2.25', '[-2.25'))
+    count(heat=('[-2.25', '(-2.25'))
+得到 5
+    ZLEXCOUNT Rare.heat [-3.25 .. -1.25)
+    count(heat=(-3.25, '(-1.25'))
+    count(heat=('[-3.25', '(-1.25'))
+得到 5
+    ZLEXCOUNT Rare.heat [-3.25 .. -1.25]
+    count(heat=(-3.25, '[-1.25'))
+    count(heat=('[-3.25', '[-1.25'))
+    count(heat=(-3.25, -1.25))
+    count(heat=(np.float32(-3.25), np.float64(-1.25)))
+得到 5
+    ZLEXCOUNT Rare.heat (-3.25 .. -1.25)
+    count(heat=('(-3.25', '(-1.25'))
+得到 5
+    ZLEXCOUNT Rare.heat (-3.25 .. -1.25]
+    count(heat=('(-3.25', '[-1.25'))
+得到 12
+    ZLEXCOUNT Rare.heat [-3.25 .. inf]
+    count(heat=(-3.25, inf))
+得到 5
+    ZLEXCOUNT Rare.heat [-inf .. -1.25]
+    count(heat=(-inf, -1.25))
+得到 12
+    ZLEXCOUNT Rare.heat [-inf .. inf]
+    count(heat=(-inf, inf))
+得到 5
+    ZLEXCOUNT Rare.heat [-2.75 .. -1.75]
+    count(heat=(-2.75, -1.75))
+得到 0
+    ZLEXCOUNT Rare.heat [-2.05078125 .. -1.4501953125]
+    count(heat=(-2.05, -1.45))
+得到 TypeError: SessionRepository.count() takes from 1 to 4 positional arguments but 8 were given
+    count('heat', -2.25, -2.25, 2, True, False, None)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：['heat']
+    count(heat=(-2.25, -2.25, -2.25))
+    count(heat=None)
+得到 ValueError: count 的 kwargs 写法要有且只有一个 字段=(下界, 上界)，其余是复合索引的分组值，收到：[]
+    count()
+得到 TypeError: SessionRepository.count() takes from 1 to 4 positional arguments but 5 were given
+    count('heat', -2.25, -2.25, {})
+得到 ValueError: Rare 的查询条件 [] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get()
+得到 ValueError: Rare 的查询条件 ['heat', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
+    get(heat=-2.25, owner=1, note=1)

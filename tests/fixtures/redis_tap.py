@@ -266,7 +266,7 @@ class RedisTap(CommandLog):
         self.after(name, hold, **options)
         return hold
 
-    async def _run_hooks(self, point: str, command: Command) -> None:
+    async def run_hooks(self, point: str, command: Command) -> None:
         for trap in list(self._traps):
             if (trap.point, trap.name) != (point, command.name):
                 continue
@@ -318,7 +318,7 @@ class RedisTap(CommandLog):
                         self.log.append(command)
                     subscribed |= command.name.endswith("SUBSCRIBE")
                     waiting.append(command)
-                    await self._run_hooks("before", command)
+                    await self.run_hooks("before", command)
                     redis_writer.write(_pack_command(command.args))
 
         async def to_client() -> None:
@@ -331,7 +331,7 @@ class RedisTap(CommandLog):
                     if not reply.startswith(b">"):  # RESP3 的推送，不是谁的回复
                         command = waiting[0]
                         command.reply = reply
-                        await self._run_hooks("after", command)
+                        await self.run_hooks("after", command)
                         reply = command.reply
                         waiting.popleft()
                     writer.write(reply)

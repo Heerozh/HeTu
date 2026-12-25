@@ -1,0 +1,1039 @@
+======== 整行没了 ========
+Unit.get_by_id(13)
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=10
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=1
+    NX Unit 13 RACE 'Unit.id id=13 observed absent'
+    HSET Unit 4 _version=2 note=10
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(key=115)
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=11
+    HGETALL Unit 4
+    得到 None
+commit
+    得到 InconsistentRangeRead: RACE: Inconsistent range read Unit.key id=13
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    得到 行 2
+edit Unit 4：note=12
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=2 2=1
+    HSET Unit 4 _version=3 note=12
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(owner=(-1, -1))
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    得到 [行 2, 行 10, 行 14, 行 20]
+edit Unit 4：note=13
+    HGETALL Unit 4
+    得到 None
+commit
+    得到 InconsistentRangeRead: RACE: Inconsistent range read Unit.owner id=13
+Unit.range(id=(-inf, inf), limit=-1)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    得到 [行 -9223372036854775808, 行 2, {'_version': 3, 'code': b'ab', 'grade': 0, 'id': 4, 'key': 112, 'kind': 'é', 'name': '(a', 'note': 12, 'owner': 1, 'rank': 0.0, 'score': 1.5, 'slot': 0, 'zone': 2}, 行 6, 行 9, 行 10, 行 14, 行 16, 行 17, 行 19, 行 20]
+edit Unit 4：note=14
+    得到 None
+commit
+    得到 InconsistentRangeRead: RACE: Inconsistent range read Unit.id id=13
+Unit.count(owner=(-1, -1))
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    得到 5
+edit Unit 4：note=15
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=3
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=4 note=15
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.upsert(name='17')
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    得到 {'_version': 0, 'code': b'', 'grade': 0, 'id': 1000001, 'key': 0, 'kind': '', 'name': '17', 'note': 0, 'owner': 0, 'rank': 0.0, 'score': 0.0, 'slot': 0, 'zone': 0}
+edit Unit 4：note=16
+    HGETALL Unit 4
+    得到 None
+commit
+    得到 InconsistentRangeRead: RACE: Inconsistent range read Unit.name id=13
+edit Unit 13：note=9
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=17
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=4
+    NX Unit 13 RACE 'Unit.id id=13 observed absent'
+    HSET Unit 4 _version=5 note=17
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+drop Unit 13
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=18
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=5
+    NX Unit 13 RACE 'Unit.id id=13 observed absent'
+    HSET Unit 4 _version=6 note=18
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+
+======== 少一个字段 ========
+Unit.get_by_id(13)
+    HGETALL Unit 13
+    得到 KeyError: b'note'
+edit Unit 4：note=10
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=1
+    HSET Unit 4 _version=2 note=10
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(key=115)
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    得到 KeyError: b'note'
+edit Unit 4：note=11
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=2
+    HSET Unit 4 _version=3 note=11
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    得到 行 2
+edit Unit 4：note=12
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=3 2=1
+    HSET Unit 4 _version=4 note=12
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(owner=(-1, -1))
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    得到 KeyError: b'note'
+edit Unit 4：note=13
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=4
+    HSET Unit 4 _version=5 note=13
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(id=(-inf, inf), limit=-1)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    得到 KeyError: b'note'
+edit Unit 4：note=14
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=5
+    HSET Unit 4 _version=6 note=14
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.count(owner=(-1, -1))
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    得到 5
+edit Unit 4：note=15
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=6
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=7 note=15
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.upsert(name='17')
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    得到 KeyError: b'note'
+edit Unit 4：note=16
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=7
+    HSET Unit 4 _version=8 note=16
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+edit Unit 13：note=9
+    HGETALL Unit 13
+    得到 KeyError: b'note'
+edit Unit 4：note=17
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=8
+    HSET Unit 4 _version=9 note=17
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+drop Unit 13
+    HGETALL Unit 13
+    得到 KeyError: b'note'
+edit Unit 4：note=18
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=9
+    HSET Unit 4 _version=10 note=18
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+
+======== 索引列和索引对不上 ========
+Unit.get_by_id(13)
+    HGETALL Unit 13
+    得到 {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': 3, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+edit Unit 4：note=10
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=1 13=1
+    HSET Unit 4 _version=2 note=10
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(key=115)
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    得到 {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': 3, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+edit Unit 4：note=11
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=2 13=1
+    HSET Unit 4 _version=3 note=11
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    得到 行 2
+edit Unit 4：note=12
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=3 2=1
+    HSET Unit 4 _version=4 note=12
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(owner=(-1, -1))
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    得到 [行 2, 行 10, {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': 3, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}, 行 14, 行 20]
+edit Unit 4：note=13
+    HGETALL Unit 4
+    得到 None
+commit
+    得到 InconsistentRangeRead: RACE: Inconsistent range read Unit.owner id=13
+Unit.range(id=(-inf, inf), limit=-1)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    得到 [行 -9223372036854775808, 行 2, {'_version': 4, 'code': b'ab', 'grade': 0, 'id': 4, 'key': 112, 'kind': 'é', 'name': '(a', 'note': 12, 'owner': 1, 'rank': 0.0, 'score': 1.5, 'slot': 0, 'zone': 2}, 行 6, 行 9, 行 10, {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': 3, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}, 行 14, 行 16, 行 17, 行 19, 行 20]
+edit Unit 4：note=14
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=4 -9223372036854775808=1 2=1 6=1 9=1 10=1 13=1 14=1 16=1 17=1 19=1 20=1
+    CNT Unit.id [-9223372036854775808 .. 9223372036854775807] = 12 'Unit.id'
+    HSET Unit 4 _version=5 note=14
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.count(owner=(-1, -1))
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    得到 5
+edit Unit 4：note=15
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=5
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=6 note=15
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.upsert(name='17')
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    得到 {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': 3, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+edit Unit 4：note=16
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=6 13=1
+    HSET Unit 4 _version=7 note=16
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+edit Unit 13：note=9
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=17
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 13=1 4=7
+    HSET Unit 13 _version=2 note=9
+    HSET Unit 4 _version=8 note=17
+    PUBLISH Unit 13 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4, 13}}]
+drop Unit 13
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=18
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=8 13=2
+    HSET Unit 4 _version=9 note=18
+    ZREM Unit 13: code b'\xff', grade 1, id 13, key 115, name '17', owner 3, rank['', 2] 2.5, score -2.5, slot[2] 9
+    DEL Unit 13
+    deleted 13
+    PUBLISH Unit 4 13
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4, 13}}]
+
+======== 写成了小数 ========
+Unit.get_by_id(13)
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: '2.0'
+edit Unit 4：note=10
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=1
+    HSET Unit 4 _version=2 note=10
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(key=115)
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: '2.0'
+edit Unit 4：note=11
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=2
+    HSET Unit 4 _version=3 note=11
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    得到 行 2
+edit Unit 4：note=12
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=3 2=1
+    HSET Unit 4 _version=4 note=12
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(owner=(-1, -1))
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    得到 ValueError: invalid literal for int() with base 10: '2.0'
+edit Unit 4：note=13
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=4
+    HSET Unit 4 _version=5 note=13
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(id=(-inf, inf), limit=-1)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    得到 ValueError: invalid literal for int() with base 10: '2.0'
+edit Unit 4：note=14
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=5
+    HSET Unit 4 _version=6 note=14
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.count(owner=(-1, -1))
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    得到 5
+edit Unit 4：note=15
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=6
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=7 note=15
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.upsert(name='17')
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: '2.0'
+edit Unit 4：note=16
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=7
+    HSET Unit 4 _version=8 note=16
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+edit Unit 13：note=9
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: '2.0'
+edit Unit 4：note=17
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=8
+    HSET Unit 4 _version=9 note=17
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+drop Unit 13
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: '2.0'
+edit Unit 4：note=18
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=9
+    HSET Unit 4 _version=10 note=18
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+
+======== 不是数字 ========
+Unit.get_by_id(13)
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=10
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=1
+    HSET Unit 4 _version=2 note=10
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(key=115)
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=11
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=2
+    HSET Unit 4 _version=3 note=11
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    得到 行 2
+edit Unit 4：note=12
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=3 2=1
+    HSET Unit 4 _version=4 note=12
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(owner=(-1, -1))
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=13
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=4
+    HSET Unit 4 _version=5 note=13
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(id=(-inf, inf), limit=-1)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=14
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=5
+    HSET Unit 4 _version=6 note=14
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.count(owner=(-1, -1))
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    得到 5
+edit Unit 4：note=15
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=6
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=7 note=15
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.upsert(name='17')
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=16
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=7
+    HSET Unit 4 _version=8 note=16
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+edit Unit 13：note=9
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=17
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=8
+    HSET Unit 4 _version=9 note=17
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+drop Unit 13
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=18
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=9
+    HSET Unit 4 _version=10 note=18
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+
+======== 带空格 ========
+Unit.get_by_id(13)
+    HGETALL Unit 13
+    得到 {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 7, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+edit Unit 4：note=10
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=1 13=1
+    HSET Unit 4 _version=2 note=10
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(key=115)
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    得到 {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 7, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+edit Unit 4：note=11
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=2 13=1
+    HSET Unit 4 _version=3 note=11
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    得到 行 2
+edit Unit 4：note=12
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=3 2=1
+    HSET Unit 4 _version=4 note=12
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(owner=(-1, -1))
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    得到 [行 2, 行 10, {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 7, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}, 行 14, 行 20]
+edit Unit 4：note=13
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=4 2=1 10=1 13=1 14=1 20=1
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=5 note=13
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(id=(-inf, inf), limit=-1)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    得到 [行 -9223372036854775808, 行 2, {'_version': 5, 'code': b'ab', 'grade': 0, 'id': 4, 'key': 112, 'kind': 'é', 'name': '(a', 'note': 13, 'owner': 1, 'rank': 0.0, 'score': 1.5, 'slot': 0, 'zone': 2}, 行 6, 行 9, 行 10, {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 7, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}, 行 14, 行 16, 行 17, 行 19, 行 20]
+edit Unit 4：note=14
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=5 -9223372036854775808=1 2=1 6=1 9=1 10=1 13=1 14=1 16=1 17=1 19=1 20=1
+    CNT Unit.id [-9223372036854775808 .. 9223372036854775807] = 12 'Unit.id'
+    HSET Unit 4 _version=6 note=14
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.count(owner=(-1, -1))
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    得到 5
+edit Unit 4：note=15
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=6
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=7 note=15
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.upsert(name='17')
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    得到 {'_version': 1, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 7, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+edit Unit 4：note=16
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=7 13=1
+    HSET Unit 4 _version=8 note=16
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+edit Unit 13：note=9
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=17
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 13=1 4=8
+    HSET Unit 13 _version=2 note=9
+    HSET Unit 4 _version=9 note=17
+    PUBLISH Unit 13 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4, 13}}]
+drop Unit 13
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=18
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=9 13=2
+    HSET Unit 4 _version=10 note=18
+    ZREM Unit 13: code b'\xff', grade 1, id 13, key 115, name '17', owner -1, rank['', 2] 2.5, score -2.5, slot[2] 9
+    DEL Unit 13
+    deleted 13
+    PUBLISH Unit 4 13
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4, 13}}]
+
+======== 超出范围 ========
+Unit.get_by_id(13)
+    HGETALL Unit 13
+    得到 OverflowError: Python integer 300 out of bounds for int8
+edit Unit 4：note=10
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=1
+    HSET Unit 4 _version=2 note=10
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(key=115)
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    得到 OverflowError: Python integer 300 out of bounds for int8
+edit Unit 4：note=11
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=2
+    HSET Unit 4 _version=3 note=11
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    得到 行 2
+edit Unit 4：note=12
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=3 2=1
+    HSET Unit 4 _version=4 note=12
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(owner=(-1, -1))
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    得到 OverflowError: Python integer 300 out of bounds for int8
+edit Unit 4：note=13
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=4
+    HSET Unit 4 _version=5 note=13
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(id=(-inf, inf), limit=-1)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    得到 OverflowError: Python integer 300 out of bounds for int8
+edit Unit 4：note=14
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=5
+    HSET Unit 4 _version=6 note=14
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.count(owner=(-1, -1))
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    得到 5
+edit Unit 4：note=15
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=6
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=7 note=15
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.upsert(name='17')
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    得到 OverflowError: Python integer 300 out of bounds for int8
+edit Unit 4：note=16
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=7
+    HSET Unit 4 _version=8 note=16
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+edit Unit 13：note=9
+    HGETALL Unit 13
+    得到 OverflowError: Python integer 300 out of bounds for int8
+edit Unit 4：note=17
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=8
+    HSET Unit 4 _version=9 note=17
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+drop Unit 13
+    HGETALL Unit 13
+    得到 OverflowError: Python integer 300 out of bounds for int8
+edit Unit 4：note=18
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=9
+    HSET Unit 4 _version=10 note=18
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+
+======== 版本号改过 ========
+Unit.get_by_id(13)
+    HGETALL Unit 13
+    得到 {'_version': 77, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+edit Unit 4：note=10
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=1 13=77
+    HSET Unit 4 _version=2 note=10
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(key=115)
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    得到 {'_version': 77, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+edit Unit 4：note=11
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=2 13=77
+    HSET Unit 4 _version=3 note=11
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    得到 行 2
+edit Unit 4：note=12
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=3 2=1
+    HSET Unit 4 _version=4 note=12
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(owner=(-1, -1))
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    得到 [行 2, 行 10, {'_version': 77, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}, 行 14, 行 20]
+edit Unit 4：note=13
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=4 2=1 10=1 13=77 14=1 20=1
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=5 note=13
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(id=(-inf, inf), limit=-1)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    得到 [行 -9223372036854775808, 行 2, {'_version': 5, 'code': b'ab', 'grade': 0, 'id': 4, 'key': 112, 'kind': 'é', 'name': '(a', 'note': 13, 'owner': 1, 'rank': 0.0, 'score': 1.5, 'slot': 0, 'zone': 2}, 行 6, 行 9, 行 10, {'_version': 77, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}, 行 14, 行 16, 行 17, 行 19, 行 20]
+edit Unit 4：note=14
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=5 -9223372036854775808=1 2=1 6=1 9=1 10=1 13=77 14=1 16=1 17=1 19=1 20=1
+    CNT Unit.id [-9223372036854775808 .. 9223372036854775807] = 12 'Unit.id'
+    HSET Unit 4 _version=6 note=14
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.count(owner=(-1, -1))
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    得到 5
+edit Unit 4：note=15
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=6
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=7 note=15
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.upsert(name='17')
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    得到 {'_version': 77, 'code': b'\xff', 'grade': 1, 'id': 13, 'key': 115, 'kind': '', 'name': '17', 'note': 0, 'owner': -1, 'rank': 2.5, 'score': -2.5, 'slot': 9, 'zone': 2}
+edit Unit 4：note=16
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=7 13=77
+    HSET Unit 4 _version=8 note=16
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+edit Unit 13：note=9
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=17
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 13=77 4=8
+    HSET Unit 13 _version=78 note=9
+    HSET Unit 4 _version=9 note=17
+    PUBLISH Unit 13 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4, 13}}]
+drop Unit 13
+    HGETALL Unit 13
+    得到 None
+edit Unit 4：note=18
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=9 13=78
+    HSET Unit 4 _version=10 note=18
+    ZREM Unit 13: code b'\xff', grade 1, id 13, key 115, name '17', owner -1, rank['', 2] 2.5, score -2.5, slot[2] 9
+    DEL Unit 13
+    deleted 13
+    PUBLISH Unit 4 13
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4, 13}}]
+
+======== 坏了两行 ========
+Unit.get_by_id(13)
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=10
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=1
+    HSET Unit 4 _version=2 note=10
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(key=115)
+    ZRANGE Unit.key [115 .. 115] limit 1
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=11
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=2
+    HSET Unit 4 _version=3 note=11
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.get(owner=-1)
+    ZRANGE Unit.owner [-1 .. -1] limit 1
+    HGETALL Unit 2
+    得到 行 2
+edit Unit 4：note=12
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=3 2=1
+    HSET Unit 4 _version=4 note=12
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(owner=(-1, -1))
+    ZRANGE Unit.owner [-1 .. -1] limit 10
+    HGETALL Unit 2 10 13 14 20
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=13
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=4
+    HSET Unit 4 _version=5 note=13
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.range(id=(-inf, inf), limit=-1)
+    ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
+    HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=14
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=5
+    HSET Unit 4 _version=6 note=14
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.count(owner=(-1, -1))
+    ZLEXCOUNT Unit.owner [-1 .. -1]
+    得到 5
+edit Unit 4：note=15
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=6
+    CNT Unit.owner [-1 .. -1] = 5 'Unit.owner'
+    HSET Unit 4 _version=7 note=15
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+Unit.upsert(name='17')
+    ZRANGE Unit.name ['17' .. '17'] limit 1
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=16
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=7
+    HSET Unit 4 _version=8 note=16
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+edit Unit 13：note=9
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=17
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=8
+    HSET Unit 4 _version=9 note=17
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
+drop Unit 13
+    HGETALL Unit 13
+    得到 ValueError: invalid literal for int() with base 10: 'x'
+edit Unit 4：note=18
+    HGETALL Unit 4
+    得到 None
+commit
+    master: 提交，和 Unit 1 同一个节点
+    VER Unit 4=9
+    HSET Unit 4 _version=10 note=18
+    PUBLISH Unit 4
+    得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]

@@ -1,14 +1,18 @@
 """
-内存里的后端：和 SQLite 后端一样模拟 Redis 的数据模型、跑同一份提交脚本（`sqlite/commit.py`），
-但没有 I/O、没有线程。给随机测试用：一个事务几毫秒，同一串操作做两遍时，读到的数据、协程的交错
-都一样。
+内存里的后端：和 SQLite 后端一样模拟 Redis 的数据模型、跑同一份提交脚本（`sqlite/commit.py`），但没有 I/O、没有线程，不用
+Docker，一个事务几毫秒。给事务的随机测试用。
+
+每次读库、提交都按 Redis 上同样的命令记进 `RedisTap` 的 log，前后也能插进别的事，和从网络上拦一样。
 """
 
 import asyncio
 import contextlib
+import itertools
 from bisect import bisect_left, bisect_right, insort
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, override
+
+from fixtures.redis_tap import Command, RedisTap
 
 from hetu.data.backend import Backend, BackendClient, RowFormat, TableReference
 from hetu.data.backend.base import parse_redis_int_
@@ -92,23 +96,31 @@ class MemoryStore:
 
 
 class MemoryClient(RedisModelClient):
-    """
-    在 `store` 上读写的后端客户端。每次读先让出 `pauses()` 次事件循环，再调 `before_read`：
-    前者造出几个协程交错的次序，后者用来在两次读之间插进别的事务的写入。
-    """
+    """在 `store` 上读写的后端客户端，扮演 node 这个节点"""
 
-    def __init__(self, store: MemoryStore) -> None:
+    def __init__(self, store: MemoryStore, tap: RedisTap, node: str) -> None:
         super().__init__("memory", False)
         self.store = store
-        self.payloads: list[bytes] = []
-        self.pauses: Callable[[], int] = lambda: 0
-        self.before_read: Callable[[], None] = lambda: None
+        self.tap = tap
+        self.node = node
+        self.trips = itertools.count(1)
 
-    async def _read(self, fn: Callable[..., Any], *args: Any) -> Any:
-        for _ in range(self.pauses()):
-            await asyncio.sleep(0)
-        self.before_read()
-        return fn(*args)
+    async def _trip(self, *requests: tuple[tuple, Callable[[], Any]]) -> list[Any]:
+        """一次往返：(命令, 怎么执行) 一条条发过去，回复一起回来"""
+        trip = next(self.trips)
+        commands = []
+        for args, _execute in requests:
+            raw = [arg if isinstance(arg, bytes) else str(arg).encode() for arg in args]
+            commands.append(Command(self.node, 0, trip, raw))
+        self.tap.log += commands
+        await asyncio.sleep(0)
+        replies = []
+        for command, (_args, execute) in zip(commands, requests):
+            await self.tap.run_hooks("before", command)
+            replies.append(execute())
+        for command in commands:
+            await self.tap.run_hooks("after", command)
+        return replies
 
     @override
     async def get(  # type: ignore[override]
@@ -122,34 +134,49 @@ class MemoryClient(RedisModelClient):
         self, table_ref: TableReference, row_ids: Sequence[int]
     ) -> list[dict[bytes, bytes]]:
         keys = [self.row_key(table_ref, row_id) for row_id in row_ids]
-        return await self._read(lambda: [self.store.hgetall(key) for key in keys])
+        return await self._trip(
+            *(
+                (("HGETALL", key), lambda key=key: self.store.hgetall(key))
+                for key in keys
+            )
+        )
 
     @override
     def zrange_bylex_(
         self, idx_key: str, b_left: bytes, b_right: bytes, desc: bool, limit: int
     ) -> Awaitable[list[bytes]]:
-        return self._read(
-            self.store.zrange_bylex, idx_key, b_left, b_right, desc, 0, limit
+        by = ("BYLEX", "REV") if desc else ("BYLEX",)
+        command = ("ZRANGE", idx_key, b_left, b_right, *by, "LIMIT", 0, limit)
+        read = self.store.zrange_bylex
+        return self._one(
+            command, lambda: read(idx_key, b_left, b_right, desc, 0, limit)
         )
 
     @override
     def zlexcount_(self, idx_key: str, lo: bytes, hi: bytes) -> Awaitable[int]:
-        return self._read(self.store.zlexcount, idx_key, lo, hi)
+        command = ("ZLEXCOUNT", idx_key, lo, hi)
+        return self._one(command, lambda: self.store.zlexcount(idx_key, lo, hi))
 
     @override
-    async def commit_script_(self, keys: list[str], args: list[bytes]) -> bytes | list:
-        self.payloads.append(args[0])
-        return run_commit(self.store, args[0])  # type: ignore[arg-type]
+    def commit_script_(self, keys: list[str], args: list[bytes]) -> Awaitable[Any]:
+        command = ("EVALSHA", "sha", len(keys), *keys, *args)
+        return self._one(command, lambda: run_commit(self.store, args[0]))  # type: ignore[arg-type]
+
+    async def _one(self, command: tuple, execute: Callable[[], Any]) -> Any:
+        (reply,) = await self._trip((command, execute))
+        return reply
 
 
 class MemoryBackend(Backend):
-    """只有一个 `MemoryClient` 的后端，读写都在它上面"""
+    """读写都在内存里的后端。读都走副本，副本看到的就是 master 的数据"""
 
-    def __init__(self, store: MemoryStore) -> None:
+    def __init__(self, store: MemoryStore, tap: RedisTap | None = None) -> None:
         # 不调 Backend.__init__：它按配置去连数据库
-        self._master = MemoryClient(store)
-        self._servants, self._all_clients = [], [self._master]
+        tap = tap or RedisTap()
+        self._master = MemoryClient(store, tap, "master")
+        self._servants = [MemoryClient(store, tap, "servant")]
+        self._all_clients = [self._master, *self._servants]
 
     @property
     def master_or_servant(self) -> BackendClient:
-        return self._master  # 不随机选，免得占用用例播了种的随机数
+        return self._servants[0]  # 不随机选，免得占用用例播了种的随机数

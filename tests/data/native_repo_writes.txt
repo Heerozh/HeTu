@@ -1,0 +1,509 @@
+======== Unit ========
+LookupError: Cannot update: row id not found in cache.
+    update 新行
+    update 新行，id 是 0
+    update 新行，版本号不是 0
+    update 新行，撞上库里没读过的
+    update 新行，撞上读过之后别人改成的
+    update 自己插入的，换个 id
+    update 没读过的
+    update 没读过的，换个 id
+    update 自己删掉的
+    update 自己删掉的，换个 id
+    update 自己挪走的，换个 id
+    update 读空过、又被别人占了的，换个 id
+AssertionError: row id(-8)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 新行
+    is_unique_conflicts(False,) 新行，版本号不是 0
+    is_unique_conflicts(False,) 新行，撞上库里没读过的
+    is_unique_conflicts(False,) 新行，撞上读过之后别人改成的
+    is_unique_conflicts(False,) 自己插入的，换个 id
+    is_unique_conflicts(False,) 没读过的，换个 id
+    is_unique_conflicts(False,) 自己删掉的，换个 id
+    is_unique_conflicts(False,) 自己挪走的，换个 id
+    is_unique_conflicts(False,) 读空过、又被别人占了的，换个 id
+AssertionError: row id(0)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 新行，id 是 0
+AssertionError: Insert row's _version must be 0.
+    insert 新行，版本号不是 0
+    insert 读过的，没改
+    insert 读过的，改了
+    insert 读过的，改了版本号
+    insert 读过的，unique 的列换成没人用的
+    insert 读过的，撞上自己插入的
+    insert 没读过的
+    insert 自己删掉的
+AssertionError: session中已存在该row id(-7)，插入操作必须没有旧数据。
+    insert 自己插入的，改了
+    is_unique_conflicts(True,) 自己插入的，改了
+UniqueViolation: Insert failed: row.? violates a unique index (duplicate within transaction)
+    insert 自己插入的，换个 id
+ValueError: No fields changed, cannot update.
+    update 读过的，没改
+AssertionError: session中已存在该row id(4)，插入操作必须没有旧数据。
+    is_unique_conflicts(True,) 读过的，没改
+    is_unique_conflicts(True,) 读过的，改了
+    is_unique_conflicts(True,) 读过的，改了版本号
+    is_unique_conflicts(True,) 读过的，unique 的列换成没人用的
+    is_unique_conflicts(True,) 读过的，撞上自己插入的
+ValueError: Cannot update _version field.
+    update 读过的，改了版本号
+UniqueViolation: Update failed: row.? violates a unique index (duplicate within transaction)
+    update 读过的，撞上自己插入的
+AssertionError: row id(20)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 没读过的
+AssertionError: row id(6)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 自己删掉的
+LookupError: Row not existing: not in cache or already deleted.
+    delete 读过的 '4'
+    delete 读过的 4.5
+    delete 读过的 True
+    delete 读过的 None
+    delete 读过的 np.float32(0.1)
+    delete 读过的 1180591620717411303424
+    delete 读过的 -1180591620717411303424
+    delete 读过的 nan
+    delete 读过的 inf
+    delete 读过的 'x'
+    delete 读过的 ''
+    delete 读过的 ' 4'
+    delete 读过的 '4.0'
+    delete 读过的 b'4'
+    delete 没读过的 20
+    delete 没读过的 '20'
+    delete 没读过的 20.0
+    delete 没读过的 20.5
+    delete 没读过的 np.float64(20.0)
+    delete 没读过的 True
+    delete 没读过的 None
+    delete 没读过的 np.float32(0.1)
+    delete 没读过的 1180591620717411303424
+    delete 没读过的 -1180591620717411303424
+    delete 没读过的 nan
+    delete 没读过的 inf
+    delete 没读过的 'x'
+    delete 没读过的 ''
+    delete 没读过的 ' 20'
+    delete 没读过的 '20.0'
+    delete 没读过的 b'20'
+    delete 没读过的 np.int64(20)
+    delete 自己删掉的 6
+    delete 自己删掉的 '6'
+    delete 自己删掉的 6.0
+    delete 自己删掉的 6.5
+    delete 自己删掉的 np.float64(6.0)
+    delete 自己删掉的 True
+    delete 自己删掉的 None
+    delete 自己删掉的 np.float32(0.1)
+    delete 自己删掉的 1180591620717411303424
+    delete 自己删掉的 -1180591620717411303424
+    delete 自己删掉的 nan
+    delete 自己删掉的 inf
+    delete 自己删掉的 'x'
+    delete 自己删掉的 ''
+    delete 自己删掉的 ' 6'
+    delete 自己删掉的 '6.0'
+    delete 自己删掉的 b'6'
+    delete 自己删掉的 np.int64(6)
+    delete 自己插入的 '-7'
+    delete 自己插入的 -6.5
+    delete 自己插入的 True
+    delete 自己插入的 None
+    delete 自己插入的 np.float32(0.1)
+    delete 自己插入的 1180591620717411303424
+    delete 自己插入的 -1180591620717411303424
+    delete 自己插入的 nan
+    delete 自己插入的 inf
+    delete 自己插入的 'x'
+    delete 自己插入的 ''
+    delete 自己插入的 ' -7'
+    delete 自己插入的 '-7.0'
+    delete 自己插入的 b'-7'
+
+======== Entry ========
+LookupError: Cannot update: row id not found in cache.
+    update 新行
+    update 新行，id 是 0
+    update 新行，版本号不是 0
+    update 新行，撞上库里没读过的
+    update 新行，撞上读过之后别人改成的
+    update 自己插入的，换个 id
+    update 没读过的
+    update 没读过的，换个 id
+    update 自己删掉的
+    update 自己删掉的，换个 id
+    update 自己挪走的，换个 id
+    update 读空过、又被别人占了的，换个 id
+    update 新行，带着号
+AssertionError: row id(-8)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 新行
+    is_unique_conflicts(False,) 新行，版本号不是 0
+    is_unique_conflicts(False,) 新行，撞上库里没读过的
+    is_unique_conflicts(False,) 新行，撞上读过之后别人改成的
+    is_unique_conflicts(False,) 自己插入的，换个 id
+    is_unique_conflicts(False,) 没读过的，换个 id
+    is_unique_conflicts(False,) 自己删掉的，换个 id
+    is_unique_conflicts(False,) 自己挪走的，换个 id
+    is_unique_conflicts(False,) 读空过、又被别人占了的，换个 id
+    is_unique_conflicts(False,) 新行，带着号
+AssertionError: row id(0)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 新行，id 是 0
+AssertionError: Insert row's _version must be 0.
+    insert 新行，版本号不是 0
+    insert 读过的，没改
+    insert 读过的，改了
+    insert 读过的，改了版本号
+    insert 读过的，unique 的列换成没人用的
+    insert 读过的，撞上自己插入的
+    insert 没读过的
+    insert 自己删掉的
+    insert 有号的，改号
+    insert 有号的，换组
+    insert 没有号的，改号
+    insert 没有号的，换组
+    insert 号是负数的，改号
+    insert 号是负数的，换组
+AssertionError: session中已存在该row id(-7)，插入操作必须没有旧数据。
+    insert 自己插入的，改了
+    is_unique_conflicts(True,) 自己插入的，改了
+UniqueViolation: Insert failed: row.uid violates a unique index (duplicate within transaction)
+    insert 自己插入的，换个 id
+ValueError: No fields changed, cannot update.
+    update 读过的，没改
+AssertionError: session中已存在该row id(1)，插入操作必须没有旧数据。
+    is_unique_conflicts(True,) 读过的，没改
+    is_unique_conflicts(True,) 读过的，改了
+    is_unique_conflicts(True,) 读过的，改了版本号
+    is_unique_conflicts(True,) 读过的，unique 的列换成没人用的
+    is_unique_conflicts(True,) 读过的，撞上自己插入的
+ValueError: Cannot update _version field.
+    update 读过的，改了版本号
+UniqueViolation: Update failed: row.uid violates a unique index (duplicate within transaction)
+    update 读过的，撞上自己插入的
+AssertionError: row id(-3)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 没读过的
+AssertionError: row id(2)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 自己删掉的
+ValueError: Entry.seq 是提交序号列（commit_seq），号由提交时发，insert 时必须是 0，收到：3
+    insert 新行，带着号
+ValueError: Entry.seq 是提交序号列（commit_seq），号由提交时发，不能修改
+    update 有号的，改号
+    update 没有号的，改号
+    update 号是负数的，改号
+AssertionError: session中已存在该row id(9223372036854775807)，插入操作必须没有旧数据。
+    is_unique_conflicts(True,) 有号的，改号
+    is_unique_conflicts(True,) 有号的，换组
+ValueError: Entry.owner 是提交序号列 seq 的分组列，这一行已经有号（1），不能改分组列：搬到别的组会和那一组的号重复
+    update 有号的，换组
+AssertionError: session中已存在该row id(9)，插入操作必须没有旧数据。
+    is_unique_conflicts(True,) 没有号的，改号
+    is_unique_conflicts(True,) 没有号的，换组
+AssertionError: session中已存在该row id(3)，插入操作必须没有旧数据。
+    is_unique_conflicts(True,) 号是负数的，改号
+    is_unique_conflicts(True,) 号是负数的，换组
+LookupError: Row not existing: not in cache or already deleted.
+    delete 读过的 '1'
+    delete 读过的 1.5
+    delete 读过的 None
+    delete 读过的 np.float32(0.1)
+    delete 读过的 1180591620717411303424
+    delete 读过的 -1180591620717411303424
+    delete 读过的 nan
+    delete 读过的 inf
+    delete 读过的 'x'
+    delete 读过的 ''
+    delete 读过的 ' 1'
+    delete 读过的 '1.0'
+    delete 读过的 b'1'
+    delete 没读过的 -3
+    delete 没读过的 '-3'
+    delete 没读过的 -3.0
+    delete 没读过的 -2.5
+    delete 没读过的 np.float64(-3.0)
+    delete 没读过的 None
+    delete 没读过的 np.float32(0.1)
+    delete 没读过的 1180591620717411303424
+    delete 没读过的 -1180591620717411303424
+    delete 没读过的 nan
+    delete 没读过的 inf
+    delete 没读过的 'x'
+    delete 没读过的 ''
+    delete 没读过的 ' -3'
+    delete 没读过的 '-3.0'
+    delete 没读过的 b'-3'
+    delete 没读过的 np.int64(-3)
+    delete 自己删掉的 2
+    delete 自己删掉的 '2'
+    delete 自己删掉的 2.0
+    delete 自己删掉的 2.5
+    delete 自己删掉的 np.float64(2.0)
+    delete 自己删掉的 None
+    delete 自己删掉的 np.float32(0.1)
+    delete 自己删掉的 1180591620717411303424
+    delete 自己删掉的 -1180591620717411303424
+    delete 自己删掉的 nan
+    delete 自己删掉的 inf
+    delete 自己删掉的 'x'
+    delete 自己删掉的 ''
+    delete 自己删掉的 ' 2'
+    delete 自己删掉的 '2.0'
+    delete 自己删掉的 b'2'
+    delete 自己删掉的 np.int64(2)
+    delete 自己插入的 '-7'
+    delete 自己插入的 -6.5
+    delete 自己插入的 None
+    delete 自己插入的 np.float32(0.1)
+    delete 自己插入的 1180591620717411303424
+    delete 自己插入的 -1180591620717411303424
+    delete 自己插入的 nan
+    delete 自己插入的 inf
+    delete 自己插入的 'x'
+    delete 自己插入的 ''
+    delete 自己插入的 ' -7'
+    delete 自己插入的 '-7.0'
+    delete 自己插入的 b'-7'
+
+======== Pair ========
+LookupError: Cannot update: row id not found in cache.
+    update 新行
+    update 新行，id 是 0
+    update 新行，版本号不是 0
+    update 新行，撞上库里没读过的
+    update 新行，撞上读过之后别人改成的
+    update 自己插入的，换个 id
+    update 没读过的
+    update 没读过的，换个 id
+    update 自己删掉的
+    update 自己删掉的，换个 id
+    update 自己挪走的，换个 id
+    update 读空过、又被别人占了的，换个 id
+AssertionError: row id(-8)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 新行
+    is_unique_conflicts(False,) 新行，版本号不是 0
+    is_unique_conflicts(False,) 新行，撞上库里没读过的
+    is_unique_conflicts(False,) 新行，撞上读过之后别人改成的
+    is_unique_conflicts(False,) 自己插入的，换个 id
+    is_unique_conflicts(False,) 没读过的，换个 id
+    is_unique_conflicts(False,) 自己删掉的，换个 id
+    is_unique_conflicts(False,) 自己挪走的，换个 id
+    is_unique_conflicts(False,) 读空过、又被别人占了的，换个 id
+AssertionError: row id(0)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 新行，id 是 0
+AssertionError: Insert row's _version must be 0.
+    insert 新行，版本号不是 0
+    insert 读过的，没改
+    insert 读过的，改了
+    insert 读过的，改了版本号
+    insert 读过的，unique 的列换成没人用的
+    insert 读过的，撞上自己插入的
+    insert 没读过的
+    insert 自己删掉的
+AssertionError: session中已存在该row id(-7)，插入操作必须没有旧数据。
+    insert 自己插入的，改了
+    is_unique_conflicts(True,) 自己插入的，改了
+UniqueViolation: Insert failed: row.? violates a unique index (duplicate within transaction)
+    insert 自己插入的，换个 id
+    upsert 新建，什么都没改
+ValueError: No fields changed, cannot update.
+    update 读过的，没改
+AssertionError: session中已存在该row id(-3)，插入操作必须没有旧数据。
+    is_unique_conflicts(True,) 读过的，没改
+    is_unique_conflicts(True,) 读过的，改了
+    is_unique_conflicts(True,) 读过的，改了版本号
+    is_unique_conflicts(True,) 读过的，unique 的列换成没人用的
+    is_unique_conflicts(True,) 读过的，撞上自己插入的
+ValueError: Cannot update _version field.
+    update 读过的，改了版本号
+UniqueViolation: Update failed: row.? violates a unique index (duplicate within transaction)
+    update 读过的，撞上自己插入的
+AssertionError: row id(6)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 没读过的
+AssertionError: row id(11)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 自己删掉的
+LookupError: Row not existing: not in cache or already deleted.
+    delete 读过的 '-3'
+    delete 读过的 -2.5
+    delete 读过的 True
+    delete 读过的 None
+    delete 读过的 np.float32(0.1)
+    delete 读过的 1180591620717411303424
+    delete 读过的 -1180591620717411303424
+    delete 读过的 nan
+    delete 读过的 inf
+    delete 读过的 'x'
+    delete 读过的 ''
+    delete 读过的 ' -3'
+    delete 读过的 '-3.0'
+    delete 读过的 b'-3'
+    delete 没读过的 6
+    delete 没读过的 '6'
+    delete 没读过的 6.0
+    delete 没读过的 6.5
+    delete 没读过的 np.float64(6.0)
+    delete 没读过的 True
+    delete 没读过的 None
+    delete 没读过的 np.float32(0.1)
+    delete 没读过的 1180591620717411303424
+    delete 没读过的 -1180591620717411303424
+    delete 没读过的 nan
+    delete 没读过的 inf
+    delete 没读过的 'x'
+    delete 没读过的 ''
+    delete 没读过的 ' 6'
+    delete 没读过的 '6.0'
+    delete 没读过的 b'6'
+    delete 没读过的 np.int64(6)
+    delete 自己删掉的 11
+    delete 自己删掉的 '11'
+    delete 自己删掉的 11.0
+    delete 自己删掉的 11.5
+    delete 自己删掉的 np.float64(11.0)
+    delete 自己删掉的 True
+    delete 自己删掉的 None
+    delete 自己删掉的 np.float32(0.1)
+    delete 自己删掉的 1180591620717411303424
+    delete 自己删掉的 -1180591620717411303424
+    delete 自己删掉的 nan
+    delete 自己删掉的 inf
+    delete 自己删掉的 'x'
+    delete 自己删掉的 ''
+    delete 自己删掉的 ' 11'
+    delete 自己删掉的 '11.0'
+    delete 自己删掉的 b'11'
+    delete 自己删掉的 np.int64(11)
+    delete 自己插入的 '-7'
+    delete 自己插入的 -6.5
+    delete 自己插入的 True
+    delete 自己插入的 None
+    delete 自己插入的 np.float32(0.1)
+    delete 自己插入的 1180591620717411303424
+    delete 自己插入的 -1180591620717411303424
+    delete 自己插入的 nan
+    delete 自己插入的 inf
+    delete 自己插入的 'x'
+    delete 自己插入的 ''
+    delete 自己插入的 ' -7'
+    delete 自己插入的 '-7.0'
+    delete 自己插入的 b'-7'
+
+======== Rare ========
+LookupError: Cannot update: row id not found in cache.
+    update 新行
+    update 新行，id 是 0
+    update 新行，版本号不是 0
+    update 新行，撞上库里没读过的
+    update 新行，撞上读过之后别人改成的
+    update 自己插入的，换个 id
+    update 没读过的
+    update 没读过的，换个 id
+    update 自己删掉的
+    update 自己删掉的，换个 id
+    update 自己挪走的，换个 id
+    update 读空过、又被别人占了的，换个 id
+AssertionError: row id(-8)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 新行
+    is_unique_conflicts(False,) 新行，版本号不是 0
+    is_unique_conflicts(False,) 新行，撞上库里没读过的
+    is_unique_conflicts(False,) 新行，撞上读过之后别人改成的
+    is_unique_conflicts(False,) 自己插入的，换个 id
+    is_unique_conflicts(False,) 没读过的，换个 id
+    is_unique_conflicts(False,) 自己删掉的，换个 id
+    is_unique_conflicts(False,) 自己挪走的，换个 id
+    is_unique_conflicts(False,) 读空过、又被别人占了的，换个 id
+AssertionError: row id(0)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 新行，id 是 0
+AssertionError: Insert row's _version must be 0.
+    insert 新行，版本号不是 0
+    insert 读过的，没改
+    insert 读过的，改了
+    insert 读过的，改了版本号
+    insert 读过的，unique 的列换成没人用的
+    insert 读过的，撞上自己插入的
+    insert 没读过的
+    insert 自己删掉的
+AssertionError: session中已存在该row id(-7)，插入操作必须没有旧数据。
+    insert 自己插入的，改了
+    is_unique_conflicts(True,) 自己插入的，改了
+UniqueViolation: Insert failed: row.uid violates a unique index (duplicate within transaction)
+    insert 自己插入的，换个 id
+ValueError: No fields changed, cannot update.
+    update 读过的，没改
+AssertionError: session中已存在该row id(20)，插入操作必须没有旧数据。
+    is_unique_conflicts(True,) 读过的，没改
+    is_unique_conflicts(True,) 读过的，改了
+    is_unique_conflicts(True,) 读过的，改了版本号
+    is_unique_conflicts(True,) 读过的，unique 的列换成没人用的
+    is_unique_conflicts(True,) 读过的，撞上自己插入的
+ValueError: Cannot update _version field.
+    update 读过的，改了版本号
+UniqueViolation: Update failed: row.uid violates a unique index (duplicate within transaction)
+    update 读过的，撞上自己插入的
+AssertionError: row id(11)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 没读过的
+AssertionError: row id(7)在session中未寻到，更新操作必须有旧数据。
+    is_unique_conflicts(False,) 自己删掉的
+LookupError: Row not existing: not in cache or already deleted.
+    delete 读过的 '20'
+    delete 读过的 20.5
+    delete 读过的 True
+    delete 读过的 None
+    delete 读过的 np.float32(0.1)
+    delete 读过的 1180591620717411303424
+    delete 读过的 -1180591620717411303424
+    delete 读过的 nan
+    delete 读过的 inf
+    delete 读过的 'x'
+    delete 读过的 ''
+    delete 读过的 ' 20'
+    delete 读过的 '20.0'
+    delete 读过的 b'20'
+    delete 没读过的 11
+    delete 没读过的 '11'
+    delete 没读过的 11.0
+    delete 没读过的 11.5
+    delete 没读过的 np.float64(11.0)
+    delete 没读过的 True
+    delete 没读过的 None
+    delete 没读过的 np.float32(0.1)
+    delete 没读过的 1180591620717411303424
+    delete 没读过的 -1180591620717411303424
+    delete 没读过的 nan
+    delete 没读过的 inf
+    delete 没读过的 'x'
+    delete 没读过的 ''
+    delete 没读过的 ' 11'
+    delete 没读过的 '11.0'
+    delete 没读过的 b'11'
+    delete 没读过的 np.int64(11)
+    delete 自己删掉的 7
+    delete 自己删掉的 '7'
+    delete 自己删掉的 7.0
+    delete 自己删掉的 7.5
+    delete 自己删掉的 np.float64(7.0)
+    delete 自己删掉的 True
+    delete 自己删掉的 None
+    delete 自己删掉的 np.float32(0.1)
+    delete 自己删掉的 1180591620717411303424
+    delete 自己删掉的 -1180591620717411303424
+    delete 自己删掉的 nan
+    delete 自己删掉的 inf
+    delete 自己删掉的 'x'
+    delete 自己删掉的 ''
+    delete 自己删掉的 ' 7'
+    delete 自己删掉的 '7.0'
+    delete 自己删掉的 b'7'
+    delete 自己删掉的 np.int64(7)
+    delete 自己插入的 '-7'
+    delete 自己插入的 -6.5
+    delete 自己插入的 True
+    delete 自己插入的 None
+    delete 自己插入的 np.float32(0.1)
+    delete 自己插入的 1180591620717411303424
+    delete 自己插入的 -1180591620717411303424
+    delete 自己插入的 nan
+    delete 自己插入的 inf
+    delete 自己插入的 'x'
+    delete 自己插入的 ''
+    delete 自己插入的 ' -7'
+    delete 自己插入的 '-7.0'
+    delete 自己插入的 b'-7'
