@@ -802,7 +802,7 @@ def test_insert_cost_flat_in_big_transaction(mod_item_model):
     import time
     from types import SimpleNamespace
 
-    from hetu.data.backend.session import Session
+    from hetu.data.backend import Session, SessionRepository
 
     Item = mod_item_model
     rows = []
@@ -813,7 +813,10 @@ def test_insert_cost_flat_in_big_transaction(mod_item_model):
 
     async def insert_all() -> list[float]:
         # insert 不读写数据库，Session 不需要真的后端
-        session = Session(SimpleNamespace(master=None), "TestServer", 1)  # type: ignore
+        backend = SimpleNamespace(
+            master=None, repository_cls_=lambda: SessionRepository
+        )
+        session = Session(backend, "TestServer", 1)  # type: ignore
         await session.__aenter__()
         repo = session.using(Item)
         costs = []

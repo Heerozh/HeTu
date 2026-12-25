@@ -49,6 +49,11 @@ public:
         bytes_ += key;
         ends_.push_back(bytes_.size());
     }
+    // 只留前 n 个
+    void truncate(std::size_t n) {
+        ends_.resize(n);
+        bytes_.resize(n == 0 ? 0 : ends_[n - 1]);
+    }
     bool operator==(const KeyList&) const = default;
 
 private:
@@ -235,6 +240,7 @@ public:
     // 已经记过的，只在原来没带观察时补上，见 IdentityMap.mark_absent
     void mark_absent(int index, std::string_view value, std::unique_ptr<Observation> seen = nullptr);
     void mark_absent_id(std::int64_t id);
+    bool observed_absent_id(std::int64_t id) const;
     const Absent* find_absent(int index, std::string_view value) const;
     // 这一行在哪些 unique 索引上的值是本事务读空过的
     std::vector<int> absent_indexes(int e) const;
@@ -271,6 +277,7 @@ private:
     int add_cell(const char* row);
     void open();
     void note_absent_id();
+    std::string id_value(std::int64_t id) const;
     std::uint64_t value_hash(int index, const char* row) const;
     template <class F>
     bool any_match(int index, const char* value, F&& found);
@@ -305,6 +312,8 @@ private:
 class SessionCore {
 public:
     SessionCore() = default;
+    // 每份一个，不重复。记着它就认得出还是不是同一份，不用拿着整份缓存。不能比地址：旧的释放之后，新的可能正好在同一个地方
+    const std::uint64_t serial = ++last_serial_;
     SessionCore(const SessionCore&) = delete;
     SessionCore& operator=(const SessionCore&) = delete;
 
@@ -327,6 +336,8 @@ public:
 
 private:
     friend class Table;
+
+    static inline std::uint64_t last_serial_ = 0;
 
     std::vector<std::unique_ptr<Table>> tables_;
     std::vector<Table*> cached_, observed_, with_absent_ids_;

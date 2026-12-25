@@ -15,12 +15,11 @@ from ...i18n import _
 from ...native import core
 from .base import RaceCondition
 from .idmap import IdentityMap
-from .repo import SessionRepository
 
 if TYPE_CHECKING:
     from hetu.data.component import BaseComponent
 
-    from . import Backend, BackendClient
+    from . import Backend, BackendClient, SessionRepository
 
 
 type CommitFn = Callable[
@@ -99,8 +98,8 @@ class Session(AbstractAsyncContextManager):
         self._idmap = new_idmap_()
         self._entered = False
 
-    def using(self, comp_cls: type[BaseComponent]):
-        return SessionRepository(self, comp_cls)
+    def using(self, comp_cls: type[BaseComponent]) -> SessionRepository:
+        return self._backend.repository_cls_()(self, comp_cls)
 
     @property
     def master(self) -> BackendClient:

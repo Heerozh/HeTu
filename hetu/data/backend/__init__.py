@@ -45,6 +45,8 @@ import random
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from ...native import core
+
 if TYPE_CHECKING:
     from ..component import BaseComponent
     from ..sub import SubscriptionHub
@@ -54,6 +56,10 @@ class Backend:
     """
     管理master, servants连接。
     """
+
+    # repository_cls_ 的结论，和下结论时的事件循环
+    _repository_cls: type[SessionRepository] = SessionRepository
+    _repository_loop: asyncio.AbstractEventLoop | None = None
 
     def __init__(self, config: dict):
         """
@@ -85,7 +91,7 @@ class Backend:
         #   反之降低此值减少主数据库读取负载，但提高冲突概率，也许反而会增加master负载。
         self._master_weight = config.get("master_weight", 1.0)
         self._all_clients = self._servants + [self._master]
-        self._all_weights = [1.0] * len(self._servants) + [self._master_weight]
+        self._total_weight = len(self._servants) + self._master_weight
         # 本进程在这个 backend 上的 worker 级订阅器（见 `SubscriptionHub.of`）：第一次建订阅门面时
         # 懒建，随本对象关闭
         self.sub_hub_: SubscriptionHub | None = None
@@ -148,7 +154,9 @@ class Backend:
         """
         返回主数据库连接或一个从数据库连接，随机选择。
         """
-        return random.choices(self._all_clients, self._all_weights)[0]
+        # 从数据库的权重都是 1，落在它们后面的是主数据库。每次读都要选，random.choices 要慢五六倍
+        i = int(random.random() * self._total_weight)
+        return self._servants[i] if i < len(self._servants) else self._master
 
     def get_table_maintenance(self) -> TableMaintenance:
         """
@@ -166,6 +174,26 @@ class Backend:
         """
         first, *rest = self._servants
         return first.get_mq_client(*rest)
+
+    def repository_cls_(self) -> type[SessionRepository]:
+        """
+        内部方法：`Session.using` 用哪个类。每个节点都用得了 C++ 内核的连接池时是 `NativeRepository`，
+        否则是 `SessionRepository`。用不用得了和事件循环有关，换了循环要重新看
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return SessionRepository
+        if loop is not self._repository_loop:
+            self._repository_cls = SessionRepository
+            if core is not None and all(
+                client.native_pool_() is not None for client in self._all_clients
+            ):
+                from .native_repo import NativeRepository
+
+                self._repository_cls = NativeRepository
+            self._repository_loop = loop
+        return self._repository_cls
 
     def session(self, instance: str, cluster_id: int) -> Session:
         """

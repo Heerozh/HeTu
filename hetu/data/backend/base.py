@@ -1151,6 +1151,13 @@ class BackendClient:
         """
         raise NotImplementedError
 
+    def native_pool_(self) -> Any | None:
+        """
+        内部方法：C++ 内核的连接池（`core.Pool`），`ctx.repo` 的读由内核直接在上面做。None 是用不了
+        内核，由 `SessionRepository` 经本类的方法读
+        """
+        return None
+
     def check_range_(
         self,
         table_ref: TableReference,

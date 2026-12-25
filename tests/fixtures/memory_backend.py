@@ -10,7 +10,7 @@ from bisect import bisect_left, bisect_right, insort
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, override
 
-from hetu.data.backend import RowFormat, Session, TableReference
+from hetu.data.backend import RowFormat, Session, SessionRepository, TableReference
 from hetu.data.backend.base import parse_redis_int_
 from hetu.data.backend.redis_model import RedisModelClient
 from hetu.data.backend.sqlite.commit import run_commit
@@ -147,6 +147,9 @@ class MemoryBackend:
 
     def __init__(self, store: MemoryStore) -> None:
         self.master = self.master_or_servant = MemoryClient(store)
+
+    def repository_cls_(self) -> type[SessionRepository]:
+        return SessionRepository
 
     def session(self, instance: str, cluster_id: int) -> Session:
         return Session(self, instance, cluster_id)  # type: ignore[arg-type]

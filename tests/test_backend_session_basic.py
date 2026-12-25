@@ -21,7 +21,7 @@ SnowflakeID().init(1, 0)
 async def test_repo_outside(mod_item_model):
     """测试SessionRepo在未进入Session上下文时抛出异常。"""
     backend = Backend.__new__(Backend)
-    backend._master = None  # type: ignore
+    backend._master, backend._all_clients = None, []  # type: ignore
     session = Session(backend, "pytest", 1)
     async with session as session:
         item_repo = session.using(mod_item_model)
@@ -1607,7 +1607,7 @@ async def test_unique_table(new_component_env, mod_auto_backend):
 async def test_upsert_limit(mod_item_model):
     """测试upsert不能用于非unique字段（raise ValueError，-O 下也拦得住）"""
     backend = Backend.__new__(Backend)
-    backend._master = None  # type: ignore
+    backend._master, backend._all_clients = None, []  # type: ignore
     with pytest.raises(ValueError, match="unique"):
         async with backend.session("pytest", 1) as session:
             item_repo = session.using(mod_item_model)

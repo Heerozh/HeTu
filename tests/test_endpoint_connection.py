@@ -2,6 +2,7 @@ import asyncio
 import time
 
 import pytest
+from fixtures.repo_impl import use_python_repo
 
 import hetu.endpoint.connection as connection
 from hetu.common.snowflake_id import SnowflakeID
@@ -347,10 +348,12 @@ async def test_alive_checker_kicked_reads_replica(mod_test_app, tbl_mgr, new_ctx
 def _lag_connection_reads(monkeypatch, conn_id: int, misses: int) -> list[int]:
     """
     模拟副本滞后：事务里按 id 读 Connection 表 conn_id 那一行时，前 misses 次返回空（副本还没同步到），之后
-    照常读。包的是 Session.master_or_servant 拿到的 client（事务读都经它），返回的列表每读一次记一个
+    照常读。包的是 Session.master_or_servant 拿到的 client，返回的列表每读一次记一个。事务固定用 Python 版的
+    repo：内核版的读库不经过这个 client 的方法
     """
     from hetu.data.backend.session import Session
 
+    use_python_repo(monkeypatch)
     original = Session.master_or_servant
     state = {"misses": misses}
     reads: list[int] = []
@@ -518,11 +521,12 @@ _IO_METHODS = (
     "range",
     "range_read_",
     "range_index_",
+    "read_pool_",  # C++ 内核里的 ctx.repo 每次读取一次，不经过上面这些
     "commit",
     "direct_set",
     "is_synced",
 )
-_READ_METHODS = _IO_METHODS[:6]
+_READ_METHODS = _IO_METHODS[:7]
 
 
 def _mock_io(stack, clients, names=_IO_METHODS) -> list:
@@ -821,7 +825,7 @@ async def test_login_again_after_lost_reply_and_kick(
 
 
 async def test_relogin_with_stale_owner_index_does_not_skip_the_kick(
-    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx, python_repo
 ):
     """
     之前那次登录已经提交（回复丢了），之后被别处登录打了标记。再登录时按 id 读本行落到同步了的副本（owner=0），按

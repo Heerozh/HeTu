@@ -546,11 +546,18 @@ void Table::note_absent_id() {
     owner_.with_absent_ids_.push_back(this);
 }
 
-void Table::mark_absent_id(std::int64_t id) {
-    // 借一行空的编出这个 id 的值段
+// 这个 id 在主键索引上的值段：借一行空的编出来
+std::string Table::id_value(std::int64_t id) const {
     std::string row(schema.row_size, '\0'), value;
     std::memcpy(row.data() + schema.fields[static_cast<std::size_t>(schema.id_field)].offset, &id, sizeof id);
     schema.append_index_value(id_index, row.data(), value);
+    return value;
+}
+
+bool Table::observed_absent_id(std::int64_t id) const { return !absents_.empty() && find_absent(id_index, id_value(id)); }
+
+void Table::mark_absent_id(std::int64_t id) {
+    const std::string value = id_value(id);
     mark_absent(id_index, value);
     Absent* absent = const_cast<Absent*>(find_absent(id_index, value));
     if (absent->by_id) return;

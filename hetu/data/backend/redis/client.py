@@ -160,6 +160,13 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         self._check_loop()
         return random.choice(self._async_ios)
 
+    def read_pool_(self) -> Any:
+        """内部方法：内核里的 `ctx.repo` 读之前用它取连接池。关闭之后报的错同别的读方法"""
+        if not self._ios:
+            raise ConnectionError(_("连接已关闭，已调用过close"))
+        return self.native_pool_()
+
+    @override
     def native_pool_(self) -> Any | None:
         """
         内部方法：随机返回一个地址的 C++ 连接池（`core.Pool`），用不了内核时返回 None、照旧走 redis-py。原因见
