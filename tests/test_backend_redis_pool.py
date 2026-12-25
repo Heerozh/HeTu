@@ -14,6 +14,7 @@ from fixtures.backends import (
     use_redis_family_backend_only,
 )
 from redis.asyncio import Redis
+from redis.commands.core import AsyncScript
 from redis.event import EventDispatcher
 from redis.exceptions import ConnectionError as RedisConnectionError
 
@@ -24,7 +25,8 @@ from hetu.data.backend.redis.pool import HeTuConnectionPool
 
 SnowflakeID().init(1, 0)
 
-# 该连接池只用在 standalone 模式；原生集群用的是 redis-py 自己的每节点连接池
+# standalone 模式的读写都走该连接池；原生集群只有提交用它（见 test_backend_redis_cluster_commit），
+# 其余的走 redis-py 自己的每节点连接池
 use_standalone_redis_only = pytest.mark.parametrize(
     "backend_name",
     [b for b in REDIS_BACKENDS + REDIS_FORK_BACKENDS if b != "redis_cluster"],
@@ -47,6 +49,8 @@ async def test_pool_used_and_redis_internals_pinned(mod_auto_backend):
         pool = cast(Redis, cast(RedisBackendClient, client).aio).connection_pool
         assert isinstance(pool, HeTuConnectionPool)
         assert pool._lean
+    # 提交脚本直接在这个池上跑，没有多包一层（原生集群模式才包，见 ClusterCommitRunner）
+    assert isinstance(cast(RedisBackendClient, backend.master).lua_commit, AsyncScript)
 
     pool, r = _make_pool(backend, max_connections=4)
     try:

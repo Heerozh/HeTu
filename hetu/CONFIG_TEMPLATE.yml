@@ -202,7 +202,8 @@ BACKENDS:
     # 每个工作进程对 master / 每台 servant 的异步连接池上限（Redis 后端）。池里只有短命的读写命令，
     # 客户端订阅的 pubsub 走每个工作进程一条的独立连接，不占池，所以 Redis 连接数 ≈
     # WORKER_NUM × (1 + max_connections)，与在线人数无关。池满时排队等待 pool_timeout 秒后报错。
-    # raw_clustering 模式下 redis-py 的每节点池只能设上限、满了直接报错，请酌情调大。
+    # raw_clustering 模式下 redis-py 的每节点池只能设上限、满了直接报错，请酌情调大。提交事务另有自己的池，
+    # 每个主节点一个，上限同样是 max_connections，满了排队，所以每个主节点最多再多一份 max_connections 条连接。
     max_connections: 64
     pool_timeout: 5
 

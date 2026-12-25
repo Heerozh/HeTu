@@ -223,7 +223,9 @@ population while staying consistent.
   servant ≈ `workers × (1 + max_connections)` — independent of the number of
   online users.
 - Master connections ≈ `workers × (1 + max_connections)` as well; the pool is
-  shared by all concurrent System calls of a worker.
+  shared by all concurrent System calls of a worker. In native cluster mode
+  (`raw_clustering`) commits use a pool of their own, so each master node can
+  see up to another `workers × max_connections`.
 - Redis caps at ~10K connections per instance; with the defaults that is
   ~150 workers per instance. Scale subscription *throughput* (not connections)
   by adding `servants`: each worker's pub/sub connection and reads are spread
