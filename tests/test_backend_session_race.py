@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 from unittest.mock import patch
 
 import numpy as np
@@ -1382,3 +1383,71 @@ async def test_range_skips_own_insert_deleted_during_fetch(
             result = await repo.range(owner=(6, 6), limit=-1)
         assert _ids(result) == [int(x.id)]
         assert int(result[0].time) == 1
+
+
+@pytest.mark.parametrize("cached", [1, 3], ids=["some_cached", "all_cached"])
+async def test_range_returns_rows_as_they_are_now(item_ref, mod_auto_backend, cached):
+    """
+    range 等回复时，同一事务的别的协程一直在改一行已经在缓存里的：交回来的要是它此刻的样子。交回旧的，调用方接着改完
+    update 回去，就把别的协程的修改盖掉了。每一轮事件循环都改一次，读停在哪一步都撞得上
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    rows = [_item(comp, owner=6, time=i, name=f"n{i}", qty=0) for i in range(3)]
+    await _insert_rows(backend, comp, *rows)
+    busy = int(rows[0].id)
+
+    async with backend.session("pytest", 1) as s1:
+        s1.only_master = True
+        repo = s1.using(comp)
+        for row in rows[:cached]:
+            assert await repo.get(id=int(row.id)) is not None
+        changes = 0
+
+        async def keep_changing():
+            nonlocal changes
+            while True:
+                row = await repo.get(id=busy)  # 命中缓存，不让出
+                assert row is not None
+                row.qty += 1
+                await repo.update(row)
+                changes += 1
+                await asyncio.sleep(0)
+
+        other = asyncio.create_task(keep_changing())
+        await asyncio.sleep(0)
+        result = await repo.range(owner=(6, 6), limit=-1)
+        other.cancel()
+        assert sorted(_ids(result)) == sorted(int(row.id) for row in rows)
+        (mine,) = result[result.id == busy]
+        assert mine.qty == changes > 0
+        mine.qty += 1000
+        await repo.update(mine)
+    assert (await _read_master(backend, comp, "n0")).qty == changes + 1000
+
+
+async def test_range_never_returns_deleted_rows(item_ref, mod_auto_backend):
+    """同上，别的协程删掉了已经在缓存里的一行：删了的不能再交回来。从读刚开始到读完，每个时刻各删一次"""
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    rows = [_item(comp, owner=6, time=i, name=f"n{i}") for i in range(2)]
+    await _insert_rows(backend, comp, *rows)
+    gone, kept = (int(row.id) for row in rows)
+
+    for steps in itertools.count(1):
+        session = backend.session("pytest", 1)
+        async with session:
+            session.only_master = True
+            repo = session.using(comp)
+            assert await repo.get(id=gone) is not None
+            read = asyncio.create_task(repo.range(owner=(6, 6), limit=-1))
+            for _ in range(steps):
+                await asyncio.sleep(0)
+            if finished := read.done():
+                assert sorted(_ids(await read)) == sorted((gone, kept))
+            else:
+                repo.delete(gone)
+                assert _ids(await read) == [kept]
+            session.discard()
+        if finished:
+            break
