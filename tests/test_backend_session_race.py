@@ -1,10 +1,13 @@
 import asyncio
+import contextlib
 import itertools
+from typing import cast
 from unittest.mock import patch
 
 import numpy as np
 import pytest
 from fixtures.backends import raw_hset
+from fixtures.repo_impl import before_row_fetch, shadow_client
 
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import Backend, RaceCondition, UniqueViolation
@@ -605,28 +608,20 @@ async def test_range_read_only_unaffected(item_ref, mod_auto_backend):
 
 
 def _intrude_before_row_fetch(backend: Backend, intrude):
-    """包住 master.get_many_array_：range 拿到 id 列表之后、取行之前，先跑一次
-    intrude(repo) 并提交。用来构造"ZRANGE 与取行之间有行被改"（调用方的 session 要
-    only_master，用例要带 python_repo）"""
-    master = backend.master
-    orig_fetch = master.get_many_array_
-    fired = False
+    """range 拿到 id 列表之后、取行之前，先跑一次 intrude(session) 并提交。用来构造"ZRANGE 与
+    取行之间有行被改"（调用方的 session 要 only_master，用例要带 client_reads）"""
 
-    async def get_many_array_(*args, **kwargs):
-        nonlocal fired
-        if not fired:
-            fired = True
-            async with backend.session("pytest", 1) as intruder:
-                intruder.only_master = True
-                await intrude(intruder)
-        return await orig_fetch(*args, **kwargs)
+    async def intrude_and_commit():
+        async with backend.session("pytest", 1) as intruder:
+            intruder.only_master = True
+            await intrude(intruder)
 
-    return patch.object(master, "get_many_array_", new=get_many_array_)
+    return before_row_fetch(backend, intrude_and_commit)
 
 
 @pytest.mark.parametrize("write", [True, False])
 async def test_range_row_deleted_while_reading(
-    item_ref, mod_auto_backend, write, python_repo
+    item_ref, mod_auto_backend, write, client_reads
 ):
     """索引读到、取行时已被删的行：读到的不是任何一刻的区间，写事务判竞态；只读事务照旧"""
     backend: Backend = mod_auto_backend()
@@ -657,7 +652,9 @@ async def test_range_row_deleted_while_reading(
         await read(False)
 
 
-async def test_range_row_swapped_while_reading(item_ref, mod_auto_backend, python_repo):
+async def test_range_row_swapped_while_reading(
+    item_ref, mod_auto_backend, client_reads
+):
     """取行之前一行被改出区间、同时另一行插进来（行数不变）：写事务也要判竞态"""
     backend: Backend = mod_auto_backend()
     comp = item_ref.comp_cls
@@ -683,11 +680,10 @@ async def test_range_row_swapped_while_reading(item_ref, mod_auto_backend, pytho
 
 
 async def test_range_reads_ids_and_rows_on_same_node(
-    item_ref, mod_auto_backend, python_repo
+    item_ref, mod_auto_backend, client_reads
 ):
     """range 查 id 与取行要落在同一个节点：两次各自随机选节点的话，节点间复制进度不同，
     取行时读不到或读到旧版本，会被读取一致性核对误判成竞态"""
-    import itertools
     from unittest.mock import PropertyMock
 
     from hetu.data.backend.session import Session
@@ -696,33 +692,32 @@ async def test_range_reads_ids_and_rows_on_same_node(
     comp = item_ref.comp_cls
     await _insert_rows(backend, comp, _item(comp, owner=6, time=1, name="a"))
 
+    master = cast(RedisModelClient, backend.master)
     reads: list[tuple[str, str]] = []
 
-    class Node:
-        """代理 master 的一个"节点"，记下在它上面做了哪种读"""
+    def node(name: str) -> RedisModelClient:
+        """master 的替身，当成叫 name 的"节点"，记下在它上面做了哪种读"""
 
-        def __init__(self, name: str):
-            self.name = name
+        def recorded(method: str):
+            original = getattr(master, method)
 
-        def __getattr__(self, attr):
-            target = getattr(backend.master, attr)
-            if attr not in ("range_read_", "range", "get_many_array_"):
-                return target
-
-            async def read(*args, **kwargs):
-                reads.append((self.name, attr))
-                return await target(*args, **kwargs)
+            def read(*args):
+                reads.append((name, method))
+                return original(*args)
 
             return read
 
-    nodes = itertools.cycle([Node("A"), Node("B")])
+        methods = ("zrange_bylex_", "hgetall_many_", "zlexcount_")
+        return shadow_client(master, **{m: recorded(m) for m in methods})
+
+    nodes = itertools.cycle([node("A"), node("B")])
     with patch.object(
         Session, "master_or_servant", new_callable=PropertyMock, side_effect=nodes
     ):
         async with backend.session("pytest", 1) as s1:
             rows = await s1.using(comp).range(owner=(6, 6), limit=-1)
     assert len(rows) == 1
-    assert {name for name, _ in reads} == {"A"}, reads
+    assert reads == [("A", "zrange_bylex_"), ("A", "hgetall_many_")]
 
 
 async def test_orphan_index_member_raises_inconsistent_range_read(
@@ -1038,7 +1033,7 @@ async def test_nonunique_get_hit_ignores_rows_sorting_before(
 
 
 async def test_nonunique_get_hit_moved_while_reading_is_race(
-    item_ref, mod_auto_backend, python_repo
+    item_ref, mod_auto_backend, client_reads
 ):
     """get 命中仍要核对读取一致性：取行前命中的行被改走（读回的行已不满足查询），写事务判竞态"""
     backend: Backend = mod_auto_backend()
@@ -1147,48 +1142,24 @@ def _readers(a):
     }
 
 
-def _patch_row_fetch(backend: Backend, wrapper):
-    """把 master 的两种取行（按 id 的 get、range 的 get_many_array_）都包一层：
-    wrapper(orig, *args, **kwargs)。调用方的 session 要 only_master，用例要带 python_repo"""
-    master = backend.master
-    orig_get, orig_many = master.get, master.get_many_array_
-
-    async def get(*args, **kwargs):
-        return await wrapper(orig_get, *args, **kwargs)
-
-    async def get_many_array_(*args, **kwargs):
-        return await wrapper(orig_many, *args, **kwargs)
-
-    return (
-        patch.object(master, "get", new=get),
-        patch.object(master, "get_many_array_", new=get_many_array_),
-    )
-
-
+@contextlib.contextmanager
 def _meet_at_row_fetch(backend: Backend, parties: int = 2):
-    """每个读在取行之前碰头：都查过缓存、都没命中之后才一起去读库"""
+    """每个读在取行（按 id 读、range 都是 master 的 hgetall_many_）之前碰头：都查过缓存、都没命中
+    之后才一起去读库。调用方的 session 要 only_master，用例要带 client_reads"""
+    master = cast(RedisModelClient, backend.master)
+    fetch = master.hgetall_many_
     meet = _rendezvous(parties)
+    arrived = 0
 
-    async def wrapper(orig, *args, **kwargs):
+    async def hgetall_many_(*args):
+        nonlocal arrived
+        arrived += 1
         await meet()
-        return await orig(*args, **kwargs)
+        return await fetch(*args)
 
-    return _patch_row_fetch(backend, wrapper)
-
-
-def _before_first_row_fetch(backend: Backend, meddle):
-    """第一次取行之前先跑 meddle()（之后的取行照常）：构造"这个读查过缓存、还没读回来时，
-    同一事务的别的协程动了这一行"。meddle 里自己的读不再拦"""
-    fired = False
-
-    async def wrapper(orig, *args, **kwargs):
-        nonlocal fired
-        if not fired:
-            fired = True
-            await meddle()
-        return await orig(*args, **kwargs)
-
-    return _patch_row_fetch(backend, wrapper)
+    with patch.object(master, "hgetall_many_", new=hgetall_many_):
+        yield
+    assert arrived == parties, "没有都去取行，用例没测到想测的"
 
 
 @pytest.mark.parametrize(
@@ -1206,10 +1177,10 @@ def _before_first_row_fetch(backend: Backend, meddle):
     ],
 )
 async def test_gather_reads_same_row(
-    item_ref, mod_auto_backend, first, second, python_repo
+    item_ref, mod_auto_backend, first, second, client_reads
 ):
-    """两个读并发读同一行：不报 "already exists in cache"，拿到同一份；缓存里这一行只有一份，
-    提交时只校验一次"""
+    """两个读并发读同一行：都读得到，后读完的以缓存里已有的为准，缓存里这一行只有一份，提交时
+    只校验一次"""
     backend: Backend = mod_auto_backend()
     comp = item_ref.comp_cls
     a = _item(comp, owner=6, time=1, name="a", model=1.5)
@@ -1220,12 +1191,12 @@ async def test_gather_reads_same_row(
     async with backend.session("pytest", 1) as s1:
         s1.only_master = True
         repo = s1.using(comp)
-        fetch_get, fetch_many = _meet_at_row_fetch(backend)
-        with fetch_get, fetch_many:
+        with _meet_at_row_fetch(backend):
             r1, r2 = await asyncio.gather(readers[first](repo), readers[second](repo))
         assert int(a.id) in _ids(r1) and int(a.id) in _ids(r2)
         read_ids = set(_ids(r1)) | set(_ids(r2))
         assert set(s1.idmap.get_clean_rows()[repo.ref]) == read_ids
+        assert len(s1.idmap.filter(repo.ref)) == len(read_ids)  # 每行只有一份
         await repo.insert(_item(comp, owner=9, time=3, name="c"))
 
 
@@ -1234,7 +1205,7 @@ async def test_gather_reads_same_row(
 )
 @pytest.mark.parametrize("action", ["update", "delete"])
 async def test_read_returns_row_changed_in_txn_during_fetch(
-    item_ref, mod_auto_backend, reader, action, python_repo
+    item_ref, mod_auto_backend, reader, action, client_reads
 ):
     """读库期间，同一事务的别的协程把这一行读进来并改了（非查询列）/ 删了：读回来以缓存为准，
     返回改后的值、None、不在结果里，同顺序执行时命中缓存"""
@@ -1257,8 +1228,7 @@ async def test_read_returns_row_changed_in_txn_during_fetch(
             else:
                 repo.delete(int(a.id))
 
-        fetch_get, fetch_many = _before_first_row_fetch(backend, meddle)
-        with fetch_get, fetch_many:
+        with before_row_fetch(backend, meddle):
             result = await read(repo)
         if action == "update":
             assert _ids(result) == [int(a.id)]
@@ -1270,7 +1240,7 @@ async def test_read_returns_row_changed_in_txn_during_fetch(
 
 @pytest.mark.parametrize("reader", ["get_by_id", "range"])
 async def test_read_keeps_cached_version_if_row_changed_between_reads(
-    item_ref, mod_auto_backend, reader, python_repo
+    item_ref, mod_auto_backend, reader, client_reads
 ):
     """先到的读放进缓存的是旧版本，后到的读回的是别的事务改过的新版本：以缓存为准（版本号分不出
     新旧，读回的也可能来自更落后的副本），提交时缓存那份的 VER 判竞态"""
@@ -1295,8 +1265,7 @@ async def test_read_keeps_cached_version_if_row_changed_between_reads(
                     theirs.qty = 2
                     await s2.using(comp).update(theirs)
 
-            fetch_get, fetch_many = _before_first_row_fetch(backend, meddle)
-            with fetch_get, fetch_many:
+            with before_row_fetch(backend, meddle):
                 result = await read(repo)
             row = result if isinstance(result, np.record) else result[0]
             assert row.qty == 1
@@ -1304,7 +1273,7 @@ async def test_read_keeps_cached_version_if_row_changed_between_reads(
 
 
 async def test_id_read_returns_none_if_marked_absent_during_fetch(
-    item_ref, mod_auto_backend, python_repo
+    item_ref, mod_auto_backend, client_reads
 ):
     """按 id 读，读库期间同一事务的别的协程读空登记了这个 id、随后它被别的事务插入：读回来以
     读空记录为准，返回 None，读回的行不进缓存，同顺序执行时命中读空记录"""
@@ -1322,15 +1291,14 @@ async def test_id_read_returns_none_if_marked_absent_during_fetch(
                 s2.only_master = True
                 await s2.using(comp).insert(late)
 
-        fetch_get, fetch_many = _before_first_row_fetch(backend, meddle)
-        with fetch_get, fetch_many:
+        with before_row_fetch(backend, meddle):
             assert await repo.get(id=int(late.id)) is None
         assert s1.idmap.get(repo.ref, int(late.id)) == (None, None)
 
 
 @pytest.mark.parametrize("desc", [False, True])
 async def test_range_orders_cached_and_fetched_rows(
-    item_ref, mod_auto_backend, desc, python_repo
+    item_ref, mod_auto_backend, desc, client_reads
 ):
     """range 读库期间，同一事务的别的协程只把中间那一行读进了缓存：重新查缓存后，缓存里的和
     读回的按索引顺序排好，值和库里一样，缓存里每行只有一份"""
@@ -1348,17 +1316,17 @@ async def test_range_orders_cached_and_fetched_rows(
         async def meddle():
             assert await repo.get(id=int(b.id)) is not None
 
-        fetch_get, fetch_many = _before_first_row_fetch(backend, meddle)
-        with fetch_get, fetch_many:
+        with before_row_fetch(backend, meddle):
             result = await repo.range(time=(1, 3), limit=-1, desc=desc)
         expected = [c, b, a] if desc else [a, b, c]
         assert _ids(result) == [int(r.id) for r in expected]
         assert result.qty.tolist() == [int(r.qty) for r in expected]
         assert set(s1.idmap.get_clean_rows()[repo.ref]) == {int(r.id) for r in expected}
+        assert len(s1.idmap.filter(repo.ref)) == len(expected)  # 每行只有一份
 
 
 async def test_range_skips_own_insert_deleted_during_fetch(
-    item_ref, mod_auto_backend, python_repo
+    item_ref, mod_auto_backend, client_reads
 ):
     """本事务 insert 的行 p 在区间里；range 读库期间，同一事务的别的协程把要读回的 x 读进了
     缓存（触发重新查缓存）、又删了 p：重新查缓存后 p 成了"缓存里没有"，但它没去读库，结果里
@@ -1378,8 +1346,7 @@ async def test_range_skips_own_insert_deleted_during_fetch(
             assert await repo.get(id=int(x.id)) is not None
             repo.delete(int(p.id))
 
-        fetch_get, fetch_many = _before_first_row_fetch(backend, meddle)
-        with fetch_get, fetch_many:
+        with before_row_fetch(backend, meddle):
             result = await repo.range(owner=(6, 6), limit=-1)
         assert _ids(result) == [int(x.id)]
         assert int(result[0].time) == 1

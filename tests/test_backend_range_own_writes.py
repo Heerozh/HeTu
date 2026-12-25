@@ -5,9 +5,11 @@ range 读到本事务自己的写入（读己之写）：本事务 insert 的行
 
 import numpy as np
 import pytest
+from fixtures.repo_impl import before_row_fetch
 
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import Backend, RaceCondition
+from hetu.data.backend.base import index_member_, to_sortable_bytes
 
 SnowflakeID().init(1, 0)
 
@@ -427,12 +429,10 @@ async def test_range_truncated_reread_after_phantom_is_race(item_ref, mod_auto_b
 
 
 async def test_range_merged_row_deleted_while_reading(
-    item_ref, mod_auto_backend, python_repo
+    item_ref, mod_auto_backend, client_reads
 ):
     """有本事务写入时照样核对读取一致性：读索引之后、取行之前被删的行不在结果里，写事务
     提交时判竞态（同没有写入时的 range）"""
-    from unittest.mock import patch
-
     from hetu.data.backend import InconsistentRangeRead
 
     backend: Backend = mod_auto_backend()
@@ -440,27 +440,20 @@ async def test_range_merged_row_deleted_while_reading(
     a = _item(comp, owner=6, time=1, name="a")
     b = _item(comp, owner=6, time=2, name="b")
     await _insert_rows(backend, comp, a, b)
-    master = backend.master
-    orig_fetch = master.get_many_array_
-    fired = False
 
-    async def get_many_array_(*args, **kwargs):
-        nonlocal fired
-        if not fired:
-            fired = True
-            async with backend.session("pytest", 1) as intruder:
-                intruder.only_master = True
-                repo2 = intruder.using(comp)
-                assert await repo2.get(id=int(b.id)) is not None
-                repo2.delete(int(b.id))
-        return await orig_fetch(*args, **kwargs)
+    async def delete_b():
+        async with backend.session("pytest", 1) as intruder:
+            intruder.only_master = True
+            repo2 = intruder.using(comp)
+            assert await repo2.get(id=int(b.id)) is not None
+            repo2.delete(int(b.id))
 
     with pytest.raises(InconsistentRangeRead):
         async with backend.session("pytest", 1) as s1:
             s1.only_master = True
             repo = s1.using(comp)
             await repo.insert(_item(comp, owner=6, time=3, name="mine"))
-            with patch.object(master, "get_many_array_", new=get_many_array_):
+            with before_row_fetch(backend, delete_b):
                 rows = await repo.range(owner=(6, 6), limit=-1)
             assert sorted(rows.name) == ["a", "mine"]
 
@@ -685,37 +678,37 @@ async def test_range_reads_extra_only_for_own_rows_in_range(item_ref, watched_ba
         session.discard()
 
 
-async def test_range_keys_each_own_row_once(item_ref, mod_auto_backend, python_repo):
-    """事务里反复 range、写入：本事务的每一行在每个索引上只算一次排序键，不随 range 的次数
-    重算（"查不到就插"的循环原来是平方级）；只改了别的列的行不用算。
-
-    数的是 Python 版调了几次 index_sort_keys_，内核版自己编码，不经过它"""
-    from unittest.mock import patch
-
+async def test_range_keys_each_own_row_once(item_ref, mod_auto_backend):
+    """事务里反复 range、写入：本事务的每一行在每个索引上只算一次排序键，算过的一直留着，不随
+    range 的次数重算（"查不到就插"的循环原来是平方级）；只改了别的列的行不用算"""
     backend: Backend = mod_auto_backend()
     comp = item_ref.comp_cls
     await _insert_rows(backend, comp, *_timed(comp, 1000, 1001))
-    master = backend.master
-    keyed: list[int] = []
-    sort_keys = master.index_sort_keys_
-
-    def counting(ref, index_name, rows):
-        keyed.append(len(rows))
-        return sort_keys(ref, index_name, rows)
+    owner = to_sortable_bytes(np.int64(9))
+    keyed: dict[int, bytes | None] = {}  # 本事务在 owner 索引上的行：{行 id: 排序键}
 
     async with backend.session("pytest", 1) as session:
         session.only_master = True
         repo = session.using(comp)
-        with patch.object(master, "index_sort_keys_", new=counting):
-            for row in await repo.range(time=(1000, 1001), limit=-1):
-                row.qty = 5  # 不是索引列
-                await repo.update(row)
-            for t in range(50):
-                assert len(await repo.range(owner=(9, 9), limit=-1)) == t
-                await repo.insert(_item(comp, owner=9, time=t, name=f"g{t}"))
-            assert len(await repo.range(owner=(9, 9), limit=-1)) == 50
-        # 插入的 50 行各算一次
-        assert sum(keyed) == 50
+
+        def in_index() -> tuple:
+            local = session.idmap.local_index(repo.ref, "owner")
+            assert local is not None
+            return local.placed, local.moved
+
+        for row in await repo.range(time=(1000, 1001), limit=-1):
+            row.qty = 5  # 不是索引列
+            await repo.update(row)
+        for t in range(50):
+            assert len(await repo.range(owner=(9, 9), limit=-1)) == t
+            assert in_index() == (keyed, {})
+            row = _item(comp, owner=9, time=t, name=f"g{t}")
+            await repo.insert(row)
+            # 只有刚插入的这一行还没算，前面的都还留着
+            assert in_index() == (keyed | {int(row.id): None}, {})
+            keyed[int(row.id)] = index_member_(owner, int(row.id))
+        assert len(await repo.range(owner=(9, 9), limit=-1)) == 50
+        assert in_index() == (keyed, {})
         session.discard()
 
 

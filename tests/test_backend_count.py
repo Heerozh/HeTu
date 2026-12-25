@@ -510,7 +510,7 @@ async def test_count_never_below_zero(item_ref, mod_auto_backend):
 
 
 async def test_count_lagging_replica_caught_at_commit(
-    item_ref, mod_auto_backend, python_repo
+    item_ref, mod_auto_backend, client_reads
 ):
     """
     副本滞后：本事务从 master 读到区间里的一行并删掉，count 读到的副本却还没有最新插入的一行，
