@@ -454,9 +454,13 @@ Ref match(SessionCore& core, PyObject* const* a) {
     Table* t = core.find(a[0]);
     if (!t || !t->has_rows()) return none();
     std::vector<Condition> conditions = {{find_field(*t, a[1]), a[2]}};
+    Ref group;  // 下面借用它里面的值
     if (a[3] && truth(a[3])) {
-        auto column = t->schema.indexes[z(find_index(*t, a[1]))].groups.begin();
-        each_item(a[3], [&](PyObject* value) { conditions.push_back({*column++, value}); });
+        group = Ref::checked(PySequence_Tuple(a[3]));
+        const std::vector<int>& columns = t->schema.indexes[z(find_index(*t, a[1]))].groups;
+        // 多给的不管，同 Python 版的 zip
+        const std::size_t n = std::min(columns.size(), static_cast<std::size_t>(PyTuple_GET_SIZE(group.get())));
+        for (std::size_t i = 0; i < n; i++) conditions.push_back({columns[i], PyTuple_GET_ITEM(group.get(), static_cast<Py_ssize_t>(i))});
     }
     const std::vector<int> rows = select(*t, conditions);
     return rows.empty() ? none() : rows_object(*t, rows);

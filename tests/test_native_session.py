@@ -886,6 +886,19 @@ def test_group_is_not_settled_by_an_empty_cache():
             idmap.add_clean(HERO, _hero(1))
 
 
+def test_match_with_extra_group_values():
+    """分组值多给了：多的不管，同 zip"""
+    for idmap in _both():
+        idmap.add_clean(HERO, _hero(1, guild=7))
+        for index, value, group in (
+            ("slot", 1, (7, 8, 9)),
+            ("slot", 1, [7]),
+            ("guild", 7, (1, 2)),
+        ):
+            rows = idmap.match(HERO, index, value, group)
+            assert rows is not None and rows["id"].tolist() == [1]
+
+
 def test_reread_after_dropped_insert():
     """
     insert 又删掉的 id，之后从库里读到（别的事务刚插入）：它还在写入记录里，但和没写过一样，不算本
