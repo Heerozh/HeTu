@@ -60,6 +60,34 @@ pip install .
 python -O -m hetu start --config=./config.yml
 ```
 
+### C++ core (optional)
+
+The transaction path also has a C++ implementation. It is used whenever it is
+installed, and behaves the same as the pure Python one; it just takes less
+CPU. The official image includes it. With `pip` / `uv`, prebuilt packages
+cover Linux (x86-64, arm64), Windows (x86-64) and macOS (Apple silicon). Other
+platforms install from source, which needs a C++20 compiler: `g++` on Linux,
+the Xcode command line tools on macOS, the Visual Studio Build Tools on
+Windows. Without a compiler the install still succeeds and HeTu runs on pure
+Python.
+
+To check whether it is in use, run the command below. It prints the path of
+the module if so, and the reason if not.
+
+```bash
+python -c "from hetu.native import core, why_not; print(core or why_not)"
+```
+
+The environment variable `HETU_NATIVE` picks the implementation:
+
+- unset: use the core if it is there, pure Python otherwise;
+- `1`: require the core. HeTu fails to start without it instead of quietly
+  running slower;
+- `0`: do not use the core, for comparison while troubleshooting.
+
+A failed build is not reported by default when installing from source. Install
+with `HETU_NATIVE_BUILD=1` to see the compiler's errors.
+
 ## Redis topology
 
 ### Master + read replicas (baseline)

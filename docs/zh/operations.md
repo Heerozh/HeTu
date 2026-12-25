@@ -50,6 +50,24 @@ pip install .
 python -O -m hetu start --config=./config.yml
 ```
 
+### C++ 内核（可选）
+
+事务路径另有一份 C++ 实现，装上就会用，行为和纯 Python 的一样，只是省 CPU。官方镜像自带；用 `pip` / `uv` 安装时，Linux（x86-64、arm64）、Windows（x86-64）、macOS（Apple 芯片）有编译好的包。其他平台从源码安装，需要支持 C++20 的编译器：Linux 上的 `g++`、macOS 的 Xcode 命令行工具、Windows 的 Visual Studio 生成工具。没有编译器也能装，用纯 Python 实现。
+
+确认有没有用上：打印出模块路径就是用上了，否则打印没用上的原因。
+
+```bash
+python -c "from hetu.native import core, why_not; print(core or why_not)"
+```
+
+环境变量 `HETU_NATIVE` 选择用哪种实现：
+
+- 不设：有内核就用，没有就用纯 Python；
+- `1`：必须用内核，加载不了就报错，不会悄悄变慢；
+- `0`：不用内核，排查问题时用来对比。
+
+从源码安装时，编译失败默认不报错；设 `HETU_NATIVE_BUILD=1` 再装，就能看到编译器的报错。
+
 ## Redis 拓扑
 
 ### 主节点 + 只读副本（基准方案）

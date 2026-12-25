@@ -41,7 +41,9 @@ uv init --python "3.14"
 uv add hetudb
 ```
 
-After this, `uv run hetu --help` should print HeTu's CLI usage.
+After this, `uv run hetu --help` should print HeTu's CLI usage. HeTu has an
+optional C++ core, which is installed along with it on common platforms; you
+do not need to do anything (see [Operations](operations.md) for details).
 
 ### Or: scaffold a project with `hetu init`
 
