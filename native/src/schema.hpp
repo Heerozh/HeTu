@@ -76,6 +76,8 @@ public:
     // 拷一份，做成 np.record / RowArray
     Ref make_record(const char* row) const;
     Ref make_rows(const char* rows, std::size_t count) const;
+    // {字段名: python 原生值}，同 BaseComponent.struct_to_dict
+    Ref make_dict(const char* row) const;
     // np.record（或长度为 1 的结构化标量）的数据。dtype 对不上抛 AssertionError，报错同 IdentityMap
     const char* record_data(PyObject* record) const;
     // 两行之间值变了的字段，规则同 idmap.changed_fields：字节相同算没变，0.0 与 -0.0 也算没变

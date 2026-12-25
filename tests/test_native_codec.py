@@ -146,6 +146,19 @@ def test_text_matches_python():
     assert schema.decode_rows(replies).tobytes() == _python_decode(replies).tobytes()
 
 
+def test_dict_matches_python():
+    """给客户端的 dict：值、python 类型都和 row.item() 一样"""
+    rng = random.Random(8)
+    schema = schema_of(NativeKinds)
+    for _ in range(3000):
+        row = _random_row(rng)
+        got = schema.to_dict(row)
+        assert list(got) == FIELDS
+        for value, want in zip(got.values(), row.item(), strict=True):
+            assert type(value) is type(want)
+            assert value == want or (value != value and want != want)  # noqa: PLR0124
+
+
 def test_index_values_match_python():
     rng = random.Random(2)
     rows = np.array([_random_row(rng) for _ in range(3000)], dtype=NativeKinds.dtypes)

@@ -298,7 +298,15 @@ PyObject* changes_to_db(PyObject* self, PyObject* const* args, Py_ssize_t nargs)
     });
 }
 
+PyObject* to_dict(PyObject* self, PyObject* record) noexcept {
+    return guarded([&] {
+        const Schema& s = self_schema(self);
+        return s.make_dict(s.record_data(record));
+    });
+}
+
 PyMethodDef schema_methods[] = {
+    {"to_dict", to_dict, METH_O, nullptr},
     {"decode_rows", decode_rows, METH_O, nullptr},
     {"index_values", reinterpret_cast<PyCFunction>(reinterpret_cast<void*>(index_values)), METH_FASTCALL, nullptr},
     {"row_to_db", row_to_db, METH_O, nullptr},

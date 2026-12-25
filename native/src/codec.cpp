@@ -390,6 +390,43 @@ void Schema::append_text(int field, const char* row, bool whole_row, std::string
     out += utf8_view(text.get());
 }
 
+Ref Schema::make_dict(const char* row) const {
+    Ref out = Ref::checked(PyDict_New());
+    const auto from_int = [](auto v) { return Ref::checked(PyLong_FromLongLong(v)); };
+    for (const Field& f : fields) {
+        const char* p = row + f.offset;
+        Ref value;
+        switch (f.kind) {
+            case Kind::I8: value = from_int(load<std::int8_t>(p)); break;
+            case Kind::I16: value = from_int(load<std::int16_t>(p)); break;
+            case Kind::I32: value = from_int(load<std::int32_t>(p)); break;
+            case Kind::I64: value = from_int(load<std::int64_t>(p)); break;
+            case Kind::U8: value = from_int(load<std::uint8_t>(p)); break;
+            case Kind::U16: value = from_int(load<std::uint16_t>(p)); break;
+            case Kind::U32: value = from_int(load<std::uint32_t>(p)); break;
+            case Kind::U64: value = Ref::checked(PyLong_FromUnsignedLongLong(load<std::uint64_t>(p))); break;
+            case Kind::F32: value = Ref::checked(PyFloat_FromDouble(load<float>(p))); break;
+            case Kind::F64: value = Ref::checked(PyFloat_FromDouble(load<double>(p))); break;
+            case Kind::Bytes: value = to_bytes({p, trimmed_bytes(p, f.size)}); break;
+            case Kind::Str: {
+                const std::size_t n = trimmed_chars(p, f.size / 4);
+                // 字段不对齐，先拷出来
+                std::u32string text(n, U'\0');
+                std::memcpy(text.data(), p, 4 * n);
+                value = Ref::checked(PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, text.data(), static_cast<Py_ssize_t>(n)));
+                break;
+            }
+            case Kind::Other: {
+                Ref scalar = Ref::checked(PyArray_Scalar(const_cast<char*>(p), f.descr, nullptr));
+                value = Ref::checked(PyObject_CallMethod(scalar.get(), "item", nullptr));
+                break;
+            }
+        }
+        check(PyDict_SetItem(out.get(), f.name.get(), value.get()));
+    }
+    return out;
+}
+
 void Schema::append_sortable(int field, const char* row, std::string& out) const {
     const Field& f = fields[static_cast<std::size_t>(field)];
     const char* p = row + f.offset;
