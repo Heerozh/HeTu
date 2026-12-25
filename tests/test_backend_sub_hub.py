@@ -52,7 +52,7 @@ async def _set_qty(backend: Backend, ref, qty: int) -> int:
 
 
 def _count_sub_reads(stack: ExitStack, backend: Backend) -> Callable[[], int]:
-    """数订阅的读（各 servant 的 get / get_many）。事务读走 get_many_array_ / range_read_，不计"""
+    """数订阅的读（各 servant 的 get / get_many）。事务的读不经过这两个，不计"""
     mocks = []
     for servant in backend._servants:  # type: ignore[reportPrivateUsage]
         for meth in ("get", "get_many"):
@@ -220,7 +220,7 @@ async def test_loop_restarts_on_next_attach(
 
 def _fail_get_many_once(stack: ExitStack, backend: Backend) -> list[int]:
     """各 servant 的 get_many（订阅读行）下一次调用抛读错误，之后照常；返回记失败次数的列表。
-    事务读走 get_many_array_，不受影响"""
+    事务的读不经过它，不受影响"""
     failures: list[int] = []
     for servant in backend._servants:  # type: ignore[reportPrivateUsage]
         real = servant.get_many
@@ -507,8 +507,7 @@ async def test_hub_moves_subscriptions_off_a_servant_whose_pubsub_dropped(
 
 
 def _read_counter(stack: ExitStack, backend: Backend) -> Callable[[], dict[str, int]]:
-    """按方法数订阅的读（各 servant 的 range / get / get_many）。事务读走 get_many_array_ /
-    range_read_，不计"""
+    """按方法数订阅的读（各 servant 的 range / get / get_many）。事务的读不经过它们，不计"""
     mocks: dict[str, list] = {"range": [], "get": [], "get_many": []}
     for servant in backend._servants:  # type: ignore[reportPrivateUsage]
         for meth, spies in mocks.items():
