@@ -876,6 +876,36 @@ async def test_disconnect_while_reading(
         await _still_fine(session, repo)
 
 
+async def test_trouble_in_second_batch(redis_tap, backend, direct):
+    """
+    行太多、分两次往返取：第二批里断线，第一批也不能留在缓存里；第二批里有一行刚被删，只少那一行，次序不乱
+    """
+    batch = RedisBackendClient.RANGE_PIPELINE_CHUNK
+    ids = list(range(1, batch + 201))
+    await _insert(direct, *(_item(i, owner=6, qty=i) for i in ids))
+    late = f":id:{batch + 100}".encode()
+
+    async def cut(_command: Command):
+        raise Disconnect
+
+    async def intrude(_command: Command):
+        await _delete(direct, batch + 100)
+
+    async with _session(backend) as session:
+        repo = session.using(Item)
+        assert _ids(await repo.range(time=(5, 7))) == [5, 6, 7]
+        before = _cached(session)
+        redis_tap.after("HGETALL", cut, match=lambda c: c.args[1].endswith(late))
+        with pytest.raises(redis.exceptions.ConnectionError):
+            await repo.range(owner=(6, 6), limit=-1)
+        assert _cached(session) == before
+
+        redis_tap.before("HGETALL", intrude)
+        rows = await repo.range(owner=(6, 6), limit=-1)
+        ids.remove(batch + 100)
+        assert _ids(rows) == rows.qty.tolist() == ids
+
+
 @pytest.mark.parametrize("reader", ["get_by_id", "get_unique", "count"])
 async def test_disconnect_other_reads(redis_tap, backend, direct, reader):
     """get、count 等回复时断线，同上"""

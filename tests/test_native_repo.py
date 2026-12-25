@@ -39,7 +39,6 @@ from hetu.data.backend.base import (
     row_group_prefix_,
 )
 from hetu.data.backend.idmap import IdentityMap
-from hetu.data.backend.redis import RedisBackendClient
 from hetu.data.backend.redis_model import FIRST_VERSION_SPAN, RedisModelClient
 from hetu.native import core
 
@@ -1447,9 +1446,6 @@ def start_fuzz(fuzz_sides, monkeypatch):
         python, subject = fuzz_sides
         assert type(python.session._idmap) is IdentityMap
         check_implementation(subject.session, Unit)
-        # 有一半的种子一次往返只取 3 行，好走到分几批取的路
-        chunk = 3 if seed % 2 else RedisBackendClient.RANGE_PIPELINE_CHUNK
-        monkeypatch.setattr(RedisBackendClient, "RANGE_PIPELINE_CHUNK", chunk)
         fuzz = Fuzz(seed, python, subject)
         monkeypatch.setattr(SnowflakeID(), "next_id", lambda: fuzz.active.new_id())
         return fuzz
