@@ -28,6 +28,7 @@ import pytest
 import redis
 from fixtures.backends import ALL_BACKENDS, backend_config_by_name
 from fixtures.cluster_proxy import ClusterProxy
+from fixtures.commit_payload import pack_payload
 from fixtures.contexts import wait_until
 from fixtures.event_loops import UvloopSignatureLoop
 from fixtures.fake_redis import FakeRedis, Peer
@@ -49,15 +50,10 @@ from hetu.common.snowflake_id import SnowflakeID
 from hetu.common.stats import STATS
 from hetu.data import BaseComponent, define_component, property_field
 from hetu.data.backend import Backend, RowFormat, TableReference
-from hetu.data.backend.idmap import IdentityMap
 from hetu.data.backend.redis import RedisBackendClient, native
 from hetu.data.backend.redis.pool import HeTuConnectionPool
-from hetu.data.backend.redis_model import msg_packer
 from hetu.data.rows import schema_of
 from hetu.native import core
-
-if core is None:
-    pytest.skip("没有 C++ 内核", allow_module_level=True)
 
 SnowflakeID().init(1, 0)
 
@@ -1726,7 +1722,7 @@ async def test_same_commands_as_redis_py(clients):
     fast, slow, ref = clients
     ids = [1, 2, 3]
     counters = [f"n:{i}" for i in range(3)]
-    keys, payload = [fast.row_key(ref, 1)], [msg_packer.pack([[], [], {}, [], []])]
+    keys, payload = [fast.row_key(ref, 1)], [pack_payload([[], [], {}, [], []])]
     calls = {
         "get": (ref, 1),
         "get_many": (ref, ids),
@@ -1912,10 +1908,11 @@ async def test_commits_same_as_redis_py(clients):
     def payload(name: str) -> tuple[list, list]:
         row = NetRow.new_row()
         row.name = name
-        idmap = IdentityMap()
+        idmap = core.SessionCore()
         idmap.add_insert(ref, row)
-        keys, body, _seqs = fast.build_commit_payload_(idmap)
-        return keys, [msg_packer.pack(body)]
+        built = idmap.build_commit()
+        assert built is not None
+        return built[0], [built[1]]
 
     first = payload("a")
     assert await fast.commit_script_(*first) == b"committed"

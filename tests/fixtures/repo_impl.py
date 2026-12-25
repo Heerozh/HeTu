@@ -22,7 +22,6 @@ import pytest
 from hetu.data.backend import Backend, Session, SessionRepository
 from hetu.data.backend.redis import RedisBackendClient
 from hetu.data.backend.redis_model import RedisModelClient
-from hetu.native import core
 
 
 def use_client_reads(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,42 +93,3 @@ def wrap_session_client(
         "master_or_servant",
         property(lambda self: wrap(chosen.fget(self))),  # type: ignore[union-attr]
     )
-
-
-# ==== 只有 tests/test_native_*.py 在用：把两种实现放在一起比 ====
-
-NATIVE = core is not None
-"""这个进程里 `Session.using()` 给的应该是内核版的 repo"""
-
-
-def check_implementation(session: Session, comp_cls) -> None:
-    """有内核时被测的必须是内核版的 repo，免得悄悄测成了 Python 版还以为测过内核了"""
-    if NATIVE:
-        from hetu.data.backend.native_repo import NativeRepository
-
-        assert isinstance(session.using(comp_cls), NativeRepository)
-
-
-class PythonSession(Session):
-    """逻辑、事务缓存都固定用纯 Python 的事务，给差分测试当标准答案。收发另外由后端决定，见 `python_url`"""
-
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.clean()
-
-    def clean(self):
-        from hetu.data.backend.idmap import IdentityMap
-
-        super().clean()
-        self._idmap = IdentityMap()
-
-    def using(self, comp_cls):
-        return SessionRepository(self, comp_cls)
-
-
-def python_url(url: str) -> str:
-    """
-    加上一个内核不认识的选项，用这个 url 的客户端就整个走 redis-py（见内核的设计稿 §6.5）。0 本来就是默认值，
-    对 redis-py 没有影响
-    """
-    return url + "?health_check_interval=0"

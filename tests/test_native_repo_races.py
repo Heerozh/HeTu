@@ -1,22 +1,21 @@
 """
 repo 读库读到一半时出事：别的事务改了库、同一个事务的别的协程动了同一行、副本落后、取消、断线、事务已经换了一轮。
 
-出事的时机都从网络上掐（RedisTap），不看 repo 是怎么实现的，所以纯 Python 版和 C++ 内核版跑的是同一份用例。现有的事务测试
-里靠 patch 客户端方法造出来的交错，内核版不经过那些方法，在这里各有一份。
+出事的时机都从网络上掐（RedisTap）：有内核连接池时，ctx.repo 在 C++ 里直接收发，不经过客户端的任何方法。
 """
 
 import asyncio
 import gc
+import sys
 import warnings
 from collections.abc import AsyncIterator
+from types import FrameType
 from typing import Any
-from unittest.mock import patch
 
 import numpy as np
 import pytest
 import redis.exceptions
 from fixtures.redis_tap import Command, Disconnect, Meeting, RedisTap
-from fixtures.repo_impl import NATIVE, check_implementation
 
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data import BaseComponent, define_component, property_field
@@ -72,9 +71,7 @@ def redis_url(ses_redis_service, direct) -> str:
 @pytest.fixture
 async def backend(redis_tap: RedisTap, redis_url) -> Backend:
     """被测的后端，连接都经过 redis_tap。"副本"其实也是 master，没有复制延迟"""
-    backend = await redis_tap.backend(redis_url)
-    check_implementation(_session(backend), Item)
-    return backend
+    return await redis_tap.backend(redis_url)
 
 
 def _session(backend: Backend) -> Session:
@@ -977,10 +974,6 @@ async def test_unreadable_row(redis_tap, redis_url, direct, broken):
 
 # ================================ 事务已经换了一轮 ================================
 
-LATE_IN_PYTHON = (
-    "Python 版读完库才去取 session.idmap，上一轮的读回来时拿到的是新的那份缓存"
-)
-
 
 @pytest.mark.parametrize("then", ["ended", "next attempt"])
 @pytest.mark.parametrize(
@@ -997,18 +990,12 @@ LATE_IN_PYTHON = (
     ],
 )
 async def test_late_read_leaves_next_attempt_alone(
-    request, redis_tap, backend, direct, reader, command, then
+    redis_tap, backend, direct, reader, command, then
 ):
     """
     gather 里没收尾的协程：事务已经结束、或者已经开始下一次重试，上一次的读才回来。读到的不能进新的那份事务缓存，否则新的
     一次会带着没读过的行、没做过的观察去提交；这个读自己报错还是返回都行
     """
-    if (
-        not NATIVE
-        and then == "next attempt"
-        and reader in ("get_by_id", "get_id", "count")
-    ):
-        request.applymarker(pytest.mark.xfail(reason=LATE_IN_PYTHON, strict=True))
     await _insert(direct, _item(1, owner=6, model=1.5), _item(2, owner=6))
     session = _session(backend)
     async with session:
@@ -1174,26 +1161,30 @@ async def test_awaitables_fit_asyncio(backend, direct):
             repo.get(id=3).close()  # 主动 close 的不算忘了 await
 
 
-# ================================ 内核没有悄悄退回 Python ================================
+# ================================ 常见的写法不走慢路径 ================================
 
 
-@pytest.mark.skipif(not NATIVE, reason="只有内核版才有拒收这回事")
 async def test_common_forms_stay_in_the_core(backend, direct):
     """
-    内核可以拒收少见的写法、交给 `SessionRepository` 的同名方法，结果一样只是慢，差分测试看不出来。常见写法不能走那条路
+    内核可以拒收少见的写法、交给 `SessionRepository` 的 *_slow_，结果一样只是慢，比对结果看不出来。常见写法不能走那条路
     """
+    slow = {
+        function.__code__: name
+        for name, function in vars(SessionRepository).items()
+        if name.endswith("_slow_")
+    }
+    assert len(slow) == 5
+    called: list[str] = []
+
+    def note_calls(frame: FrameType, event: str, _arg: object) -> None:
+        if event == "call" and frame.f_code in slow:
+            called.append(slow[frame.f_code])
+
     await _insert(direct, *(_item(i, owner=6) for i in range(1, 8)))
     async with _session(backend) as session:
         repo, logs = session.using(Item), session.using(Log)
-        refused = AssertionError("内核拒收了")
-        with (
-            patch.object(SessionRepository, "get", side_effect=refused),
-            patch.object(SessionRepository, "range", side_effect=refused),
-            patch.object(SessionRepository, "count", side_effect=refused),
-            patch.object(SessionRepository, "insert", side_effect=refused),
-            patch.object(SessionRepository, "update", side_effect=refused),
-            patch.object(SessionRepository, "delete", side_effect=refused),
-        ):
+        sys.setprofile(note_calls)
+        try:
             row = await repo.get(id=1)
             assert _ids(await repo.get(id=row.id)) == [1]
             assert _ids(await repo.get(name="n2")) == [2]
@@ -1207,9 +1198,22 @@ async def test_common_forms_stay_in_the_core(backend, direct):
             assert await repo.count(time=(f"({row.time}", np.inf)) == 6
             assert len(await logs.range(seq=(1, np.inf), owner=7, limit=10)) == 0
             assert await logs.get(seq=1, owner=7) is None
+            # 第一个参数给索引名的写法
+            assert _ids(await repo.get("name", "n4")) == [4]
+            assert await logs.get("seq", 1, owner=7) is None
+            assert len(await repo.range("owner", 6, 6, 3, True, False)) == 3
+            assert len(await logs.range("seq", 1, np.inf, owner=7)) == 0
+            assert await repo.count("owner", 6, 6) == 7
             row.qty += 1
             await repo.update(row)
             repo.delete(2)
             await repo.insert(_item(20))
             rows = await repo.range(owner=(0, 6), limit=2)  # 要合并本事务的改动
             assert _ids(rows) == [20, 1]
+            async with repo.upsert(name="n3") as hero:
+                hero.qty += 1
+            assert called == []
+            await repo.get(id="3")
+            assert called == ["get_slow_", "get_by_id_slow_"]  # 走了的话看得到
+        finally:
+            sys.setprofile(None)
