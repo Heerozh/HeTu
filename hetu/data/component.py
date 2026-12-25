@@ -482,7 +482,9 @@ class BaseComponent:
     @classmethod
     def struct_to_dict(cls, data: np.record) -> dict[str, Any]:
         """从c-struct like的行数据转换为typed dict"""
-        if core is not None and data.dtype.type is cls.dtypes.type:
+        # 也会直接在 BaseComponent 上调（不管是哪个组件的行），它没有 dtypes
+        dtypes = getattr(cls, "dtypes", None)
+        if core is not None and dtypes is not None and data.dtype.type is dtypes.type:
             return schema_of(cls).to_dict(data)
         assert data.dtype.names
         return dict(zip(data.dtype.names, data.item()))

@@ -157,6 +157,9 @@ def test_dict_matches_python():
         for value, want in zip(got.values(), row.item(), strict=True):
             assert type(value) is type(want)
             assert value == want or (value != value and want != want)  # noqa: PLR0124
+    # 基类、别的组件上也能调，只看这一行自己的字段
+    row = NativeKinds.default_row_[0]
+    assert BaseComponent.struct_to_dict(row) == NativeKinds.struct_to_dict(row)
 
 
 def test_index_values_match_python():
