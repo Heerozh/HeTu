@@ -5,14 +5,22 @@
 #  @email: heeroz@gmail.com
 #  """
 
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 import pytest
 from fixtures.backends import raw_key_count
 
 from hetu.common.snowflake_id import SnowflakeID
-from hetu.data.backend import Backend, RaceCondition, UniqueViolation
+from hetu.data.backend import (
+    Backend,
+    RaceCondition,
+    SessionRepository,
+    UniqueViolation,
+)
+from hetu.data.backend.base import index_member_
+from hetu.data.backend.idmap import RangeObservation
+from hetu.data.backend.redis_model import RedisModelClient
 from hetu.data.backend.session import Session
 
 SnowflakeID().init(1, 0)
@@ -136,7 +144,7 @@ async def test_insert_unique(item_ref, mod_auto_backend: Callable[..., Backend])
         row_ids.append(row.id)
         await item_repo.insert(row)
 
-        # 同事务内重复：本地 IdentityMap 检查，在 insert()/update() 处立即抛
+        # 同事务内重复：在本事务的缓存里就查得到，insert()/update() 处立即抛
         # update 重复time
         row.name = "Item2"
         row.owner = 2
@@ -722,6 +730,59 @@ async def test_unique_get_twice_after_own_delete_commits(
             assert got is None
 
 
+async def test_absent_record_keeps_the_empty_read(item_ref, mod_auto_backend):
+    """
+    读空记录里存着那次读空的观察，get 靠这条记录返回 None 时补登记它，提交时校验：
+    - 读到的行照抄。get 读到的全是本事务删掉的行时就是那些行，提交时它们还在库里；
+    - 记的是整个点。range 截到本事务自己那一行时，它的观察收窄了，记录不跟着收窄；
+    - count 数到 0 的换成等价的空区间观察，和 range、get 读空时记的一样
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    async with backend.session("pytest", 1) as s:
+        await s.using(comp).insert(_new_item(comp, -180, "u180", 180))
+
+    async with backend.session("pytest", 1) as s:
+        s.only_master = True
+        repo = s.using(comp)
+
+        def record(name: str) -> RangeObservation:
+            seen = s.idmap.absent_observation(repo.ref, "name", name)
+            assert seen is not None
+            return seen
+
+        def whole_point(name: str, ids: list[int]) -> RangeObservation:
+            """name 这个点读全了，库里有 ids 这些行"""
+            value = name.encode()
+            lo, hi = value + b"\x00", value + b"\x00\xff"
+            return RangeObservation(
+                "name",
+                ids,
+                (b"[" + lo, b"[" + hi),
+                [index_member_(value, row_id) for row_id in ids],
+                (lo, hi),
+                name,
+                key=RedisModelClient.index_key(item_ref, "name"),
+                absent=True,
+            )
+
+        assert await repo.get(name="u180") is not None
+        repo.delete(-180)
+        assert await repo.get(name="u180") is None
+        assert record("u180") == whole_point("u180", [-180])
+
+        await repo.insert(_new_item(comp, -181, "u181", 181))
+        rows = await repo.range(name=("u181", "u181"), limit=1)
+        assert rows.id.tolist() == [-181]
+        seen = s.idmap.range_observations()[repo.ref][-1]
+        assert seen.bounds == (b"[u181\x00", b"[" + index_member_(b"u181", -181))
+        assert record("u181") == whole_point("u181", [])
+
+        assert await repo.count(name=("u182", "u182"), phantom_check=False) == 0
+        assert record("u182") == whole_point("u182", [])
+        s.discard()
+
+
 async def test_upsert_none_value(item_ref, mod_auto_backend):
     """upsert 的查询值是 None：直接报 upsert 的错（原来要到里面调 get 时才报，报的是 get 的）"""
     backend: Backend = mod_auto_backend()
@@ -1113,7 +1174,7 @@ async def test_explicit_ids_only(item_ref, mod_auto_backend: Callable[..., Backe
 async def test_cache_hit_row_is_a_copy(
     item_ref, mod_auto_backend: Callable[..., Backend]
 ):
-    """同一事务内第二次访问同一行会命中 IdentityMap 缓存，拿到的必须是拷贝而不是缓存视图，
+    """同一事务内第二次访问同一行会命中事务缓存，拿到的必须是拷贝而不是缓存视图，
     否则改它等于改缓存里的"旧值"，update / upsert 会误报 No fields changed。
     覆盖 get(id=) / get_by_id / upsert(id=) 三条命中缓存的路径。"""
     backend = mod_auto_backend()
@@ -1607,10 +1668,10 @@ async def test_unique_table(new_component_env, mod_auto_backend):
 async def test_upsert_limit(mod_item_model):
     """测试upsert不能用于非unique字段（raise ValueError，-O 下也拦得住）"""
     backend = Backend.__new__(Backend)
-    backend._master, backend._all_clients = None, []  # type: ignore
+    backend._master = None  # type: ignore
     with pytest.raises(ValueError, match="unique"):
         async with backend.session("pytest", 1) as session:
-            item_repo = session.using(mod_item_model)
+            item_repo = SessionRepository(session, mod_item_model)
             async with item_repo.upsert(used=True) as _:
                 pass
 
@@ -1626,9 +1687,9 @@ async def test_session_exception(item_ref, mod_auto_backend):
             row.owner = 123
             await item_repo.insert(row)
 
-            raise Exception("测试异常回滚")
+            raise RuntimeError("测试异常回滚")
 
-    except Exception as _:  # noqa
+    except RuntimeError:
         pass
 
     await backend.wait_for_synced()

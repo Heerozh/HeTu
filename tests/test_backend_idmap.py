@@ -1,10 +1,16 @@
-import sys
+"""
+一个事务的缓存 core.SessionCore（`Session.idmap`）：读过、写过的行，读空过的值，本事务在各索引上的改动。这里直接调
+它的方法，不连数据库
+"""
+
+from collections.abc import Callable
 
 import numpy as np
 import pytest
 
 from hetu.common.snowflake_id import SnowflakeID
-from hetu.data.backend.idmap import IdentityMap, RangeObservation, RowState
+from hetu.data.backend.base import index_member_, to_sortable_bytes
+from hetu.data.backend.idmap import RangeObservation, RowState
 from hetu.data.backend.table import TableReference
 from hetu.data.component import BaseComponent
 from hetu.native import core
@@ -12,21 +18,12 @@ from hetu.native import core
 SnowflakeID().init(1, 0)
 
 
-@pytest.fixture(autouse=True, params=["python", "native"])
-def idmap_impl(request, monkeypatch):
-    """每个用例两种实现各跑一遍：Python 的 IdentityMap，和顶替它的 core.SessionCore"""
-    if request.param == "native":
-        if core is None:
-            pytest.skip("没有 C++ 内核")
-        monkeypatch.setattr(sys.modules[__name__], "IdentityMap", core.SessionCore)
-
-
 def test_add_clean_and_get(mod_item_model):
     """测试添加干净行和获取行"""
     Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
 
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
 
     # 创建测试数据
     row = Item.new_row()
@@ -59,7 +56,7 @@ def test_get_returns_copy_not_view(mod_item_model):
     时把缓存里的"旧值"一起改掉，后续 update 的变化检测就判不出差异。"""
     Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
 
     row = Item.new_row()
     row.id = 100
@@ -83,7 +80,7 @@ def test_get_returns_copy_not_view(mod_item_model):
 def test_add_wrong_component(mod_item_model, mod_rls_test_model):
     """测试添加错误组件类型报错"""
     item_ref = TableReference(mod_item_model, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
 
     item_row = mod_item_model.new_row()
     item_row.name = "AnotherItem"
@@ -103,9 +100,9 @@ def test_add_wrong_component(mod_item_model, mod_rls_test_model):
 
 def test_add_insert(mod_item_model):
     """测试添加新插入行"""
-    Item = mod_item_model  # noqa
+    Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
 
     row = Item.new_row()
     row.name = "NewItem"
@@ -151,7 +148,7 @@ def test_update_clean_row(mod_item_model):
     """测试更新干净行"""
     Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
 
     # 初始数据
     row = Item.new_row()
@@ -187,9 +184,9 @@ def test_update_clean_row(mod_item_model):
 
 def test_update_inserted_row(mod_item_model):
     """测试更新刚插入的行（状态应保持INSERT）"""
-    Item = mod_item_model  # noqa
+    Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
 
     # 插入数据
     row = Item.new_row()
@@ -203,7 +200,7 @@ def test_update_inserted_row(mod_item_model):
     id_map.update(item_ref, row_update)
 
     # 验证数据更新
-    fetched, status = id_map.get(item_ref, temp_id)
+    fetched, _status = id_map.get(item_ref, temp_id)
     assert fetched is not None
     assert fetched["name"] == "Updated"
 
@@ -217,9 +214,9 @@ def test_update_inserted_row(mod_item_model):
 
 def test_mark_deleted(mod_item_model):
     """测试标记删除"""
-    Item = mod_item_model  # noqa
+    Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
 
     row = Item.new_row()
     row.id = 300
@@ -250,7 +247,7 @@ def test_row_state_matches_get(mod_item_model):
     以及不在缓存里的（含本事务 insert 后又删掉、直接从缓存去掉的）"""
     Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
     assert id_map.row_state(item_ref, 1) is None  # 这张表还没有缓存
 
     clean, edited, gone = Item.new_row(), Item.new_row(), Item.new_row()
@@ -281,7 +278,7 @@ def test_absent_ids_to_check(mod_item_model):
     不在这里"""
     Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
     assert id_map.absent_ids_to_check() == {}
 
     for row_id in (30, 10, 20):
@@ -301,59 +298,37 @@ def test_absent_observation(mod_item_model):
     不为 None 的观察；值按 np 标量与 python 值归一；按 id 读空没有观察（由 NX 校验）"""
     Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
     assert id_map.absent_observation(item_ref, "name", "x") is None  # 没有读空记录
 
-    def point_obs(index_name: str, value: object) -> RangeObservation:
+    def point_obs(index_name: str, value: object, key: str) -> RangeObservation:
         bounds = (b"[v\x00", b"[v\x00\xff")
-        return RangeObservation(index_name, [], bounds, [], (b"", b""), value)
+        return RangeObservation(index_name, [], bounds, [], (b"", b""), value, key=key)
 
-    first, later = point_obs("name", "x"), point_obs("name", "x")
+    first, later = point_obs("name", "x", "first"), point_obs("name", "x", "later")
     id_map.mark_absent(item_ref, "name", "x")  # 先登记的没带观察：之后带观察的补上
     assert id_map.observed_absent(item_ref, "name", "x")
     assert id_map.absent_observation(item_ref, "name", "x") is None
     id_map.mark_absent(item_ref, "name", "x", first)
     id_map.mark_absent(item_ref, "name", "x", later)
     id_map.mark_absent(item_ref, "name", "x")
-    assert id_map.absent_observation(item_ref, "name", "x") is first
+    assert id_map.absent_observation(item_ref, "name", "x") == first
     assert id_map.absent_observation(item_ref, "name", "y") is None
 
-    obs = point_obs("time", 5)
+    obs = point_obs("time", 5, "time")
     id_map.mark_absent(item_ref, "time", np.int64(5), obs)
-    assert id_map.absent_observation(item_ref, "time", 5) is obs
+    assert id_map.absent_observation(item_ref, "time", 5) == obs
 
     id_map.mark_absent_id(item_ref, 7)
     assert id_map.observed_absent(item_ref, "id", 7)
     assert id_map.absent_observation(item_ref, "id", 7) is None
 
 
-def test_absent_snapshot():
-    """
-    读空记录存的快照：照抄读到的行（库里读空时本来就没有；get 读到的全是本事务删掉、改走的行时
-    就是那些行，提交时它们还在库里），但要拷一份：原观察之后被原地收窄不影响快照。count 数到 0
-    的观察换成等价的空区间观察
-    """
-    bounds, query = (b"[x", b"[x\xff"), (b"x", b"x\xff")
-    obs = RangeObservation("name", [3], bounds, [b"x\x003"], query, "x", key="k")
-    snap = obs.absent_snapshot("x")
-    assert (snap.ids, snap.members, snap.expected_rows) == ([3], [b"x\x003"], 1)
-    assert (snap.point, snap.absent, snap.rows_only) == ("x", True, False)
-    assert (snap.bounds, snap.query, snap.key) == (bounds, query, "k")
-    del obs.ids[:]  # 同 shrink_observation_ 的原地删
-    del obs.members[:]
-    assert (snap.ids, snap.members) == ([3], [b"x\x003"])
-
-    counted = RangeObservation("name", [], bounds, [], query, count=0)
-    snap = counted.absent_snapshot("x")
-    assert (snap.ids, snap.count, snap.expected_rows) == ([], None, 0)
-    assert snap.absent
-
-
 def test_exceptions(mod_item_model):
     """测试异常情况"""
-    Item = mod_item_model  # noqa
+    Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
 
     # 获取不存在的 Component
     assert id_map.get(item_ref, 999) == (None, None)
@@ -379,9 +354,7 @@ def test_exceptions(mod_item_model):
     with pytest.raises(ValueError, match="not found in cache"):
         id_map.mark_deleted(item_ref, row.id)
 
-    # 删除不存在的 Component
-    # 注意：mark_deleted 检查的是 _row_states，add_clean 会初始化它
-    # 如果完全没加过该 Component，会报错
+    # 删除不存在的 Component：一行都没放进来过的表
     class OtherComponent(BaseComponent):
         pass
 
@@ -392,9 +365,9 @@ def test_exceptions(mod_item_model):
 
 def test_filter(mod_item_model):
     """测试过滤已删除行"""
-    Item = mod_item_model  # noqa
+    Item = mod_item_model
     item_ref = TableReference(Item, "TestServer", 1)
-    id_map = IdentityMap()
+    id_map = core.SessionCore()
 
     # 添加干净行
     row1 = Item.new_row()
@@ -436,7 +409,7 @@ def test_get_absent_unique_fields(mod_item_model):
     """commit 用：对待 INSERT/UPDATE 的行，返回其 unique 列中本事务曾 get 读空的列集合"""
     Item = mod_item_model
     ref = TableReference(Item, "TestServer", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     assert idmap.get_absent_unique_fields() == {}
 
     # 只有 absent 记录、没有缓存行 → 空（不能 KeyError）
@@ -479,7 +452,7 @@ def test_get_absent_unique_fields(mod_item_model):
     }
 
     # np 标量与 python 原生值归一化后能对上
-    idmap2 = IdentityMap()
+    idmap2 = core.SessionCore()
     idmap2.mark_absent(ref, "time", np.int64(7))
     r = Item.new_row(id_=1)
     r.time = 7
@@ -490,7 +463,7 @@ def test_get_absent_unique_fields(mod_item_model):
 def test_dirty_rows_mixed_states_and_reverted_update(mod_item_model):
     """混合状态只输出实际写入，改回原值的 UPDATE 不生成空更新，但和只读的行一样要校验版本"""
     ref = TableReference(mod_item_model, "TestServer", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     rows = mod_item_model.new_rows(5)
     rows.id = [11, 12, 13, 14, 15]
     rows.name = ["clean", "update", "delete", "revert", "insert"]
@@ -522,7 +495,7 @@ def test_dirty_rows_skip_read_only_tables(mod_item_model):
     read_one = TableReference(Item.duplicate("pytest", "read_one"), "TestServer", 1)
     read_many = TableReference(Item.duplicate("pytest", "read_many"), "TestServer", 1)
     written = TableReference(Item, "TestServer", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
 
     idmap.add_clean(read_one, read_one.comp_cls.new_row(id_=1))
     rows = read_many.comp_cls.new_rows(2)
@@ -545,7 +518,7 @@ def test_dirty_rows_unchanged_nan_is_not_a_change(mod_item_model):
     0.0 改成 -0.0 仍和按值比较一样算没变。不发更新的行提交时照样校验版本"""
     Item = mod_item_model
     ref = TableReference(Item, "TestServer", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     rows = Item.new_rows(4)
     rows.id = [1, 2, 3, 4]
     rows.model = [np.nan, np.nan, 0.0, 0.0]
@@ -578,7 +551,7 @@ def test_add_clean_batch_snapshots_are_independent(mod_item_model, preload):
     """批量原值快照不能与输入、工作缓存或后续加入的批次相互污染。"""
     comp = mod_item_model
     ref = TableReference(comp, "pytest", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     if preload:
         first = comp.new_row(id_=99)
         first.qty = 9
@@ -615,7 +588,7 @@ def test_delete_after_update_sends_db_values(mod_item_model, others):
     拿改后的值去删，原值上的索引项就成了孤儿。others 覆盖单行、多行两条分派路径"""
     Item = mod_item_model
     ref = TableReference(Item, "TestServer", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     row = Item.new_row(id_=7)
     row.time, row.name, row.owner = 100, "old", 1
     idmap.add_clean(ref, row)
@@ -640,7 +613,7 @@ def test_delete_inserted_row_leaves_nothing_to_commit(mod_item_model):
     （当成库里的行按 _version=0 去删，每次提交都判竞态）。删掉后这个 id 可以再 insert"""
     Item = mod_item_model
     ref = TableReference(Item, "TestServer", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     idmap.add_clean(ref, Item.new_row(id_=1))
     row = Item.new_row(id_=8)
     row.name = "a"
@@ -669,7 +642,7 @@ def test_delete_reinserted_db_row_still_deletes_it(mod_item_model):
     当成本事务新插的行直接忘掉"""
     Item = mod_item_model
     ref = TableReference(Item, "TestServer", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     row = Item.new_row(id_=9)
     row.name = "db"
     idmap.add_clean(ref, row)
@@ -687,7 +660,7 @@ def test_delete_reinserted_db_row_still_deletes_it(mod_item_model):
 @pytest.mark.parametrize("seed", range(20))
 def test_local_index_matches_recomputed(mod_item_model, seed):
     """
-    本事务在索引上的改动（LocalIndex）是增量维护的：随机 insert、改索引列、改别的列、删，隔几步
+    本事务在索引上的改动（local_index）是增量维护的：随机 insert、改索引列、改别的列、删，隔几步
     同步一次，每次的结果都和从头重算的一样——哪些行按当前值放进结果、哪些行库里还在原值上，以及
     它们的排序键。同一行改了又改、删掉的行多了，排好序的两份键列表要跟着增删
     """
@@ -696,7 +669,7 @@ def test_local_index_matches_recomputed(mod_item_model, seed):
     Item = mod_item_model
     ref = TableReference(Item, "TestServer", 1)
     rng = random.Random(seed)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     rows = Item.new_rows(200)
     rows.id = np.arange(1, 201)
     rows.owner = rng.choices(range(8), k=200)
@@ -707,15 +680,16 @@ def test_local_index_matches_recomputed(mod_item_model, seed):
     deleted: set[int] = set()
 
     def key(owner: int, row_id: int) -> bytes:
-        return b"%03d\x00%d" % (owner, row_id)
+        """排序键就是这一行在 owner 索引里的 member"""
+        return index_member_(to_sortable_bytes(np.int64(owner)), row_id)
 
-    def sort_keys(arr: np.ndarray) -> list[bytes]:
-        return [key(int(v), int(i)) for v, i in zip(arr["owner"], arr["id"])]
+    # owner 在 [3, 5] 里的所有行
+    lo = to_sortable_bytes(np.int64(3)) + b"\x00"
+    hi = to_sortable_bytes(np.int64(5)) + b"\x00\xff"
 
     def check() -> None:
         local = idmap.local_index(ref, "owner")
         assert local is not None
-        lo, hi = key(3, 0), key(5, 0) + b"\xff"
         placed = {
             row_id: key(owner, row_id)
             for row_id, owner in current.items()
@@ -727,10 +701,8 @@ def test_local_index_matches_recomputed(mod_item_model, seed):
             if row_id in db and db[row_id] != owner
         }
         in_range = sorted((k, row_id) for row_id, k in placed.items() if lo <= k <= hi)
-        assert local.placed_between(lo, hi, sort_keys) == in_range
-        assert local.moved_between(lo, hi, sort_keys) == sum(
-            lo <= k <= hi for k in moved.values()
-        )
+        assert local.placed_between(lo, hi) == in_range
+        assert local.moved_between(lo, hi) == sum(lo <= k <= hi for k in moved.values())
         assert local.placed == placed and local.moved == moved
         assert local.placed_keys == sorted((k, row_id) for row_id, k in placed.items())
         assert local.moved_keys == sorted(moved.values())
@@ -769,14 +741,26 @@ def test_local_index_matches_recomputed(mod_item_model, seed):
 # ---- 一个事务里很多行：每行的开销不能随事务里已有的行数增长 ----
 
 
-def _cost_growth(costs: list[float], k: int) -> float:
+def _cost_growth(measure: Callable[[], list[float]], k: int = 200) -> float:
     """
-    最后 k 次与最前 k 次操作耗时的中位数之比；每次操作的开销与已有行数无关时约为 1。最前面不到 2 µs 的按
-    2 µs 算：C++ 版一行只要零点几 µs，碰一个新的内存页就能差出几倍，那不是随行数增长
+    最后 k 次与最前 k 次操作耗时的中位数之比；每次操作的开销与已有行数无关时约为 1。measure 从头做一遍，返回每次操作的
+    耗时。最前面不到 2 µs 的按 2 µs 算：一行只要零点几 µs，碰一个新的内存页就能差出几倍，那不是随行数增长。
+
+    机器忙时后半段可能正好被别的进程拖慢，量三遍取最小的：真随行数增长的话，每一遍都大
     """
+    import gc
     import statistics
 
-    return statistics.median(costs[-k:]) / max(statistics.median(costs[:k]), 2e-6)
+    growths = []
+    for _ in range(3):
+        gc.disable()
+        try:
+            costs = measure()
+        finally:
+            gc.enable()
+        first, last = statistics.median(costs[:k]), statistics.median(costs[-k:])
+        growths.append(last / max(first, 2e-6))
+    return min(growths)
 
 
 def _def_big_row():
@@ -798,7 +782,6 @@ def test_insert_cost_flat_in_big_transaction(mod_item_model):
     级：3000 行要好几秒，这段是同步计算，worker 的事件循环一直卡着
     """
     import asyncio
-    import gc
     import time
     from types import SimpleNamespace
 
@@ -813,12 +796,10 @@ def test_insert_cost_flat_in_big_transaction(mod_item_model):
 
     async def insert_all() -> list[float]:
         # insert 不读写数据库，Session 不需要真的后端
-        backend = SimpleNamespace(
-            master=None, repository_cls_=lambda: SessionRepository
-        )
+        backend = SimpleNamespace(master=None)
         session = Session(backend, "TestServer", 1)  # type: ignore
         await session.__aenter__()
-        repo = session.using(Item)
+        repo = SessionRepository(session, Item)
         costs = []
         for row in rows:
             started = time.perf_counter()
@@ -827,12 +808,7 @@ def test_insert_cost_flat_in_big_transaction(mod_item_model):
         return costs
 
     # 本模块的夹具是模块级的同步用例环境，用 async 用例会让 pytest-asyncio 重建夹具
-    gc.disable()
-    try:
-        costs = asyncio.run(insert_all())
-    finally:
-        gc.enable()
-    assert _cost_growth(costs, 200) < 3
+    assert _cost_growth(lambda: asyncio.run(insert_all())) < 3
 
 
 def test_add_clean_cost_flat_with_big_rows(mod_item_model):
@@ -840,12 +816,10 @@ def test_add_clean_cost_flat_with_big_rows(mod_item_model):
     逐行读进缓存（get 没命中缓存、读到库里已有的行）很多行时，每行的开销不能随缓存行数增长。
     原来每读一行都 np.isin 判重、np.append 复制整个缓存，行大时（如 FutureCalls）是平方级
     """
-    import gc
     import time
 
     BigRow = _def_big_row()
     ref = TableReference(BigRow, "TestServer", 1)
-    idmap = IdentityMap()
     rows = []
     for i in range(2000):
         row = BigRow.new_row()
@@ -853,16 +827,48 @@ def test_add_clean_cost_flat_with_big_rows(mod_item_model):
         row._version = 1
         rows.append(row)
 
-    costs = []
-    gc.disable()
-    try:
+    def add_all() -> list[float]:
+        idmap = core.SessionCore()
+        costs = []
         for row in rows:
             started = time.perf_counter()
             idmap.add_clean(ref, row)
             costs.append(time.perf_counter() - started)
-    finally:
-        gc.enable()
-    assert _cost_growth(costs, 200) < 3
+        return costs
+
+    assert _cost_growth(add_all) < 3
+
+
+def test_merge_own_rows_cost_flat_in_big_transaction(mod_item_model):
+    """
+    一个事务里反复"range 一次、查不到就 insert"（插进去的行不在查的区间里）：每次 range 前同步本事务在这个索引上的改动，
+    只处理新写的那一行，算过的排序键不重算。整个重算的话是平方级
+    """
+    import time
+
+    Item = mod_item_model
+    ref = TableReference(Item, "TestServer", 1)
+    rows = []
+    for i in range(2000):
+        row = Item.new_row()
+        row.time, row.name, row.owner = i, f"n{i}", i
+        rows.append(row)
+    lo = to_sortable_bytes(np.int64(-2)) + b"\x00"
+    hi = to_sortable_bytes(np.int64(-1)) + b"\x00\xff"
+
+    def check_then_insert_all() -> list[float]:
+        idmap = core.SessionCore()
+        idmap.add_insert(ref, rows[0])
+        costs = []
+        for row in rows[1:]:
+            started = time.perf_counter()
+            local = idmap.local_index(ref, "owner")
+            assert local is not None and local.placed_between(lo, hi) == []
+            idmap.add_insert(ref, row)
+            costs.append(time.perf_counter() - started)
+        return costs
+
+    assert _cost_growth(check_then_insert_all) < 3
 
 
 def test_cache_consistent_across_growth_and_compaction(mod_item_model):
@@ -872,7 +878,7 @@ def test_cache_consistent_across_growth_and_compaction(mod_item_model):
     """
     Item = mod_item_model
     ref = TableReference(Item, "TestServer", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
 
     def item(row_id, owner, version=1):
         row = Item.new_row(id_=row_id)
