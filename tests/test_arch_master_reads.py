@@ -27,13 +27,16 @@ READ_METHODS = (
     "get_many",
     "get_many_array_",
     "range",
-    "range_read_",
     "range_index_",
-    "range_count_",
     "seq_head",
     "seq_head_many",
     "seq_read",
-    "read_pool_",  # C++ 内核里的 ctx.repo 读之前取连接池
+    "read_pool_",  # ctx.repo 读之前取内核的连接池
+    # 最底下的几个，上面的读和没有连接池时的 ctx.repo 都用它们
+    "zrange_bylex_",
+    "hgetall_many_",
+    "zlexcount_",
+    "kv_get_many_",
 )
 # `xxx.master.get(`、`self._master.range(`、`backend.master.get_many(`……；后面跟 `,` 或 `)` 的
 # 也算：`Table` 的属性写成 `bind_first_arg_with_typehint(self.backend.master.get, self)`

@@ -35,14 +35,17 @@ READ_METHODS = (
     "get_many",
     "get_many_array_",
     "range",
-    "range_read_",
     "range_index_",
-    "range_count_",
     "seq_head",
     "seq_head_many",
     "seq_read",
+    # 最底下的几个。客户端没有内核连接池时，ctx.repo 直接用前三个
+    "zrange_bylex_",
+    "hgetall_many_",
+    "zlexcount_",
+    "kv_get_many_",
 )
-# C++ 内核里的 ctx.repo 不经过上面这些方法，每次读（不管要几次往返）取一次连接池。不是协程函数
+# ctx.repo 每次读之前取一次连接池，有的话在内核里直接收发，不经过上面这些方法：不管要几次往返，记一次。不是协程函数
 POOL_METHOD = "read_pool_"
 COUNTS: collections.Counter = collections.Counter()
 # 正在一个被记过的读方法里：里面再调的读方法不重复记
@@ -52,6 +55,7 @@ _INSIDE_READ = contextvars.ContextVar("inside_read", default=False)
 _INTERNAL = (
     "backend/session.py",
     "backend/repo.py",
+    "backend/redis_model.py",
 )
 
 
@@ -116,9 +120,10 @@ def pytest_configure(config):
                         _INSIDE_READ.reset(token)
 
                 def pool_wrapper(self):
-                    if not self.is_servant:
+                    pool = orig(self)
+                    if pool is not None and not self.is_servant:
                         COUNTS[(name, _call_site())] += 1
-                    return orig(self)
+                    return pool
 
                 chosen = pool_wrapper if name == POOL_METHOD else wrapper
                 chosen._audited = True

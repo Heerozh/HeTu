@@ -510,7 +510,7 @@ async def test_confirmed_kick_is_remembered(mod_test_app, tbl_mgr, new_ctx):
 
 # ==== Connection 行推迟到登录时插入（设计稿 2026-11-29-lazy-connection-row §3.1–3.4）====
 
-# ctx.repo 每次读之前调一次 read_pool_，有内核连接池的就在上面直接收发，没有的经过后面三个
+# ctx.repo 每次读之前取一次内核的连接池，有的话在上面直接收发，没有的经过后面三个
 _REPO_READ_METHODS = ("read_pool_", "zrange_bylex_", "hgetall_many_", "zlexcount_")
 _READ_METHODS = ("get", "get_many", "range", "range_index_", *_REPO_READ_METHODS)
 _IO_METHODS = (*_READ_METHODS, "commit", "direct_set", "is_synced")
