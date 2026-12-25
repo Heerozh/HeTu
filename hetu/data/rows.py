@@ -70,8 +70,12 @@ else:
 
 
 def row_dtype(name: str, dtype: np.dtype) -> np.dtype:
-    """给组件 `name` 的结构化 dtype 换上它自己的行类型。没有内核时原样返回"""
-    if core is None:
+    """
+    给组件 `name` 的结构化 dtype 换上它自己的行类型。没有内核时原样返回。
+
+    有 Python 对象列的内核不收，也原样返回：这种列不能定义，但以前的库里可能有，迁移时要加载旧 schema
+    """
+    if core is None or dtype.hasobject:
         return dtype
     return np.dtype((core.record_type(name, dtype, RowMeta), dtype))
 

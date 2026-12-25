@@ -21,7 +21,7 @@ from hetu.data.backend.base import index_value_bytes_list_, to_sortable_bytes
 from hetu.data.backend.idmap import _row_to_db, changed_fields
 from hetu.data.backend.redis_model import RedisModelClient
 from hetu.data.backend.table import TableReference
-from hetu.data.rows import RowArray, schema_of
+from hetu.data.rows import RowArray, row_dtype, schema_of
 from hetu.native import core
 
 pytestmark = pytest.mark.skipif(core is None, reason="没有 C++ 内核")
@@ -171,6 +171,14 @@ def test_index_values_match_python():
     for index in NativeKinds.indexes_:
         expected = index_value_bytes_list_(NativeKinds, index, rows)
         assert schema.index_values(index, rows) == expected, index
+
+
+def test_python_object_columns_are_refused():
+    """列里是 Python 对象的 dtype：按字节拷就乱了引用计数，内核一律不收"""
+    dtype = np.dtype([("id", "i8"), ("kind", "O")])
+    with pytest.raises(TypeError, match="Python objects"):
+        core.record_type("Bad", dtype, type)
+    assert row_dtype("Bad", dtype) is dtype
 
 
 def test_float_text_is_shortest_repr():

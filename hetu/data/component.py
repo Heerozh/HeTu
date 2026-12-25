@@ -484,7 +484,7 @@ class BaseComponent:
         """从c-struct like的行数据转换为typed dict"""
         # 也会直接在 BaseComponent 上调（不管是哪个组件的行），它没有 dtypes
         dtypes = getattr(cls, "dtypes", None)
-        if core is not None and dtypes is not None and data.dtype.type is dtypes.type:
+        if core is not None and data.dtype == dtypes and not data.dtype.hasobject:
             return schema_of(cls).to_dict(data)
         assert data.dtype.names
         return dict(zip(data.dtype.names, data.item()))
@@ -710,6 +710,14 @@ def define_component(
                 ).format(cname=cname, fname=fname)
             )
         # 判断类型，以及长度合法性
+        if np.dtype(prop.dtype).hasobject:
+            raise ValueError(
+                _(
+                    "{cname}.{fname}属性的类型是Python对象（{dtype}），存进数据库会变成"
+                    "文本，读回来就不是原来的类型了。请用数字或字符串类型；枚举请写明"
+                    "数字类型，如 property_field(..., dtype=np.int8)。"
+                ).format(cname=cname, fname=fname, dtype=prop.dtype)
+            )
         assert np.dtype(prop.dtype).itemsize > 0, _(
             "{cname}.{fname}属性的dtype不能为0长度。str类型请用'<U8'方式定义"
         ).format(cname=cname, fname=fname)

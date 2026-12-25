@@ -47,10 +47,15 @@ PyObject* row_array_type = nullptr;  // hetu.data.rows.RowArray
 
 }  // namespace
 
+void refuse_objects(PyArray_Descr* dtype) {
+    if (PyDataType_REFCHK(dtype)) raise(PyExc_TypeError, "columns of Python objects are not supported: %S", dtype);
+}
+
 Schema::Schema(PyObject* comp_cls) {
     comp_name = utf8_view(attr(comp_cls, "name_").get());
     Ref dtype = attr(comp_cls, "dtypes");
     if (!PyArray_DescrCheck(dtype.get())) raise(PyExc_TypeError, "dtypes must be a np.dtype");
+    refuse_objects(reinterpret_cast<PyArray_Descr*>(dtype.get()));
     dtype_ = reinterpret_cast<PyArray_Descr*>(dtype.new_ref());
     row_size = static_cast<std::size_t>(PyDataType_ELSIZE(dtype_));
 

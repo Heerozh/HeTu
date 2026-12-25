@@ -112,6 +112,9 @@ const Schema& schema_from(PyObject* o);
 // 造一个行对象，内容拷自 data（records.cpp）。不要用 PyArray_Scalar(data, descr, nullptr)，见那里的说明
 Ref new_record(PyArray_Descr* dtype, const char* data);
 
+// 有 Python 对象列的一律不收：内核按字节拷行，会乱了它们的引用计数
+void refuse_objects(PyArray_Descr* dtype);
+
 // core.record_type(name, dtype, metaclass)：给一个组件造它自己的 np.record 子类（records.cpp）
 PyObject* record_type(PyObject* module, PyObject* args) noexcept;
 

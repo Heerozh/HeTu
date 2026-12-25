@@ -432,7 +432,7 @@ class RedisModelClient(BackendClient):
         把 HGETALL 读回的多行一次解码成 recarray，顺序与传入一致。`row_decode_` 的 STRUCT
         格式就是它的单行特例，解码规则只写在这里。
         """
-        if core is not None:
+        if core is not None and not comp_cls.dtypes.hasobject:  # 见 rows.row_dtype
             return schema_of(comp_cls).decode_rows(rows)
         # bytes 字段用原始字节：utf-8 解码会丢掉不合法的字节，非 ASCII 的 str 也存不进
         # S 类型。其余字段按 utf-8 容错解码成 str，交给 numpy 按 dtype 转换

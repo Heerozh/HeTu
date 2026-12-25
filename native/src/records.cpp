@@ -308,6 +308,7 @@ PyObject* record_type(PyObject*, PyObject* args) noexcept {
         const char* name;
         PyObject *dtype, *metaclass;
         if (!PyArg_ParseTuple(args, "sO!O!:record_type", &name, &PyArrayDescr_Type, &dtype, &PyType_Type, &metaclass)) throw PyError{};
+        refuse_objects(reinterpret_cast<PyArray_Descr*>(dtype));
         PyObject* names = PyDataType_NAMES(reinterpret_cast<PyArray_Descr*>(dtype));
         PyObject* fields = PyDataType_FIELDS(reinterpret_cast<PyArray_Descr*>(dtype));
         if (!names || names == Py_None) raise(PyExc_TypeError, "record_type needs a structured dtype");
