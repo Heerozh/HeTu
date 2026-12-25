@@ -17,9 +17,9 @@ class Peer:
         self.reader = reader
         self.writer = writer
 
-    async def command(self) -> list[bytes]:
-        """等客户端的下一条命令，返回命令名和参数"""
-        async with asyncio.timeout(10):
+    async def command(self, within: float | None = 10) -> list[bytes]:
+        """等客户端的下一条命令，返回命令名和参数。最多等 within 秒，在后台一直应答的不要限时（None）"""
+        async with asyncio.timeout(within):
             count = int((await self.reader.readline())[1:])
             args = []
             for _ in range(count):
@@ -92,9 +92,9 @@ class FakeRedis:
             peer.reply(b"+PONG\r\n")
         self._incoming.put_nowait(peer)
 
-    async def accept(self) -> Peer:
-        """等下一条连上来的连接"""
-        async with asyncio.timeout(10):
+    async def accept(self, within: float | None = 10) -> Peer:
+        """等下一条连上来的连接，within 同 `Peer.command`"""
+        async with asyncio.timeout(within):
             return await self._incoming.get()
 
     async def close(self) -> None:

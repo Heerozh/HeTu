@@ -35,9 +35,12 @@ in_container() {
     # - 另外两样检查出了错是 abort()，由 ASan 接住，才有调用栈
     # - 不查泄漏：CPython 退出时本来就不全还内存，全是误报
     # - PYTHONMALLOC=malloc：Python 自己的内存池会把小对象的越界、释放后使用盖住
+    # - hiredis 的不算：3.5.0 收 RESP3 的 verbatim string（INFO 的回复）时多读 2 个字节（src/reader.c 的 memmove
+    #   忘了减去类型前缀的长度），没有后果，只在缓冲正好用满时才被抓到，会让这里偶尔失败
+    echo "interceptor_via_lib:hiredis" >/tmp/asan.supp
     local -a checks=(
         LD_PRELOAD="$preload"
-        ASAN_OPTIONS=log_path=/tmp/asan:handle_abort=1:detect_leaks=0
+        ASAN_OPTIONS=log_path=/tmp/asan:handle_abort=1:detect_leaks=0:suppressions=/tmp/asan.supp
         UBSAN_OPTIONS=halt_on_error=1:abort_on_error=1
         PYTHONMALLOC=malloc
         HETU_NATIVE=1

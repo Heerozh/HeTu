@@ -990,7 +990,7 @@ async def test_reentered_while_calling_python(fake, open_pool, monkeypatch, seed
             ConnectionError, asyncio.IncompleteReadError, ValueError
         ):
             while True:
-                _name, key, *_rest = await peer.command()
+                _name, key, *_rest = await peer.command(within=None)
                 if rng.random() < 0.01:
                     return peer.reset()
                 reply = b"$%d\r\n%s\r\n" % (len(key), key)
@@ -1002,7 +1002,7 @@ async def test_reentered_while_calling_python(fake, open_pool, monkeypatch, seed
     async def serve() -> None:
         async with asyncio.TaskGroup() as group:
             while True:
-                group.create_task(answer_all(await fake.accept()))
+                group.create_task(answer_all(await fake.accept(within=None)))
 
     async def one(key: str) -> bool:
         padding = [BIG[: 3 << 20]] if rng.random() < 0.02 else []
@@ -1030,14 +1030,15 @@ async def test_reentered_while_calling_python(fake, open_pool, monkeypatch, seed
         hook(name)
     succeeded = 0
     for _round in range(10):
-        pool = open_pool(fake.url, max_connections=3)
+        # 不停地 GC，机器忙时一条命令几秒都走不完一个来回，别当成超时。真卡住了由下面的 30 秒发现
+        pool = open_pool(fake.url + "?socket_timeout=60", max_connections=3)
         calls += [asyncio.create_task(one(f"k{i}")) for i in range(100)]
         async with asyncio.timeout(30):
             results = await asyncio.gather(*calls, return_exceptions=True)
         calls.clear()
         # 还没跑就被取消的 Task，one 里来不及接
-        unexpected = [r for r in results if r not in (True, False)]
-        assert all(isinstance(r, asyncio.CancelledError) for r in unexpected)
+        expected = bool | asyncio.CancelledError
+        assert [r for r in results if not isinstance(r, expected)] == []
         succeeded += results.count(True)
         await settled()
     monkeypatch.undo()
@@ -1301,7 +1302,7 @@ async def test_command_always_cut_is_given_up(fake, open_pool, ids):
     async def accept() -> None:
         async with asyncio.TaskGroup() as group:
             while True:
-                group.create_task(serve(await fake.accept()))
+                group.create_task(serve(await fake.accept(within=None)))
 
     serving = asyncio.create_task(accept())
     if len(ids) == 1:
