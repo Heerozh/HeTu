@@ -886,9 +886,12 @@ async def test_timer_outlives_the_pool(fake, open_pool, monkeypatch):
     unraisable = []
     monkeypatch.setattr(sys, "unraisablehook", lambda args: unraisable.append(args))
 
-    def interrupted(*args, **kwargs):
-        call_later(*args, **kwargs)
-        raise KeyboardInterrupt
+    def interrupted(delay, callback, *args, **kwargs):
+        handle = call_later(delay, callback, *args, **kwargs)
+        # 只对内核的定时器这样：uvloop 的 call_at 也经过这里，asyncio.timeout 会用到
+        if getattr(callback, "__name__", "") == "on_timer":
+            raise KeyboardInterrupt
+        return handle
 
     aio = Redis.from_pool(
         HeTuConnectionPool.from_url(fake.url + "?socket_timeout=0.1", max_connections=1)
