@@ -1,5 +1,5 @@
 """
-C++ 内核的行对象与编码：和 Python 实现逐项比对（差分测试），Python 实现是标准答案。
+C++ 内核的行对象与编码：行对象和 numpy 的逐项比，索引编码和 base.py 的比，行在库里的文本和这里照约定写的比。
 """
 
 import copy
@@ -17,15 +17,10 @@ import pytest
 
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data import BaseComponent, define_component, property_field
-from hetu.data.backend import redis_model
 from hetu.data.backend.base import index_value_bytes_list_, to_sortable_bytes
-from hetu.data.backend.idmap import _row_to_db, changed_fields
-from hetu.data.backend.redis_model import RedisModelClient
 from hetu.data.backend.table import TableReference
 from hetu.data.rows import RowArray, row_dtype, schema_of
 from hetu.native import core
-
-pytestmark = pytest.mark.skipif(core is None, reason="没有 C++ 内核")
 
 SnowflakeID().init(1, 0)
 
@@ -105,18 +100,43 @@ def _random_row(rng: random.Random) -> np.record:
     return row
 
 
-def _python_decode(rows: list[dict[bytes, bytes]]) -> np.recarray:
-    """不经过内核的 rows_decode_"""
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(redis_model, "core", None)
-        return RedisModelClient.rows_decode_(NativeKinds, rows)
+def _whole_text(row: np.record) -> dict[str, str | bytes]:
+    """整行写进库里的样子：bytes 列原样，别的列是 str(python 值)"""
+    return {
+        name: value if isinstance(value, bytes) else str(value)
+        for name, value in zip(FIELDS, row.item(), strict=True)
+    }
+
+
+def _changed_text(new: np.record, old: np.record) -> dict[str, str | bytes]:
+    """
+    改了的列写进库里的样子，写的是 str(numpy 的值)。字节没变的不算改，所以没动过的 NaN 不算；字节变了、值相等的（0.0 和
+    -0.0）也不算
+    """
+    return {
+        name: bytes(new[name]) if isinstance(new[name], bytes) else str(new[name])
+        for name in FIELDS
+        if new[name].tobytes() != old[name].tobytes() and new[name] != old[name]
+    }
+
+
+def _numpy_decode(rows: list[dict[bytes, bytes]]) -> np.recarray:
+    """库里的样子还原成行：bytes 列原样，别的按 UTF-8 解码、不合法的字节丢掉，再由 numpy 转成这一列的类型"""
+    values = [
+        tuple(
+            text if dtype.kind == "S" else text.decode("utf-8", "ignore")
+            for text, dtype in ((row[n.encode()], DESCR[n]) for n in FIELDS)
+        )
+        for row in rows
+    ]
+    return np.array(values, dtype=NativeKinds.dtypes).view(RowArray)
 
 
 def _as_reply(row: np.record) -> dict[bytes, bytes]:
     """这一行在 Redis 里的样子，HGETALL 读回来的"""
     return {
-        k.encode(): v if isinstance(v, bytes) else v.encode()
-        for k, v in _row_to_db(row, NativeKinds.bytes_fields_).items()
+        name.encode(): text if isinstance(text, bytes) else text.encode()
+        for name, text in _whole_text(row).items()
     }
 
 
@@ -128,26 +148,20 @@ def _outcome(func, *args):
     return result.tobytes() if isinstance(result, np.ndarray) else result
 
 
-def test_text_matches_python():
+def test_text():
     """整行、改动字段的文本，以及再读回来"""
     rng = random.Random(1)
     schema = schema_of(NativeKinds)
     rows = [_random_row(rng) for _ in range(3000)]
     for row, other in itertools.pairwise(rows):
-        assert schema.row_to_db(row) == _row_to_db(row, NativeKinds.bytes_fields_)
+        assert schema.row_to_db(row) == _whole_text(row)
         # 混一些没变的字段进去
         new = row.copy()
         for name in rng.sample(FIELDS, 5):
             new[name] = other[name]
-        expected = {
-            name: bytes(new[name])
-            if name in NativeKinds.bytes_fields_
-            else str(new[name])
-            for name in changed_fields(new, row)
-        }
-        assert schema.changes_to_db(new, row) == expected
+        assert schema.changes_to_db(new, row) == _changed_text(new, row)
     replies = [_as_reply(row) for row in rows]
-    assert schema.decode_rows(replies).tobytes() == _python_decode(replies).tobytes()
+    assert schema.decode_rows(replies).tobytes() == _numpy_decode(replies).tobytes()
 
 
 def test_dict_matches_python():
@@ -199,7 +213,7 @@ def test_python_object_columns_are_refused():
 
 
 def test_float_text_is_shortest_repr():
-    """浮点文本要和 Python 逐字相同：两种实现写进库里的才一样"""
+    """浮点文本要和 str() 逐字相同：最短、又能原样读回来"""
     rng = random.Random(3)
     schema = schema_of(NativeKinds)
     old = NativeKinds.default_row_[0].copy()
@@ -214,8 +228,8 @@ def test_float_text_is_shortest_repr():
 
 
 @pytest.mark.parametrize("name", FIELDS)
-def test_odd_text_matches_python(name):
-    """手工改过的、写坏了的值：结果和报错都和 Python 版一样"""
+def test_odd_text(name):
+    """手工改过的、写坏了的值：结果和报错都和 numpy 一样"""
     schema = schema_of(NativeKinds)
     base = _as_reply(NativeKinds.default_row_[0])
     texts = [
@@ -224,13 +238,14 @@ def test_odd_text_matches_python(name):
         b"nan", b"-nan", b"inf", b"Infinity", b"1e400", b"1e39", b"4e-320", b"0x10",
         b"3.4028236e38", b"1.00000017881393432617187499", b"16777217",
         "中文字符超出列宽".encode(), b"\xff\xfeab", b"a\xe4\xb8", b"\xed\xa0\x80z",
-        b"a\x00b\x00", b"\xc0\x80", b"\xf4\x90\x80\x80", b"(1+2j)", b"2026-12-25",
+        b"a\x00b\x00", b"\xc0\x80", b"\xe0\x9f\xbf", b"\xf0\x8f\xbf\xbf",
+        b"\xf4\x90\x80\x80", b"(1+2j)", b"2026-12-25",
     ]  # fmt: skip
     for text in texts:
         reply = [{**base, name.encode(): text}]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            expected = _outcome(_python_decode, reply)
+            expected = _outcome(_numpy_decode, reply)
             assert _outcome(schema.decode_rows, reply) == expected, (name, text)
 
 
@@ -241,12 +256,14 @@ def test_missing_extra_and_shuffled_fields():
     items = list(reply.items())
     rng.shuffle(items)
     shuffled = dict([*items[:5], (b"dropped_column", b"1"), *items[5:]])
-    assert schema.decode_rows([shuffled]) == _python_decode([reply])
+    assert schema.decode_rows([shuffled]) == _numpy_decode([reply])
     for missing in (b"_version", b"text", b"u8"):
         broken = {k: v for k, v in shuffled.items() if k != missing}
-        expected = _outcome(_python_decode, [broken])
+        expected = _outcome(_numpy_decode, [broken])
         assert expected[0] is KeyError
         assert _outcome(schema.decode_rows, [broken]) == expected
+        # 前一行是全的，也不能拿它的值顶上
+        assert _outcome(schema.decode_rows, [shuffled, broken]) == expected
     assert len(schema.decode_rows([])) == 0
 
 
@@ -444,7 +461,7 @@ def test_rows_of_other_layouts(layout):
     "layout", ["部分列", "部分列重排", "换字节序", "换字节序的行类型", "多出来的列"]
 )
 def test_rows_of_other_layouts_are_refused(layout):
-    """把布局对不上的行交给内核要报错，同 IdentityMap 的断言。照收的话按整行去读，存成乱码，短的还会越界"""
+    """把布局对不上的行交给内核要报错。照收的话按整行去读，存成乱码，短的还会越界"""
     row = _random_row(random.Random(7))
     rows = np.array([row], dtype=NativeKinds.dtypes).view(RowArray)
     bad = _odd_layouts(rows)[layout]

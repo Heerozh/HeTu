@@ -1,6 +1,6 @@
 """
-C++ 内核对查询条件的规范化：和 Python 实现比对。内核可以拒收（返回 None，整个调用交给 Python 版），收下的必须和
-Python 版一模一样；Python 版会报错的必须拒收。
+C++ 内核对查询条件的规范化：和 RedisModelClient.range_normalize_ 等 Python 函数比对。内核可以拒收（返回 None，由
+`SessionRepository` 的 *_slow_ 用那几个函数处理），收下的必须和它们算的一模一样；它们会报错的必须拒收。
 """
 
 import enum
@@ -23,8 +23,6 @@ from hetu.data.backend.redis_model import RedisModelClient
 from hetu.data.backend.repo import _to_py
 from hetu.data.rows import schema_of
 from hetu.native import core
-
-pytestmark = pytest.mark.skipif(core is None, reason="没有 C++ 内核")
 
 SnowflakeID().init(1, 0)
 
