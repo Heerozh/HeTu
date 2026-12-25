@@ -5,7 +5,10 @@ on:
   pull_request:
     paths:
       - "**.py"
+      - "**.pyi"
+      - "**.lua" # 提交脚本
       - "native/**"
+      - "tests/data/**"
       - "pyproject.toml"
       - "uv.lock"
       - "Dockerfile"

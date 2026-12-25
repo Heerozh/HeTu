@@ -48,6 +48,7 @@ jobs:
 
 
   publish-docker-on-tag:
+    needs: packages  # 哪个平台的包没过自检，镜像也不发，免得一个版本只发出去一半
     timeout-minutes: 30  # arm64 的在模拟器里编 C++ 内核，要好几分钟
     name: Publish Docker and GitHub Release on Tag
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags')
