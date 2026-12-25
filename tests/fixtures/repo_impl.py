@@ -38,28 +38,30 @@ def client_reads(monkeypatch):
 
 @contextlib.contextmanager
 def before_row_fetch(
-    backend: Backend, hook: Callable[[], Awaitable[object]]
+    backend: Backend,
+    hook: Callable[[], Awaitable[object]],
+    method: str = "hgetall_many_",
 ) -> Iterator[None]:
     """
     master 下一次取行（`hgetall_many_`）之前先等 hook() 做完。只拦一次，hook 自己的读照常。
 
-    range、按索引的 get 是先查索引再取行，hook 正好插在这两步中间；按 id 读的 hook 在查过事务缓存之后。用例要带
-    `client_reads`，被拦的 session 要 only_master
+    range、按索引的 get 是先查索引再取行，hook 正好插在这两步中间；按 id 读的 hook 在查过事务缓存之后。method 给
+    "zrange_bylex_" 就是查索引之前。用例要带 `client_reads`，被拦的 session 要 only_master
     """
     master = cast(RedisModelClient, backend.master)
-    fetch = master.hgetall_many_
+    read = getattr(master, method)
     fired = False
 
-    async def hgetall_many_(*args):
+    async def after_hook(*args):
         nonlocal fired
         if not fired:
             fired = True
             await hook()
-        return await fetch(*args)
+        return await read(*args)
 
-    with patch.object(master, "hgetall_many_", new=hgetall_many_):
+    with patch.object(master, method, new=after_hook):
         yield
-    assert fired, "没有取过行，用例没测到想测的"
+    assert fired, "没有读过，用例没测到想测的"
 
 
 def shadow_client(

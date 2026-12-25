@@ -20,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 
 namespace hetu {
 
@@ -226,10 +227,12 @@ void note_absent(Table& table, const Query& q, const Observation& seen) {
 // 库里可能有和本事务 insert 的同 id 的行（没先读过，不知道），也要拿掉，见 Observation::replaced。它们事先数不出来，拿掉之后库里的行
 // 不够 limit 了就再读一次。不能拿本事务的行凑数：后面没读到的库里的行可能排在它们前面
 //
-// 等回复的时候，同一事务的别的协程可能在改同一批行（asyncio.gather）。所以本事务改过这个索引的，回到 Task 里再合并
-// （resume），取行是另一趟；没改过的（绝大多数）收到索引就接着取行，只等一次。各行的内容都到最后交回去时（settle）才从缓存里
-// 拿：交回旧的，调用方改完 update 回去就把别人的修改盖掉了。缓存里那份和读回的版本不同也用缓存的：版本号分不出新旧，提交时它的
-// VER 照常校验。结果里是哪些行不保证：别的协程在读的期间改了查询列的话，可能有不满足查询条件的行
+// 等回复的时候，同一事务的别的协程可能在改同一批行（asyncio.gather）。结果以读完、交回去的那一刻为准：
+// - 本事务改过这个索引的，收到索引先回到 Task 里合并（resume），取行是另一趟；没改过的（绝大多数）收到索引就接着取行，只等一次；
+// - 行都取回来之后，要是期间又写过这张表，再合并一次。多半还是那些行；少了的拿掉，多出来的是本事务自己的行；缺了没取过的行才从头
+//   再读。少了这一步，get 读到的行被别的协程删掉时会返回 None，调用方以为没有就去插入；
+// - 各行的内容也到最后（settle）才从缓存里拿：交回旧的，调用方改完 update 回去就把别人的修改盖掉了。缓存里那份和读回的版本不同也
+//   用缓存的：版本号分不出新旧，提交时它的 VER 照常校验
 class IndexRead {
 public:
     IndexRead(std::int64_t limit, bool desc, bool own_rows) : limit_(limit), desc_(desc), own_rows_(own_rows) {}
@@ -239,14 +242,8 @@ public:
         table_ = &table;
         query_ = &q;
         seen = new_observation(table, q);
-        local_ = table.local_index(q.index);
-        if (local_ && !local_->placed() && !local_->moved() && !local_->inserted()) local_ = nullptr;  // 写过这张表，但没碰这个索引
-        read_limit_ = limit_;
-        if (local_ && limit_ > 0 && local_->moved()) {
-            // 本事务删掉、改走的行在库的索引里还占着原来的位置，在区间里的有几行就多读几行，剩下的才够 limit 行
-            const auto more = static_cast<std::int64_t>(local_->moved() <= kCountAllMovedUpTo ? local_->moved() : local_->moved_between(q.lo, q.hi));
-            read_limit_ = limit_ > INT64_MAX - more ? -1 : limit_ + more;
-        }
+        look_at_own_changes();
+        start_over();
         if (!q.empty) return true;
         on_members({});
         plan();
@@ -310,7 +307,14 @@ public:
 
     // 收完一趟、回到 Task 里了。返回 true：还要再读一趟，取行，或者重新查索引
     bool resume() {
-        if (!local_ || merged_) return false;
+        const bool merging = local_ && !merged_;  // 收到的是索引，等着合并
+        if (!merging && table_->write_log().size() == written_) return false;
+        look_at_own_changes();
+        if (!merging) {
+            if (revise()) return false;
+            start_over();
+            return true;
+        }
         if (plan()) {
             merged_ = true;
             return !wanted_.empty();
@@ -322,17 +326,19 @@ public:
         return true;
     }
 
+    // 库里这一段没有行，不管本事务的
+    bool index_empty() const { return index_empty_; }
+
     // 读完了，在 Task 里调：读回的行放进缓存，结果留在 rows()
     void settle(const Txn& txn) {
         if (bad_row_) raise_object(std::move(bad_row_));
         Table& table = *txn.table;
+        if (!last_.empty()) shrink(std::move(last_));
         set_replaced_aside(table);
-        if (index_empty_) note_absent(table, *query_, seen);
         const std::size_t size = table.schema.row_size;
         for (std::size_t i = 0; i < ids_.size(); i++) {
             const int e = table.find(ids_[i]);
-            // 本事务删掉的不要；缓存里没有的要刚读到才算
-            if (e >= 0 ? table.entry(e).state == RowState::Delete : !fetched_[i]) continue;
+            if (e < 0 && !fetched_[i]) continue;  // 取的时候已经没了
             const char* const row = e >= 0 ? table.current(e) : slot(i);
             if (row != slot(count_)) std::memcpy(slot(count_), row, size);
             fetched_[count_++] = e < 0;
@@ -365,6 +371,25 @@ private:
     // 一轮最多发几条 HGETALL，同 RedisBackendClient.RANGE_PIPELINE_CHUNK
     static constexpr std::size_t kRowsPerRound = 1000;
 
+    // 本事务到现在为止在这个索引上的改动
+    void look_at_own_changes() {
+        written_ = table_->write_log().size();
+        local_ = table_->local_index(query_->index);
+        if (local_ && !local_->placed() && !local_->moved() && !local_->inserted()) local_ = nullptr;  // 写过这张表，但没碰这个索引
+    }
+
+    // 从查索引开始
+    void start_over() {
+        merged_ = false;
+        asked_ = Asked::Nothing;
+        read_limit_ = limit_;
+        if (!local_ || limit_ <= 0 || !local_->moved()) return;
+        // 本事务删掉、改走的行在库的索引里还占着原来的位置，在区间里的有几行就多读几行，剩下的才够 limit 行
+        const std::size_t moved = local_->moved() <= kCountAllMovedUpTo ? local_->moved() : local_->moved_between(query_->lo, query_->hi);
+        const auto more = static_cast<std::int64_t>(moved);
+        read_limit_ = limit_ > INT64_MAX - more ? -1 : limit_ + more;
+    }
+
     // 收到了索引里的各项。命令没发完就断线的会从头再来一遍，所以这里和 expect_rows 里每样都是重新填
     void on_members(std::span<const Elem> members) {
         truncated_ = read_limit_ > 0 && static_cast<std::int64_t>(members.size()) == read_limit_;
@@ -381,10 +406,23 @@ private:
         if (truncated_) (desc_ ? seen.lo : seen.hi) = members.back().view();
     }
 
+    // 结果里该有的行
+    struct Merged {
+        std::vector<std::int64_t> ids;
+        std::string last;  // 截到了 limit 的，是最后一行的排序键
+    };
+
     // 定下结果是哪些行、要去取哪些。返回 false：库里的行读得不够
     bool plan() {
-        if (!local_) ids_ = seen.ids;
-        else if (!merge()) return false;
+        if (!local_ && read_limit_ == limit_) {
+            ids_ = seen.ids;
+            last_.clear();
+        } else if (std::optional<Merged> merged = merge()) {
+            ids_ = std::move(merged->ids);
+            last_ = std::move(merged->last);
+        } else {
+            return false;
+        }
         rows_.resize(ids_.size() * table_->schema.row_size);
         wanted_.clear();
         for (std::size_t i = 0; i < ids_.size(); i++) {
@@ -401,31 +439,57 @@ private:
         bad_row_.reset();
     }
 
-    // 拿掉本事务删掉、改走、顶替了的，放进落在区间里的本事务的行，截到 limit。返回 false：库里的行读得不够
-    bool merge() {
+    // 拿掉本事务删掉、改走、顶替了的，放进落在区间里的本事务的行，截到 limit。空的：库里的行读得不够
+    std::optional<Merged> merge() {
         struct Item {
             std::string_view key;
             std::int64_t id;
         };
         std::vector<Item> merged;
         for (std::size_t i = 0; i < seen.ids.size(); i++) {
-            if (!local_->gone(seen.ids[i])) merged.push_back({seen.members[i], seen.ids[i]});
+            if (!local_ || !local_->gone(seen.ids[i])) merged.push_back({seen.members[i], seen.ids[i]});
         }
         replaced_or_moved_ = static_cast<std::int64_t>(seen.ids.size() - merged.size());
-        if (truncated_ && static_cast<std::int64_t>(merged.size()) < limit_) return false;
-        if (own_rows_ && local_->placed()) {
+        if (truncated_ && static_cast<std::int64_t>(merged.size()) < limit_) return {};
+        if (own_rows_ && local_ && local_->placed()) {
             const auto from_index = static_cast<std::ptrdiff_t>(merged.size());
             for (const int i : local_->placed_between(query_->lo, query_->hi)) merged.push_back({local_->sort_key(i).bytes, local_->sort_key(i).id});
             const auto before = [this](const Item& a, const Item& b) { return desc_ ? a.key > b.key : a.key < b.key; };
             if (desc_) std::reverse(merged.begin() + from_index, merged.end());
             std::inplace_merge(merged.begin(), merged.begin() + from_index, merged.end(), before);
         }
+        Merged out;
         if (limit_ > 0 && static_cast<std::uint64_t>(limit_) <= merged.size()) {
             merged.resize(static_cast<std::size_t>(limit_));
-            shrink(std::string(merged.back().key));
+            out.last = merged.back().key;
         }
-        ids_.clear();
-        for (const Item& item : merged) ids_.push_back(item.id);
+        out.ids.reserve(merged.size());
+        for (const Item& item : merged) out.ids.push_back(item.id);
+        return out;
+    }
+
+    // 行都取回来了，按本事务现在的改动再合并一次。返回 false：有的行没取过，得从头再读
+    bool revise() {
+        std::optional<Merged> now = merge();
+        if (!now) return false;
+        // 取过的行在原来的结果里的位置。取的时候已经没了的也算取过，见 Observation::missing
+        std::unordered_map<std::int64_t, std::size_t> asked;
+        for (const int i : wanted_) asked.emplace(ids_[z(i)], z(i));
+        const std::size_t size = table_->schema.row_size;
+        std::vector<char> rows(now->ids.size() * size), fetched(now->ids.size());
+        for (std::size_t i = 0; i < now->ids.size(); i++) {
+            if (const auto old = asked.find(now->ids[i]); old != asked.end()) {
+                fetched[i] = fetched_[old->second];
+                std::memcpy(rows.data() + i * size, slot(old->second), size);
+            } else if (table_->find(now->ids[i]) < 0) {
+                // 多半是原来排在 limit 后面的。也可能 id 就在原来的结果里，那时是本事务 insert 的行，现在撤掉了，轮到库里同 id 的
+                return false;
+            }
+        }
+        ids_ = std::move(now->ids);
+        last_ = std::move(now->last);
+        rows_ = std::move(rows);
+        fetched_ = std::move(fetched);
         return true;
     }
 
@@ -499,12 +563,13 @@ private:
 
     const std::int64_t limit_;
     const bool desc_;
-    const bool own_rows_;  // get 先在缓存里找过，找不到才来，不用放进本事务的行
+    const bool own_rows_;  // 点查的 get 自己在缓存里找，不用放进本事务的行
 
     // 这几个归 Txn、操作所有
     Table* table_ = nullptr;
     const Query* query_ = nullptr;
     LocalIndex* local_ = nullptr;
+    std::size_t written_ = 0;  // 看 local_ 的时候，这张表写过几次
 
     enum class Asked : std::uint8_t { Nothing, Index, Rows };  // 由 Python 代读时，问到哪了
 
@@ -515,6 +580,7 @@ private:
     bool truncated_ = false;  // 读到了 read_limit_ 行，后面可能还有
     std::int64_t replaced_or_moved_ = 0;  // 合并时拿掉了几行
     bool merged_ = false;  // 合并过了，之后上网只取行
+    std::string last_;     // 见 Merged::last
     // 结果里的各行：id、内容、是不是刚从库里读到的。解码直接写进最后的位置
     std::vector<std::int64_t> ids_;
     std::vector<char> rows_;
@@ -644,9 +710,9 @@ private:
 // 按别的索引读一行。先在缓存里找（含本事务新 insert 的，所以要先于读空记录），再看是不是读空过，都没有才读库
 class GetByIndexOp : public PointOp {
 public:
-    GetByIndexOp(RepoObject* repo, Query q) : PointOp(repo, nullptr), own_(std::move(q)), q_(own_) {}
+    GetByIndexOp(RepoObject* repo, Query q) : PointOp(repo, nullptr), own_(std::move(q)), q_(own_), read_(1, false, !q_.point) {}
     // upsert 的查询条件就用它自己的那份
-    GetByIndexOp(RepoObject* repo, PyObject* upsert, const Query& q) : PointOp(repo, upsert), q_(q) {}
+    GetByIndexOp(RepoObject* repo, PyObject* upsert, const Query& q) : PointOp(repo, upsert), q_(q), read_(1, false, !q_.point) {}
 
     int traverse(visitproc visit, void* arg) override {
         if (int r = PointOp::traverse(visit, arg)) return r;
@@ -656,30 +722,30 @@ public:
 private:
     bool prepare() override {
         txn_ = open_txn(repo());
-        Table& t = table();
-        // 不是点查，是查的值放不进列里（1.5 查整数列、超过列宽的字符串），没有行会等于它。照样去读，读到的是空的
-        if (q_.point && known(t)) return false;
-        return read_.begin(t, q_) && go_online();
+        // 不是点查的有两种，和区间一样去读：查 NaN，它和谁都不等，在缓存里按值找不到；查的值放不进列里（1.5 查整数列、超过列宽的
+        // 字符串），没有行会等于它，读到的是空的
+        if (q_.point && (in_cache() || known_absent())) return false;
+        return read_.begin(table(), q_) && go_online();
     }
-    // 不用读库就有答案
-    bool known(Table& t) {
-        const Index& ix = schema_.indexes[z(q_.index)];
+    bool in_cache() {
+        Table& t = table();
+        const bool commit_seq = schema_.indexes[z(q_.index)].commit_seq;
         for (const int r : t.match(q_.index, q_.probe.data())) {
             // 提交序号列：本事务 insert 的行还没有号，不在这个索引上
-            if (ix.commit_seq && !t.clean(t.entry_of(r))) continue;
+            if (commit_seq && !t.clean(t.entry_of(r))) continue;
             cached_ = r;
             return true;
         }
-        if (ix.unique) {
-            // 读空过。那次读可能关掉了 phantom_check、没有登记观察，这里靠它返回 None，要补上
-            const Table::Absent* absent = t.find_absent(q_.index, q_.key);
-            if (absent && absent->seen) {
-                observe(txn_, *absent->seen);
-                absent_ = true;
-                return true;
-            }
-        }
         return false;
+    }
+    bool known_absent() {
+        if (!schema_.indexes[z(q_.index)].unique) return false;
+        const Table::Absent* absent = table().find_absent(q_.index, q_.key);
+        if (!absent || !absent->seen) return false;
+        // 读空过。那次读可能关掉了 phantom_check、没有登记观察，这里靠它返回 None，要补上
+        observe(txn_, *absent->seen);
+        absent_ = true;
+        return true;
     }
     bool more() override { return read_.resume(); }
     int send(CommandWriter& out) override { return read_.send(out); }
@@ -692,7 +758,9 @@ private:
         if (cached_ >= 0) return table().row_data(cached_);
         read_.settle(txn_);
         const bool found = read_.count() > 0;
-        // 读到的都是本事务删掉、改走了的行时也是读空。这时索引里有行，上面没有登记
+        // 没读到的在缓存里再找一遍：读的时候，同一事务的别的协程可能插入、读进来了一行
+        if (!found && q_.point && in_cache()) return table().row_data(cached_);
+        // 读到的都是本事务删掉、改走了的行时也是读空
         if (!found) note_absent(table(), q_, read_.seen);
         // 命中只保护返回的这一行（get 的约定是"返回一行匹配的"），不校验有没有同值的新行排到它前面，省一次区间校验；
         // 读空要校验这个值上仍然没有别的行
@@ -703,7 +771,7 @@ private:
 
     const Query own_;
     const Query& q_;
-    IndexRead read_{1, false, false};
+    IndexRead read_;
     int cached_ = -1;  // 缓存里就有，是第几行
     bool absent_ = false;
 };
@@ -739,6 +807,7 @@ private:
     Ref value() override {
         if (!hit_.empty()) return schema_.make_rows(hit_.data(), hit_.size() / schema_.row_size);
         read_.settle(txn_);
+        if (read_.index_empty()) note_absent(table(), args_.q, read_.seen);
         if (args_.phantom_check) observe(txn_, std::move(read_.seen));
         return schema_.make_rows(read_.rows(), read_.count());
     }
@@ -768,7 +837,7 @@ private:
 };
 
 // 数区间里有几行：库里的数 - 本事务删掉、改走的行里原值在区间里的 + insert、改进来的行里当前值在区间里的。读库之后再算，读库
-// 期间同一事务别的协程的写入也算上
+// 期间同一事务别的协程的写入也算上。insert 的 id 库里已经有了的，两行都会数到：没有读行，认不出来；这样的 insert 提交时报主键冲突
 class CountOp : public ReadOp {
 public:
     CountOp(RepoObject* repo, RangeArgs args) : ReadOp(repo), args_(std::move(args)) {}

@@ -213,46 +213,54 @@ class Transaction:
 
     async def search(
         self, span: Span, limit: int, desc: bool, own_rows: bool
-    ) -> tuple[list[Row], Look]:
+    ) -> tuple[list[Row], Look, bool]:
         """
-        查索引、取行：库里的行去掉自己删掉、改走、顶替了的，加上自己放进来的（own_rows），排序，取前 limit 行
+        查索引、取行：库里的行去掉自己删掉、改走、顶替了的，加上自己放进来的（own_rows），排序，取前 limit 行。自己的改动以读完
+        的那一刻为准：取行的时候别的协程可能又写了，得重新挑，缺的接着取。最后一项是库里这一段有没有行，不管自己的
         """
         comp, found = span.comp, {}
-        now, before = self.moves(comp, span.index)  # 自己的改动按开始读的时候算
         if span.low < span.high:  # 空的区间不用查
             await self.pause("before", "ZRANGE")
             found = self.db.within(span)
             await self.pause("after", "ZRANGE")
-        if span.unique_point and not found:
-            empty = Look(span, {})
-            self.absent.setdefault((comp, span.index, span.point), empty)
-        replaced = {i for i in found if self.inserted(comp, i)}
-        gone = now.keys() | before.keys() | replaced
-        at = {i: where for i, where in found.items() if i not in gone}
-        if own_rows:
-            at |= {i: where for i, where in now.items() if span.holds(where)}
-        ids = sorted(at, key=at.__getitem__, reverse=desc)
-        if 0 < limit <= len(ids):  # 没读全：只看到最后这一行为止
-            ids = ids[:limit]
+        fetched: dict[int, Row] = {}
+        asked: set[int] = set()
+        while True:
+            now, before = self.moves(comp, span.index)
+            replaced = {i for i in found if self.inserted(comp, i)}
+            gone = now.keys() | before.keys() | replaced
+            at = {i: where for i, where in found.items() if i not in gone}
+            if own_rows:
+                at |= {i: where for i, where in now.items() if span.holds(where)}
+            ids = sorted(at, key=at.__getitem__, reverse=desc)
+            full = 0 < limit <= len(ids)
+            if full:
+                ids = ids[:limit]
+            wanted = [i for i in ids if (comp, i) not in self.mine and i not in asked]
+            if not wanted:
+                break
+            asked |= {*wanted}
+            fetched |= await self.load(comp, wanted)
+
+        stored = bool(found)
+        if full:  # 没读全：只看到最后这一行为止
             last = at[ids[-1]]
             span = replace(span, low=last) if desc else replace(span, high=last)
             found = {i: where for i, where in found.items() if span.holds(where)}
-
         others = {i: where for i, where in found.items() if i not in replaced}
         look = Look(span, others, frozenset(found.keys() & replaced))
-        wanted = [row_id for row_id in ids if (comp, row_id) not in self.mine]
-        fetched = await self.load(comp, wanted) if wanted else {}
         rows = []
         for row_id in ids:
-            # 取行的时候，别的协程可能已经把这一行读到手、改了、删了：以手里的为准
+            # 取行的时候，别的协程可能已经把这一行读到手、改了：以手里的为准
             if (comp, row_id) not in self.mine:
                 if row_id not in fetched:
-                    look.torn |= row_id in wanted
+                    look.torn = True
                     continue
                 self.keep(comp, fetched[row_id])
-            if row := self.mine[comp, row_id]:
-                rows.append(dict(row))
-        return rows, look
+            row = self.mine[comp, row_id]
+            assert row is not None  # 删掉的上面没挑
+            rows.append(dict(row))
+        return rows, look, stored
 
     # ---- 提交 ----
 
@@ -434,21 +442,31 @@ class Repository:
         span = _span(self.comp, index, literal_bound_(value), None, group)
         self.check_active()
         txn = self.txn
-        for row in txn.on(span):
-            # 插入的行还没有号，按提交序号查不到它
-            if index != self.comp.commit_seq_ or (self.comp, row["id"]) in txn.read:
-                return dict(row)
+        if row := self.in_hand(span):
+            return row
         absent = self.comp, index, span.point
         if span.unique_point and (seen := txn.absent.get(absent)):
             txn.looks.append(seen)
             return None
-        rows, look = await txn.search(span, 1, desc=False, own_rows=False)
+        # 查 NaN 的不是查一个值：它和谁都不等，在手里按值找不到，和查一段一样挑
+        rows, look, _stored = await txn.search(span, 1, False, span.point is None)
+        if not rows and (row := self.in_hand(span)):
+            return row  # 读的时候，别的协程插入、读进来了一行
         look.hit_only = bool(rows)
         txn.looks.append(look)
         if rows:
             return rows[0]
         if span.unique_point:
             txn.absent.setdefault(absent, look)
+        return None
+
+    def in_hand(self, span: Span) -> Row | None:
+        """手里正好是这个值的第一行"""
+        for row in self.txn.on(span):
+            # 插入的行还没有号，按提交序号查不到它
+            numbered = (self.comp, row["id"]) in self.txn.read
+            if span.index != self.comp.commit_seq_ or numbered:
+                return dict(row)
         return None
 
     async def range(
@@ -469,7 +487,9 @@ class Repository:
             if all(old and value_on(self.comp, span.index, old) == span.point
                    for old in olds):  # fmt: skip
                 return [dict(row) for row in rows[: limit if limit > 0 else None]]
-        rows, look = await txn.search(span, int(limit), bool(desc), own_rows=True)
+        rows, look, stored = await txn.search(span, int(limit), bool(desc), True)
+        if span.unique_point and not stored:
+            txn.absent.setdefault((self.comp, span.index, span.point), Look(span, {}))
         if phantom_check:
             txn.looks.append(look)
         return rows
@@ -479,8 +499,8 @@ class Repository:
         _group=None, **kwargs,
     ) -> int:  # fmt: skip
         """
-        库里的数目，减去自己删掉、改走的，加上自己放进来的。没读行，不知道自己删改的行库里还在不在，所以可能对不上，但不
-        会小于 0
+        库里的数目，减去自己删掉、改走的，加上自己放进来的。没读行，不知道自己删改的行库里还在不在、插入的 id 库里是不是已经
+        有了，所以可能对不上，但不会小于 0
         """
         span = _read_span(self.comp, index_name, _left, _right, _group, kwargs)
         self.check_active()

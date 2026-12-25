@@ -348,6 +348,9 @@ class Script:
         self.gone: list[int] = []  # 这个事务删过的 id
         self.asked_id = 0  # 最近一次查询照着写的那行
         self.odd = odd  # 写得少见、不合法的比例，按这个倍数来
+        self.free_writes = (
+            odd > 0
+        )  # 读到一半时，同一事务的别的协程可以随便写，见 interrupted
 
     def chance(self, probability: float) -> bool:
         return self.rng.random() < probability
@@ -504,8 +507,8 @@ class Script:
         """
         一次读收发到一半时插进别的操作。
 
-        同一个事务里别的协程写了什么、这次读看不看得到，约定只保证一部分：手里有的行以手里的为准，但本事务在索引上的改动按读
-        开始时的算。所以查索引的读中间只改没有索引的列，读全的才删行；按 id 读、count 没有这个限制
+        只插同一个事务的别的协程时，随便写什么：库没变，读完那一刻该看到什么是定的。别的事务也在写的话，查索引的读可能要从头再读，
+        读到的是前后哪一刻的库没有约定；所以那时只改没有索引的列，读全的才删行。按 id 读、count 没有这个限制
         """
         rng = self.rng
         op = self.read(comp)
@@ -524,8 +527,15 @@ class Script:
             change = None if self.chance(0.6) else self.changes(comp) | {"note": 5}
             steal = ("others", comp, [(target, change)], next(self.versions))
             return "during", op, "before", command, 0, [steal]
-        kinds = ("read", "read", "others", "others", "edit", "drop", "insert")
         meanwhile: list[Op] = []
+        if self.free_writes and self.chance(0.5):
+            for _ in range(rng.choice((1, 1, 1, 2, 3))):
+                row_id = target if self.chance(0.5) else self.row_id(comp)
+                meanwhile.append(self.sibling(comp, row_id))
+            point = rng.choice(("before", "after"))
+            skip = rng.choice((0, 0, 0, 1)) if command == "HGETALL" else 0
+            return "during", op, point, command, skip, meanwhile
+        kinds = ("read", "read", "others", "others", "edit", "drop", "insert")
         for _ in range(rng.choice((1, 1, 1, 2, 3))):
             kind, row_id = rng.choice(kinds), self.row_id(comp)
             if self.chance(0.5):  # 冲着正在读的那行去
@@ -538,7 +548,7 @@ class Script:
                 kind == "drop"
                 and (free or kwargs.get("limit") == -1)
                 and (
-                    # 读到一半时删掉自己插入的行，库里又正好有同一个 id，结果没有约定
+                    # 撤掉自己插入的行，库里又正好有同一个 id 的话，要从头再读
                     (comp, row_id) in self.txn.read
                     or (comp, row_id) not in self.txn.mine
                 )
@@ -551,6 +561,22 @@ class Script:
                 meanwhile.append(("edit", comp, row_id, note))
         skip = rng.choice((0, 0, 0, 1)) if command == "HGETALL" else 0
         return "during", op, self.moment(comp, command), command, skip, meanwhile
+
+    def sibling(self, comp: Comp, row_id: int) -> Op:
+        """同一个事务的别的协程做一步"""
+        kinds = ("read", "edit", "edit", "drop", "drop", "insert")
+        match self.rng.choice(kinds):
+            case "read":
+                return self.read(comp)
+            case "edit":
+                changes = self.changes(comp)
+                if (read := self.txn.read.get((comp, row_id))) and self.chance(0.3):
+                    changes = {name: read[name] for name in self.new_values(comp)}
+                return "edit", comp, row_id, changes
+            case "drop":
+                self.gone.append(row_id)
+                return "drop", comp, row_id
+        return self.insert(comp)
 
     def moment(self, comp: Comp, command: str) -> str:
         """插在 command 之前还是之后"""
@@ -746,6 +772,8 @@ class Script:
         kinds = ("look", "look", "look", "id", "upsert", "insert", "drop", "leave", "take",
                  "snatch", "snatch", "pass on", "too late", "cover", "check",
                  "during")  # fmt: skip
+        if self.free_writes:
+            kinds += ("undo",)
         who, aside = rng.choice(self.actors), self.new_values(comp, clash=False)
         kind = rng.choice(kinds)
         if self.index == "id" and kind in ("leave", "take", "pass on"):
@@ -820,15 +848,51 @@ class Script:
                     self.look(self.value, "range"),
                 ]
                 return "call", comp, "get_by_id", (who,), {}
+            case "undo" if self.rows[comp]:
+                # 插入的 id 库里已经有了，顶替了库里那行；读到一半时别的协程又把它撤掉，轮到库里那行
+                stored = rng.choice(self.rows[comp])
+                index = self.some_index(comp)
+                span = {n: stored[n] for n in comp.index_groups_[index]}
+                span |= {index: (literal_bound_(stored[index]),) * 2}
+                span["limit"] = rng.choice((1, 2, -1))
+                command = rng.choice(("ZRANGE", "HGETALL"))
+                read = "call", comp, "range", (), span
+                undo = [("drop", comp, stored["id"])]
+                point = rng.choice(("before", "after"))
+                self.queue = [("during", read, point, command, 0, undo)]
+                values = {n: v for n, v in stored.items() if n in aside}
+                own = aside | values if self.chance(0.5) else aside | self.value
+                return "insert", comp, stored["id"], own
             case "during":
                 op = self.look()
                 command = rng.choice(("ZRANGE", "HGETALL"))
                 if op[2] == "count":
                     command = "ZLEXCOUNT"
+                if self.free_writes and self.chance(0.5):
+                    meanwhile = [self.shove() for _ in range(rng.choice((1, 1, 2)))]
+                    point = rng.choice(("before", "after"))
+                    return "during", op, point, command, 0, meanwhile
                 meanwhile = [self.snatch() if self.chance(0.7) else self.look()]
                 point = self.moment(comp, command)
                 return "during", op, point, command, 0, meanwhile
         return self.look()
+
+    def shove(self) -> Op:
+        """同一个事务的别的协程动这个值：删掉、挪走、插一行、挪来一行"""
+        rng, comp = self.rng, self.main
+        who, aside = rng.choice(self.actors), self.new_values(comp, clash=False)
+        kind = rng.choice(("drop", "insert", "leave", "take"))
+        if kind == "drop" or (self.index == "id" and kind != "insert"):
+            return "drop", comp, who
+        if kind == "leave":
+            return "edit", comp, who, {self.index: aside[self.index]}
+        if kind == "take":
+            row_id = self.row_id(comp)
+            self.actors.append(row_id)
+            return "edit", comp, row_id, self.nearby()
+        row_id = self.value.get("id", self.free_id(comp))
+        self.actors.append(row_id)
+        return "insert", comp, row_id, aside | self.value
 
     def collide(self) -> Op:
         """两行的值一样、组不一样，都读进来，再把一行挪到另一行的组里：只改了分组列，也撞上组内唯一"""

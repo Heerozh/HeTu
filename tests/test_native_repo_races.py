@@ -196,7 +196,7 @@ async def test_unique_point_from_cache_sends_nothing(redis_tap, backend, direct)
 async def test_reads_extra_only_for_own_rows_in_range(redis_tap, backend, direct):
     """
     本事务删掉、改走的行，只有原值落在查询区间里的才在数据库的结果里占位置，多读的只是这几行。删改的行少时全算上，见
-    repo._COUNT_ALL_MOVED_UPTO
+    repo.cpp 的 kCountAllMovedUpTo
     """
     rows = [_item(i, owner=1) for i in (1, 2, 3)]
     await _insert(direct, *rows, *(_item(i, owner=2) for i in range(100, 120)))
@@ -566,6 +566,48 @@ async def test_cache_moves_during_fetch(redis_tap, backend, direct, point):
         assert _ids(rows) == rows.qty.tolist() == list(range(1, 46))
         assert len(await repo.range(owner=(7, 7), limit=-1)) == 1000
         session.discard()
+
+
+@pytest.mark.parametrize("action", ["delete", "move"])
+@pytest.mark.parametrize("point", ["before", "after"])
+@pytest.mark.parametrize("command", ["ZRANGE", "HGETALL"])
+async def test_limited_read_replaces_row_taken_by_sibling(
+    redis_tap, backend, direct, command, point, action
+):
+    """
+    截断读（get 就是只取一行）收发到一半时，别的协程把它读到的第一行删了、改走了：换成后面的行，不能少给
+    """
+    await _insert(direct, *(_item(i, owner=6) for i in range(1, 7)))
+    async with _session(backend) as session:
+        repo = session.using(Item)
+
+        def take(row_id: int):
+            async def hook(_command: Command) -> None:
+                row = await repo.get(id=row_id)
+                if action == "delete":
+                    repo.delete(row_id)
+                else:
+                    row.owner = 7
+                    await repo.update(row)
+
+            getattr(redis_tap, point)(command, hook)
+
+        take(1)
+        assert _ids(await repo.get(owner=6)) == [2]
+        take(3)
+        assert _ids(await repo.range(owner=(6, 6), limit=3)) == [2, 4, 5]
+
+
+async def test_get_sees_row_inserted_by_sibling(redis_tap, backend, direct):
+    """get 收发到一半时，别的协程插入了要找的行：库里没有也要返回它"""
+    async with _session(backend) as session:
+        repo = session.using(Item)
+
+        async def insert(_command: Command) -> None:
+            await repo.insert(_item(5, owner=6))
+
+        redis_tap.after("ZRANGE", insert)
+        assert _ids(await repo.get(owner=6)) == [5]
 
 
 async def test_count_sees_writes_during_read(redis_tap, backend, direct):

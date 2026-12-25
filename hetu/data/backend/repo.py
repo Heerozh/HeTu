@@ -138,6 +138,7 @@ class SessionRepository(core.Repo):
         `RaceCondition` 重试。`range`、`count` 的等值点查读空也会登记这条记录（不论
         `phantom_check`），`get` 靠它返回的 None 同样在 commit 时校验。
         结果按本事务眼里的数据：本事务新 insert 的行能查到，删掉的、已改走这个值的行不算匹配。
+        以返回的那一刻为准：读的期间 `asyncio.gather` 的别的协程做的 insert、update、delete 也算。
         例外是提交序号列（`commit_seq`）：本事务 insert 的行还没有号（是 0），按这一列查不到它们，
         按 id、按别的索引能查到。
 

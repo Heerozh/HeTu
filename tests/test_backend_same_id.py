@@ -320,6 +320,24 @@ async def test_nan_does_not_count_as_moved(refs, mod_auto_backend):
         session.discard()
 
 
+async def test_get_nan_written_by_this_transaction(refs, mod_auto_backend):
+    """按 NaN 查，本事务插入的、改成 NaN 的行也查得到，和 range、count 一样"""
+    backend: Backend = mod_auto_backend()
+    await _insert(backend, _card(50, score=1.0))
+    async with backend.session("pytest", 1) as session:
+        repo = session.using(Card)
+        assert await repo.get(score=math.nan) is None
+        row = await repo.get(id=50)
+        row.score = math.nan
+        await repo.update(row)
+        assert (await repo.get(score=math.nan)).id == 50
+        await repo.insert(_card(40, score=math.nan))
+        assert (await repo.get(score=math.nan)).id == 40
+        got = await repo.range(score=(math.nan, math.nan))
+        assert got.id.tolist() == [40, 50]
+        assert await repo.count(score=(math.nan, math.nan)) == 2
+
+
 @pytest.mark.parametrize("column", ["score", "level", "key"])
 async def test_none_is_not_a_value(refs, mod_auto_backend, column):
     """查 None 报错，不会在浮点列上当成查 NaN"""

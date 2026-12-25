@@ -1114,11 +1114,8 @@ async def test_unique_absent_then_delete_same_value_is_race(item_ref, mod_auto_b
 
 
 # ---------------------------------------------------------------------------
-# 同一事务里并发读同一行（asyncio.gather）：两个读都没命中缓存、都去读库，读回来时以缓存为准，
-# 和顺序执行时后一个命中缓存一样。别的协程在读的期间写这张表时，按 id 读仍是这样；range、非 id
-# 的 get 遇到改了查询列、截断读时删了行不保证（见 native/src/repo.cpp 的 IndexRead），这里只测改
-# 非查询列和删行。
-# 见 docs/superpowers/specs/2026-11-09-untracked-reads-design.md §5.1
+# 同一事务里并发读写（asyncio.gather）：读的结果以返回那一刻的缓存为准，读的期间别的协程写的都算，和它们先
+# 做完再读一样（见 native/src/repo.cpp 的 IndexRead）
 # ---------------------------------------------------------------------------
 
 
@@ -1144,23 +1141,26 @@ def _readers(a):
 
 
 @contextlib.contextmanager
-def _meet_at_row_fetch(backend: Backend, parties: int = 2):
+def _meet_at_row_fetch(
+    backend: Backend, parties: int = 2, method: str = "hgetall_many_"
+):
     """每个读在取行（按 id 读、range 都是 master 的 hgetall_many_）之前碰头：都查过缓存、都没命中
-    之后才一起去读库。调用方的 session 要 only_master，用例要带 client_reads"""
+    之后才一起去读库。method 给 "zrange_bylex_" 就是查索引之前。调用方的 session 要 only_master，用例要带
+    client_reads"""
     master = cast(RedisModelClient, backend.master)
-    fetch = master.hgetall_many_
+    read = getattr(master, method)
     meet = _rendezvous(parties)
     arrived = 0
 
-    async def hgetall_many_(*args):
+    async def met(*args):
         nonlocal arrived
         arrived += 1
         await meet()
-        return await fetch(*args)
+        return await read(*args)
 
-    with patch.object(master, "hgetall_many_", new=hgetall_many_):
+    with patch.object(master, method, new=met):
         yield
-    assert arrived == parties, "没有都去取行，用例没测到想测的"
+    assert arrived == parties, "没有都去读，用例没测到想测的"
 
 
 @pytest.mark.parametrize(
@@ -1419,3 +1419,194 @@ async def test_range_never_returns_deleted_rows(item_ref, mod_auto_backend):
             session.discard()
         if finished:
             break
+
+
+@pytest.mark.parametrize("action", ["delete", "move"])
+@pytest.mark.parametrize("reader", ["get", "range", "range desc"])
+async def test_limited_read_replaces_row_taken_by_sibling(
+    item_ref, mod_auto_backend, reader, action, client_reads
+):
+    """
+    截断读（get 就是只取一行）等回复时，别的协程把它读到的第一行删了、改走了：换成后面的行，不能少给。get 返回 None 的话，
+    调用方以为没有就去插入了
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    rows = [_item(comp, owner=6, time=i, name=f"n{i}") for i in range(4)]
+    await _insert_rows(backend, comp, *rows)
+    if reader == "range desc":
+        rows.reverse()
+    first, *rest = (int(row.id) for row in rows)
+
+    async with backend.session("pytest", 1) as s1:
+        s1.only_master = True
+        repo = s1.using(comp)
+
+        async def take_first():
+            row = await repo.get(id=first)
+            assert row is not None
+            if action == "delete":
+                repo.delete(first)
+            else:
+                row.owner = 7
+                await repo.update(row)
+
+        with before_row_fetch(backend, take_first):
+            if reader == "get":
+                assert _ids(await repo.get(owner=6)) == rest[:1]
+            else:
+                read = repo.range(owner=(6, 6), limit=2, desc=reader == "range desc")
+                assert _ids(await read) == rest[:2]
+    left = await _master_range(backend, comp, owner=(6, 6))
+    assert sorted(_ids(left)) == sorted(rest)
+
+
+async def test_gather_insert_if_absent(item_ref, mod_auto_backend, client_reads):
+    """
+    两个协程都是"没有就插入"，一起去查、库里都没有：先回来的插入了，后回来的要看得见，不能再插一行。owner 列不唯一，多插了没人拦
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+
+    async with backend.session("pytest", 1) as s1:
+        s1.only_master = True
+        repo = s1.using(comp)
+
+        async def ensure(name: str) -> str:
+            found = await repo.get(owner=6)
+            if found is None:
+                await repo.insert(_item(comp, owner=6, time=ord(name), name=name))
+                return name
+            return str(found.name)
+
+        with _meet_at_row_fetch(backend, method="zrange_bylex_"):
+            names = await asyncio.gather(ensure("a"), ensure("b"))
+    assert names[0] == names[1]
+    assert (await _master_range(backend, comp, owner=(6, 6))).name.tolist() == names[:1]
+
+
+@pytest.mark.parametrize("limit", [2, -1])
+async def test_range_includes_row_written_by_sibling(
+    item_ref, mod_auto_backend, limit, client_reads
+):
+    """range 等回复时，别的协程插入了一行、改进来一行：按顺序排在结果里，照样占 limit 的名额"""
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    rows = [_item(comp, time=i, name=f"n{i}") for i in (10, 30, 50, 90)]
+    await _insert_rows(backend, comp, *rows)
+
+    async with backend.session("pytest", 1) as s1:
+        s1.only_master = True
+        repo = s1.using(comp)
+
+        async def write():
+            await repo.insert(_item(comp, time=20, name="new"))
+            row = await repo.get(id=int(rows[3].id))
+            assert row is not None
+            row.time = 5
+            await repo.update(row)
+
+        with before_row_fetch(backend, write):
+            got = await repo.range(time=(1, 60), limit=limit)
+        times = [5, 10, 20, 30, 50]
+        assert got.time.tolist() == (times[:limit] if limit > 0 else times)
+
+
+async def test_range_gets_stored_row_back_if_sibling_drops_insert(
+    item_ref, mod_auto_backend, client_reads
+):
+    """
+    本事务 insert 的 id 库里已经有了，顶替了库里那行；range 等回复时别的协程又把 insert 的撤掉，库里那行要回到结果里。少了它提交
+    照样成功：insert 的没了，没有主键可查
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    rows = [_item(comp, owner=6, time=i, name=f"n{i}") for i in range(4)]
+    await _insert_rows(backend, comp, *rows)
+    taken = int(rows[1].id)
+
+    async with backend.session("pytest", 1) as s1:
+        s1.only_master = True
+        repo = s1.using(comp)
+        await repo.insert(_item(comp, owner=6, time=99, name="mine", id_=taken))
+
+        async def undo():
+            repo.delete(taken)
+
+        with before_row_fetch(backend, undo):
+            got = await repo.range(owner=(6, 6), limit=-1)
+        assert got.time.tolist() == [0, 1, 2, 3]
+        await repo.insert(_item(comp, owner=9, time=100, name="other"))
+
+
+async def test_range_limit_holds_if_sibling_reverts(
+    item_ref, mod_auto_backend, client_reads
+):
+    """本事务改走过一行，查索引时就多读几行备着；等回复时别的协程又把它改了回来：多读的不能也交出去"""
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    rows = [_item(comp, owner=6, time=i, name=f"n{i}") for i in range(4)]
+    await _insert_rows(backend, comp, *rows)
+
+    async with backend.session("pytest", 1) as s1:
+        s1.only_master = True
+        repo = s1.using(comp)
+
+        async def move(owner: int):
+            row = await repo.get(id=int(rows[0].id))
+            assert row is not None
+            row.owner = owner
+            await repo.update(row)
+
+        await move(7)
+        with before_row_fetch(backend, lambda: move(6), method="zrange_bylex_"):
+            got = await repo.range(owner=(6, 6), limit=2)
+        assert got.time.tolist() == [0, 1]
+
+
+async def test_range_is_checked_as_far_as_it_finally_saw(
+    item_ref, mod_auto_backend, client_reads
+):
+    """
+    提交时校验到哪一行为止，跟着最后的结果走。range 等回复时：
+    - 别的协程撤掉了本事务的行，limit 没占满，整段就都看过了：别的事务再往后面插一行是冲突；
+    - 别的协程插入了一行，把后面的挤出了 limit：那些行没交出去，别的事务删掉它们不算冲突
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    stored = _item(comp, time=50, name="stored")
+    await _insert_rows(backend, comp, stored)
+
+    async def intrude(delete: int | None = None):
+        async with backend.session("pytest", 1) as s2:
+            s2.only_master = True
+            repo = s2.using(comp)
+            if delete is None:
+                await repo.insert(_item(comp, time=60, name="late"))
+            else:
+                assert await repo.get(id=delete) is not None
+                repo.delete(delete)
+
+    mine = _item(comp, time=10, name="mine")
+    with pytest.raises(RaceCondition, match="Range changed"):
+        async with backend.session("pytest", 1) as s1:
+            s1.only_master = True
+            repo = s1.using(comp)
+            await repo.insert(mine)
+
+            async def undo():
+                repo.delete(int(mine.id))
+
+            with before_row_fetch(backend, undo):
+                got = await repo.range(time=(1, 99), limit=2)
+            assert got.time.tolist() == [50]
+            await intrude()
+            await repo.insert(_item(comp, time=100, name="other"))
+
+    async with backend.session("pytest", 1) as s1:
+        s1.only_master = True
+        repo = s1.using(comp)
+        with before_row_fetch(backend, lambda: repo.insert(mine)):
+            got = await repo.range(time=(1, 99), limit=1)
+        assert got.time.tolist() == [10]
+        await intrude(delete=int(stored.id))
