@@ -43,7 +43,10 @@ def _load() -> tuple[Any, str]:
         found = getattr(_native, "API_VERSION", None)
         if found == API_VERSION:
             return _native, ""
-        module, reason = None, f"扩展的接口版本是 {found}，需要 {API_VERSION}，请重新编译"
+        module, reason = (
+            None,
+            f"扩展的接口版本是 {found}，需要 {API_VERSION}，请重新编译",
+        )
     if mode == "1":
         raise ImportError(f"HETU_NATIVE=1，但 C++ 内核用不了：{reason}")
     return module, reason

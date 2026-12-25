@@ -1,0 +1,287 @@
+// 行对象：每个组件一个 np.record 的子类，字段是 C 的描述符。
+//
+// np.record 的字段读写是 Python 写的 __getattribute__ / __setattr__，读一次约 1 µs；换成描述符是 20 ns 左右。别的都继承
+// np.record：下标、copy、item、比较、打印，用户代码看不出区别。组件的 dtype.type 就是这个子类，numpy 自己造出来的元素也是它。
+//
+// 读到的仍是 numpy 标量，不是 python 的 int / float：运算规则（溢出、float32 的精度）、.item() 这些都不能变。
+// 写入只有值肯定放得下、不用转换时才直接写，其余交给 np.void.setfield，越界、截断、报错都和原来一样。
+#include "schema.hpp"
+
+#include <cmath>
+#include <limits>
+#include <type_traits>
+
+namespace hetu {
+
+namespace {
+
+struct Slot {
+    npy_intp offset;
+    npy_intp size;
+    PyArray_Descr* descr;
+    PyTypeObject* scalar;  // 这个字段读出来的 numpy 标量类型
+};
+
+// numpy 的数值标量都是对象头后面跟一个值
+template <class T>
+struct ScalarObject {
+    PyObject_HEAD
+    T value;
+};
+
+const Slot& slot_of(void* closure) { return *static_cast<const Slot*>(closure); }
+
+char* field_data(PyObject* self, const Slot& slot) {
+    return static_cast<char*>(static_cast<void*>(reinterpret_cast<PyVoidScalarObject*>(self)->obval)) + slot.offset;
+}
+
+template <class T>
+PyObject* get_number(PyObject* self, void* closure) {
+    const Slot& slot = slot_of(closure);
+    PyObject* o = slot.scalar->tp_alloc(slot.scalar, 0);
+    if (o) std::memcpy(&reinterpret_cast<ScalarObject<T>*>(o)->value, field_data(self, slot), sizeof(T));
+    return o;
+}
+
+PyObject* get_any(PyObject* self, void* closure) {
+    const Slot& slot = slot_of(closure);
+    return PyArray_Scalar(field_data(self, slot), slot.descr, nullptr);
+}
+
+// 原来的写法：np.void.setfield(值, dtype, 偏移)
+int set_any(PyObject* self, PyObject* value, void* closure) {
+    static PyObject* setfield = PyUnicode_InternFromString("setfield");
+    const Slot& slot = slot_of(closure);
+    Ref offset = Ref::steal(PyLong_FromSsize_t(slot.offset));
+    if (!offset) return -1;
+    PyObject* args[] = {self, value, reinterpret_cast<PyObject*>(slot.descr), offset.get()};
+    Ref done = Ref::steal(PyObject_VectorcallMethod(setfield, args, 4, nullptr));
+    return done ? 0 : -1;
+}
+
+int no_delete(PyObject* self) {
+    PyErr_Format(PyExc_AttributeError, "cannot delete a field of '%s'", Py_TYPE(self)->tp_name);
+    return -1;
+}
+
+template <class T>
+int set_number(PyObject* self, PyObject* value, void* closure) {
+    if (!value) return no_delete(self);
+    const Slot& slot = slot_of(closure);
+    char* dst = field_data(self, slot);
+    // 同类型的标量：row.a = row.b、row.gold += 1 的结果
+    if (Py_IS_TYPE(value, slot.scalar)) {
+        std::memcpy(dst, &reinterpret_cast<ScalarObject<T>*>(value)->value, sizeof(T));
+        return 0;
+    }
+    if constexpr (std::is_integral_v<T>) {
+        if (PyLong_CheckExact(value)) {
+            int overflow;
+            const long long v = PyLong_AsLongLongAndOverflow(value, &overflow);
+            if (!overflow && std::in_range<T>(v)) {
+                const T t = static_cast<T>(v);
+                std::memcpy(dst, &t, sizeof t);
+                return 0;
+            }
+        }
+    } else {
+        // np.float64 是 float 的子类，也走这里
+        if (PyFloat_Check(value)) {
+            const double v = PyFloat_AS_DOUBLE(value);
+            const T t = static_cast<T>(v);
+            if (std::isfinite(t) || !std::isfinite(v)) {  // float32 溢出时 numpy 会发警告
+                std::memcpy(dst, &t, sizeof t);
+                return 0;
+            }
+        } else if (PyLong_CheckExact(value)) {
+            int overflow;
+            const long long v = PyLong_AsLongLongAndOverflow(value, &overflow);
+            if (!overflow && v >= -(1LL << 53) && v <= 1LL << 53) {  // 再大的整数转成浮点要舍入
+                const T t = static_cast<T>(static_cast<double>(v));
+                std::memcpy(dst, &t, sizeof t);
+                return 0;
+            }
+        }
+    }
+    return set_any(self, value, closure);
+}
+
+int set_str(PyObject* self, PyObject* value, void* closure) {
+    if (!value) return no_delete(self);
+    if (!PyUnicode_Check(value)) return set_any(self, value, closure);
+    const Slot& slot = slot_of(closure);
+    char* dst = field_data(self, slot);
+    const Py_ssize_t width = slot.size / 4, length = PyUnicode_GET_LENGTH(value);
+    const Py_ssize_t n = length < width ? length : width;
+    const int kind = PyUnicode_KIND(value);
+    const void* data = PyUnicode_DATA(value);
+    for (Py_ssize_t i = 0; i < n; i++) {
+        const Py_UCS4 c = PyUnicode_READ(kind, data, i);
+        std::memcpy(dst + 4 * i, &c, 4);
+    }
+    std::memset(dst + 4 * n, 0, static_cast<std::size_t>(4 * (width - n)));
+    return 0;
+}
+
+int set_bytes(PyObject* self, PyObject* value, void* closure) {
+    if (!value) return no_delete(self);
+    if (!PyBytes_Check(value)) return set_any(self, value, closure);
+    const Slot& slot = slot_of(closure);
+    char* dst = field_data(self, slot);
+    const Py_ssize_t length = PyBytes_GET_SIZE(value);
+    const Py_ssize_t n = length < slot.size ? length : slot.size;
+    std::memcpy(dst, PyBytes_AS_STRING(value), static_cast<std::size_t>(n));
+    std::memset(dst + n, 0, static_cast<std::size_t>(slot.size - n));
+    return 0;
+}
+
+int set_other(PyObject* self, PyObject* value, void* closure) {
+    if (!value) return no_delete(self);
+    return set_any(self, value, closure);
+}
+
+template <class T>
+PyGetSetDef number(const char* name, Slot* slot) {
+    return {name, get_number<T>, set_number<T>, nullptr, slot};
+}
+
+PyGetSetDef descriptor(const Field& f, const char* name, Slot* slot) {
+    switch (f.kind) {
+        case Kind::I8: return number<std::int8_t>(name, slot);
+        case Kind::I16: return number<std::int16_t>(name, slot);
+        case Kind::I32: return number<std::int32_t>(name, slot);
+        case Kind::I64: return number<std::int64_t>(name, slot);
+        case Kind::U8: return number<std::uint8_t>(name, slot);
+        case Kind::U16: return number<std::uint16_t>(name, slot);
+        case Kind::U32: return number<std::uint32_t>(name, slot);
+        case Kind::U64: return number<std::uint64_t>(name, slot);
+        case Kind::F32: return number<float>(name, slot);
+        case Kind::F64: return number<double>(name, slot);
+        case Kind::Str: return {name, get_any, set_str, nullptr, slot};
+        case Kind::Bytes: return {name, get_any, set_bytes, nullptr, slot};
+        case Kind::Other: break;
+    }
+    return {name, get_any, set_other, nullptr, slot};
+}
+
+// name 是不是这个类型自己的字段，是就返回它的描述符（新引用），否则为空、不设异常
+Ref own_field(PyTypeObject* type, PyObject* name) {
+    Ref d = Ref::steal(PyObject_GetAttr(reinterpret_cast<PyObject*>(type), name));
+    if (!d) {
+        PyErr_Clear();
+        return {};
+    }
+    if (Py_IS_TYPE(d.get(), &PyGetSetDescr_Type) && PyDescr_TYPE(d.get()) == type) return d;
+    return {};
+}
+
+// np.record 的 __setattr__：写不存在的字段要报 AttributeError。直接用 PyObject_GenericSetAttr 的话，
+// 写错的字段名会悄悄进实例的 __dict__
+int record_setattro(PyObject* self, PyObject* name, PyObject* value) {
+    PyTypeObject* type = Py_TYPE(self);
+    if (Ref d = own_field(type, name)) return Py_TYPE(d.get())->tp_descr_set(d.get(), self, value);
+    if (!value) {
+        PyErr_Format(PyExc_AttributeError, "'%s' object has no attribute '%U'", type->tp_name, name);
+        return -1;
+    }
+    // 直接叫 np.record 的那个函数。经它的 tp_setattro 会按 type(self) 再查一遍 __setattr__，又回到这里
+    static PyObject* base_setattr = nullptr;
+    return guarded_int([&] {
+        if (!base_setattr) base_setattr = Ref::checked(PyObject_GetAttrString(import_attr("numpy", "record").get(), "__setattr__")).release();
+        PyObject* args[] = {self, name, value};
+        Ref::checked(PyObject_Vectorcall(base_setattr, args, 3, nullptr));
+        return 0;
+    });
+}
+
+PyMappingMethods* void_mapping() { return PyVoidArrType_Type.tp_as_mapping; }
+
+PyObject* record_subscript(PyObject* self, PyObject* key) {
+    if (PyUnicode_CheckExact(key)) {
+        if (Ref d = own_field(Py_TYPE(self), key)) return Py_TYPE(d.get())->tp_descr_get(d.get(), self, reinterpret_cast<PyObject*>(Py_TYPE(self)));
+    }
+    return void_mapping()->mp_subscript(self, key);
+}
+
+int record_ass_subscript(PyObject* self, PyObject* key, PyObject* value) {
+    if (value && PyUnicode_CheckExact(key)) {
+        if (Ref d = own_field(Py_TYPE(self), key)) return Py_TYPE(d.get())->tp_descr_set(d.get(), self, value);
+    }
+    return void_mapping()->mp_ass_subscript(self, key, value);
+}
+
+PyObject* record_copy(PyObject* self, PyObject* const*, Py_ssize_t, PyObject*) noexcept {
+    // 参数（order）对标量没有意义，和 np.generic.copy 一样不看
+    const auto* scalar = reinterpret_cast<PyVoidScalarObject*>(self);
+    return guarded([&] {
+        return new_record(reinterpret_cast<PyArray_Descr*>(scalar->descr), static_cast<const char*>(static_cast<const void*>(scalar->obval)));
+    });
+}
+
+PyMethodDef record_methods[] = {
+    {"copy", reinterpret_cast<PyCFunction>(reinterpret_cast<void*>(record_copy)), METH_FASTCALL | METH_KEYWORDS, nullptr},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+}  // namespace
+
+// 数据放在一个 bytes 里，标量指向它、把它当 base 拿着。不能让标量自己拥有内存（PyArray_Scalar 的 base 给空就是这样）：
+// numpy 的 setfield 等操作会先把标量变成 0 维数组，不拥有内存的得到视图，拥有内存的得到一份拷贝，写进拷贝就丢了。
+// numpy 自己造的结构化标量都挂着底层数组，不会碰到
+Ref new_record(PyArray_Descr* dtype, const char* data) {
+    const npy_intp size = PyDataType_ELSIZE(dtype);
+    Ref memory = Ref::checked(PyBytes_FromStringAndSize(data, size));
+    PyTypeObject* type = dtype->typeobj;
+    Ref record = Ref::checked(type->tp_alloc(type, 0));
+    auto* scalar = reinterpret_cast<PyVoidScalarObject*>(record.get());
+    Py_SET_SIZE(scalar, size);
+    scalar->obval = decltype(scalar->obval)(PyBytes_AS_STRING(memory.get()));
+    scalar->descr = decltype(scalar->descr)(Py_NewRef(reinterpret_cast<PyObject*>(dtype)));
+    scalar->flags = NPY_ARRAY_CARRAY | NPY_ARRAY_F_CONTIGUOUS;
+    scalar->base = memory.release();
+    return record;
+}
+
+PyObject* record_type(PyObject*, PyObject* args) noexcept {
+    return guarded([&]() -> Ref {
+        const char* name;
+        PyObject *dtype, *metaclass;
+        if (!PyArg_ParseTuple(args, "sO!O!:record_type", &name, &PyArrayDescr_Type, &dtype, &PyType_Type, &metaclass)) throw PyError{};
+        PyObject* names = PyDataType_NAMES(reinterpret_cast<PyArray_Descr*>(dtype));
+        PyObject* fields = PyDataType_FIELDS(reinterpret_cast<PyArray_Descr*>(dtype));
+        if (!names || names == Py_None) raise(PyExc_TypeError, "record_type needs a structured dtype");
+        const Py_ssize_t n = PyTuple_GET_SIZE(names);
+
+        // 下面这些和类型活得一样久。组件只在定义时造一次类型，数量有限，不回收
+        auto* slots = new Slot[static_cast<std::size_t>(n)];
+        auto* getset = new PyGetSetDef[static_cast<std::size_t>(n) + 1]();
+        for (Py_ssize_t i = 0; i < n; i++) {
+            PyObject* field_name = PyTuple_GET_ITEM(names, i);
+            PyObject* item = PyDict_GetItemWithError(fields, field_name);
+            if (!item) throw PyError{};
+            Field f;
+            f.descr = reinterpret_cast<PyArray_Descr*>(PyTuple_GET_ITEM(item, 0));
+            f.kind = kind_of(f.descr);
+            slots[i] = {PyLong_AsSsize_t(PyTuple_GET_ITEM(item, 1)), PyDataType_ELSIZE(f.descr), reinterpret_cast<PyArray_Descr*>(Py_NewRef(reinterpret_cast<PyObject*>(f.descr))),
+                        f.descr->typeobj};
+            const char* field_name8 = PyUnicode_AsUTF8(Py_NewRef(field_name));
+            if (!field_name8) throw PyError{};
+            getset[i] = descriptor(f, field_name8, &slots[i]);
+        }
+        PyType_Slot type_slots[] = {
+            {Py_tp_getset, getset},
+            {Py_tp_methods, record_methods},
+            {Py_tp_getattro, reinterpret_cast<void*>(PyObject_GenericGetAttr)},
+            {Py_tp_setattro, reinterpret_cast<void*>(record_setattro)},
+            {Py_mp_subscript, reinterpret_cast<void*>(record_subscript)},
+            {Py_mp_ass_subscript, reinterpret_cast<void*>(record_ass_subscript)},
+            {0, nullptr},
+        };
+        const std::string full_name = std::string("hetu.row.") + name;
+        PyType_Spec spec = {full_name.c_str(), 0, 0, Py_TPFLAGS_DEFAULT, type_slots};
+        Ref base = import_attr("numpy", "record");
+        return Ref::checked(PyType_FromMetaclass(reinterpret_cast<PyTypeObject*>(metaclass), nullptr, &spec, base.get()));
+    });
+}
+
+}  // namespace hetu

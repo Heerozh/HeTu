@@ -21,6 +21,7 @@ from ..common import Singleton, csharp_keyword
 from ..common.permission import Permission
 from ..common.snowflake_id import SnowflakeID
 from ..i18n import _
+from .rows import RowArray, row_dtype
 
 logger = logging.getLogger("HeTu.root")
 SNOWFLAKE_ID = SnowflakeID()
@@ -289,6 +290,7 @@ class BaseComponent:
     prop_idx_map_: dict[str, int]  # 属性名->第几个属性（矩阵下标）的映射
     dtype_map_: dict[str, np.dtype]  # 属性名->dtype的映射
     bytes_fields_: frozenset[str]  # bytes（S 类型）属性名，后端要原样读写字节
+    native_schema_: Any  # C++ 内核里的组件定义，见 rows.schema_of
     uniques_: set[str]  # 唯一索引的属性名集合
     indexes_: dict[str, bool]  # 索引名->是否是字符串类型 的映射
     # 索引名 -> 分组列（按声明顺序），每个索引都有，单列索引是 ()
@@ -380,13 +382,16 @@ class BaseComponent:
         comp.rls_compare_ = rls
         # 成员变量初始化
         # 从properties生成np structured dtype，align为True更慢，arm服务器会好些
-        comp.dtypes = np.dtype(
-            [(name, prop.dtype) for name, prop in comp.properties_], align=False
+        comp.dtypes = row_dtype(
+            comp.name_,
+            np.dtype(
+                [(name, prop.dtype) for name, prop in comp.properties_], align=False
+            ),
         )
-        comp.default_row_ = np.rec.array(
+        comp.default_row_ = np.array(
             [tuple([prop.default for name, prop in comp.properties_])],
             dtype=comp.dtypes,
-        )
+        ).view(RowArray)
         comp.uniques_ = {name for name, prop in comp.properties_ if prop.unique}
         comp.indexes_ = {
             name: np.dtype(prop.dtype).type in (np.str_, np.bytes_)
@@ -424,6 +429,7 @@ class BaseComponent:
         comp.bytes_fields_ = frozenset(
             name for name, dtype in comp.dtype_map_.items() if dtype.kind == "S"
         )
+        comp.native_schema_ = None  # 见 rows.schema_of，用到时按上面的定义重建
 
         return comp
 
@@ -470,7 +476,7 @@ class BaseComponent:
         """从dict转换为c-struct like的类型，成为可直接传给数据库的行数据"""
         # 存储的行包含全部字段：整行一次构造，省掉复制默认行再逐字段赋值
         values = tuple(data[name] for name, _prop in cls.properties_)
-        return np.array([values], dtype=cls.dtypes).view(np.recarray)[0]
+        return np.array([values], dtype=cls.dtypes).view(RowArray)[0]
 
     @classmethod
     def struct_to_dict(cls, data: np.record) -> dict[str, Any]:

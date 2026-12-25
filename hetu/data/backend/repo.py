@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from ...i18n import _
+from ..rows import RowArray
 from .base import (
     BackendClient,
     RowFormat,
@@ -696,7 +697,7 @@ class SessionRepository:
             self._session.master_or_servant.check_range_(
                 self.ref, index_name, left, right, limit, desc, group=_group
             )
-            return np.rec.array(np.empty(0, dtype=comp_cls.dtypes))
+            return np.empty(0, dtype=comp_cls.dtypes).view(RowArray)
         idmap = self._session.idmap
         if index_name in comp_cls.uniques_ and idmap.has_rows(self.ref):
             hit = self._unique_point_hit(
@@ -1040,7 +1041,7 @@ class SessionRepository:
             result[cached_pos] = cached[cached_idx]
         if fetched is not None and fetched_pos:
             result[fetched_pos] = fetched
-        return result.view(np.recarray), obs
+        return result.view(RowArray), obs
 
     def _moved_in_range(
         self,

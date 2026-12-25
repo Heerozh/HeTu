@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
+from ..rows import RowArray
 from .base import index_value_bytes_, index_value_bytes_list_
 
 if TYPE_CHECKING:
@@ -376,10 +377,10 @@ class IdentityMap:
         单行和范围读取共用此路径，行状态都由调用方标记。
         """
         if first_rows is None:
-            cache = np.rec.array(np.empty(0, dtype=table_ref.comp_cls.dtypes))
+            cache = np.empty(0, dtype=table_ref.comp_cls.dtypes).view(RowArray)
         else:
             # 必须拷贝：结构化数组的标量下标是源数组的视图，reshape 也不复制
-            cache = first_rows.copy().reshape(-1).view(np.recarray)
+            cache = first_rows.copy().reshape(-1).view(RowArray)
         clean_cache: dict[int, np.record] = {}
         states: dict[int, RowState] = {}
         self._row_buf[table_ref] = self._row_cache[table_ref] = cache
@@ -401,7 +402,7 @@ class IdentityMap:
         if end > len(buf):
             grown = np.empty(max(end, 2 * len(buf), 16), dtype=buf.dtype)
             grown[:size] = cache
-            buf = self._row_buf[table_ref] = grown.view(np.recarray)
+            buf = self._row_buf[table_ref] = grown.view(RowArray)
         buf[size:end] = rows
         self._row_cache[table_ref] = cast(np.recarray, buf[:end])
 
@@ -1127,7 +1128,7 @@ class IdentityMap:
         滤后的行数据，可能只有0行
         """
         if table_ref not in self._row_cache:
-            return np.rec.array(np.empty(0, dtype=table_ref.comp_cls.dtypes))
+            return np.empty(0, dtype=table_ref.comp_cls.dtypes).view(RowArray)
 
         cache = self._row_cache[table_ref]
 

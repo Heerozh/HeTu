@@ -72,9 +72,20 @@ inline void check(int rc) {
     if (rc < 0) throw PyError{};
 }
 
+// PyErr_Format 的格式串只能是 ASCII，写中文的话抛出来的是 ValueError。这里在编译时查，写了就编不过。
+// 用户能看到的文案本来就该在 Python 里、包 _()
+struct AsciiFormat {
+    const char* text;
+    consteval AsciiFormat(const char* s) : text(s) {
+        for (; *s; s++) {
+            if (static_cast<unsigned char>(*s) > 127) throw "the format string must be ASCII";
+        }
+    }
+};
+
 template <class... Args>
-[[noreturn]] void raise(PyObject* type, const char* format, Args... args) {
-    PyErr_Format(type, format, args...);
+[[noreturn]] void raise(PyObject* type, AsciiFormat format, Args... args) {
+    PyErr_Format(type, format.text, args...);
     throw PyError{};
 }
 

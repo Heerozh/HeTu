@@ -1,0 +1,321 @@
+"""
+C++ 内核的行对象与编码：和 Python 实现逐项比对（差分测试），Python 实现是标准答案。
+"""
+
+import copy
+import math
+import pickle
+import random
+import struct
+import warnings
+
+import numpy as np
+import pytest
+
+from hetu.common.snowflake_id import SnowflakeID
+from hetu.data import BaseComponent, define_component, property_field
+from hetu.data.backend import redis_model
+from hetu.data.backend.base import index_value_bytes_list_, to_sortable_bytes
+from hetu.data.backend.idmap import _row_to_db, changed_fields
+from hetu.data.backend.redis_model import RedisModelClient
+from hetu.data.rows import RowArray, schema_of
+from hetu.native import core
+
+pytestmark = pytest.mark.skipif(core is None, reason="没有 C++ 内核")
+
+SnowflakeID().init(1, 0)
+
+INTS = ("i1", "i2", "i4", "i8", "u1", "u2", "u4", "u8")
+
+
+@define_component(namespace="pytest", force=True)
+class NativeKinds(BaseComponent):
+    """每种类型一个字段；能建索引的都建上"""
+
+    i1: np.int8 = property_field(0, index=True)
+    i2: np.int16 = property_field(0, index=True)
+    i4: np.int32 = property_field(0, index=True)
+    i8: np.int64 = property_field(0, unique=True)
+    u1: np.uint8 = property_field(0, index=True)
+    u2: np.uint16 = property_field(0, index=True)
+    u4: np.uint32 = property_field(0, index=True)
+    u8: np.uint64 = property_field(0, index=True)
+    f2: np.float16 = property_field(0, index=True)
+    f4: np.float32 = property_field(0, index=True)
+    f8: np.float64 = property_field(0, index=True)
+    text: str = property_field("", dtype="<U6", index=True)
+    raw: bytes = property_field(b"", dtype="S5", index=True)
+    c8: np.complex64 = property_field(0)
+    big: np.int32 = property_field(0, dtype=">i4")
+    by_text: np.int32 = property_field(0, groupby=("text", "u1"))
+    by_raw: str = property_field("", dtype="<U3", groupby=("raw", "i8"), unique=True)
+
+
+FIELDS = [name for name, _prop in NativeKinds.properties_]
+CHARS = "aZ0 ([\x00\x01\x7f\x80éß中\uffff\U0001f600"
+
+
+def _random_value(rng: random.Random, name: str):
+    """这个字段的一个随机值，偏向边界"""
+    dtype = NativeKinds.dtype_map_[name]
+    if dtype.kind in "iu":
+        info = np.iinfo(dtype)
+        edges = (0, 1, -1, int(info.min), int(info.max), int(info.max) - 1)
+        value = rng.choice((*edges, rng.randint(int(info.min), int(info.max))))
+        return min(max(value, int(info.min)), int(info.max))
+    if dtype.kind == "f":
+        if rng.random() < 0.4:
+            edges = (
+                0.0,
+                -0.0,
+                1.0,
+                0.1,
+                1e16,
+                1e-5,
+                1e-4,
+                math.nan,
+                math.inf,
+                123456789,
+            )
+            value = rng.choice(edges) * rng.choice((1, -1))
+        else:
+            size = min(dtype.itemsize, 8)
+            fmt = {2: "<e", 4: "<f", 8: "<d"}[size]
+            (value,) = struct.unpack(fmt, rng.randbytes(size))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return dtype.type(value)
+    if dtype.kind == "c":
+        return complex(rng.randint(-9, 9), rng.random())
+    length = rng.choice((0, 1, 2, 5, 6, 9))
+    if dtype.kind == "U":
+        return "".join(rng.choices(CHARS, k=length))
+    return bytes(rng.choices((0, 1, 65, 127, 128, 255), k=length))
+
+
+def _random_row(rng: random.Random) -> np.record:
+    row = NativeKinds.default_row_[0].copy()
+    for name in FIELDS:
+        row[name] = _random_value(rng, name)
+    return row
+
+
+def _python_decode(rows: list[dict[bytes, bytes]]) -> np.recarray:
+    """不经过内核的 rows_decode_"""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(redis_model, "core", None)
+        return RedisModelClient.rows_decode_(NativeKinds, rows)
+
+
+def _as_reply(row: np.record) -> dict[bytes, bytes]:
+    """这一行在 Redis 里的样子，HGETALL 读回来的"""
+    return {
+        k.encode(): v if isinstance(v, bytes) else v.encode()
+        for k, v in _row_to_db(row, NativeKinds.bytes_fields_).items()
+    }
+
+
+def _outcome(func, *args):
+    try:
+        result = func(*args)
+    except Exception as e:  # noqa: BLE001 比的就是抛什么
+        return type(e), str(e)
+    return result.tobytes() if isinstance(result, np.ndarray) else result
+
+
+def test_text_matches_python():
+    """整行、改动字段的文本，以及再读回来"""
+    rng = random.Random(1)
+    schema = schema_of(NativeKinds)
+    rows = [_random_row(rng) for _ in range(3000)]
+    for row, other in zip(rows, rows[1:], strict=False):
+        assert schema.row_to_db(row) == _row_to_db(row, NativeKinds.bytes_fields_)
+        # 混一些没变的字段进去
+        new = row.copy()
+        for name in rng.sample(FIELDS, 5):
+            new[name] = other[name]
+        expected = {
+            name: bytes(new[name])
+            if name in NativeKinds.bytes_fields_
+            else str(new[name])
+            for name in changed_fields(new, row)
+        }
+        assert schema.changes_to_db(new, row) == expected
+    replies = [_as_reply(row) for row in rows]
+    assert schema.decode_rows(replies).tobytes() == _python_decode(replies).tobytes()
+
+
+def test_index_values_match_python():
+    rng = random.Random(2)
+    rows = np.array([_random_row(rng) for _ in range(3000)], dtype=NativeKinds.dtypes)
+    schema = schema_of(NativeKinds)
+    for index in NativeKinds.indexes_:
+        expected = index_value_bytes_list_(NativeKinds, index, rows)
+        assert schema.index_values(index, rows) == expected, index
+
+
+def test_float_text_is_shortest_repr():
+    """浮点文本要和 Python 逐字相同：两种实现写进库里的才一样"""
+    rng = random.Random(3)
+    schema = schema_of(NativeKinds)
+    old = NativeKinds.default_row_[0].copy()
+    for _ in range(20000):
+        row = old.copy()
+        (row.f8,) = struct.unpack("<d", rng.randbytes(8))
+        (row.f4,) = struct.unpack("<f", rng.randbytes(4))
+        whole, changed = schema.row_to_db(row), schema.changes_to_db(row, old)
+        assert whole["f8"] == str(row.f8.item())
+        assert whole["f4"] == str(row.f4.item())
+        assert changed["f4"] == str(row.f4)
+
+
+@pytest.mark.parametrize("name", FIELDS)
+def test_odd_text_matches_python(name):
+    """手工改过的、写坏了的值：结果和报错都和 Python 版一样"""
+    schema = schema_of(NativeKinds)
+    base = _as_reply(NativeKinds.default_row_[0])
+    texts = [
+        b"", b" 5", b"+5", b"05", b"-0", b"1_0", b"1.5", b"1e3", b"300", b"-1", b"abc",
+        b"9223372036854775807", b"9223372036854775808", b"18446744073709551616",
+        b"nan", b"-nan", b"inf", b"Infinity", b"1e400", b"1e39", b"4e-320", b"0x10",
+        b"3.4028236e38", b"1.00000017881393432617187499", b"16777217",
+        "中文字符超出列宽".encode(), b"\xff\xfeab", b"a\xe4\xb8", b"\xed\xa0\x80z",
+        b"a\x00b\x00", b"\xc0\x80", b"\xf4\x90\x80\x80", b"(1+2j)", b"2026-12-25",
+    ]  # fmt: skip
+    for text in texts:
+        reply = [{**base, name.encode(): text}]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            expected = _outcome(_python_decode, reply)
+            assert _outcome(schema.decode_rows, reply) == expected, (name, text)
+
+
+def test_missing_extra_and_shuffled_fields():
+    rng = random.Random(4)
+    schema = schema_of(NativeKinds)
+    reply = _as_reply(_random_row(rng))
+    items = list(reply.items())
+    rng.shuffle(items)
+    shuffled = dict([*items[:5], (b"dropped_column", b"1"), *items[5:]])
+    assert schema.decode_rows([shuffled]) == _python_decode([reply])
+    for missing in (b"_version", b"text", b"u8"):
+        broken = {k: v for k, v in shuffled.items() if k != missing}
+        expected = _outcome(_python_decode, [broken])
+        assert expected[0] is KeyError
+        assert _outcome(schema.decode_rows, [broken]) == expected
+    assert len(schema.decode_rows([])) == 0
+
+
+def _plain(row: np.record) -> np.record:
+    """同样的数据，换回普通的 np.record"""
+    array = np.array(
+        [row.item()], dtype=np.dtype((np.record, NativeKinds.dtypes.descr))
+    )
+    return array.view(np.recarray)[0]
+
+
+def test_record_reads_like_numpy():
+    rng = random.Random(5)
+    for _ in range(500):
+        row = _random_row(rng)
+        plain = _plain(row)
+        assert isinstance(row, np.record) and type(row) is NativeKinds.dtypes.type
+        for name in FIELDS:
+            for got in (getattr(row, name), row[name]):
+                want = getattr(plain, name)
+                assert type(got) is type(want)
+                assert got.tobytes() == want.tobytes()
+        assert row.item() == plain.item() or "nan" in str(row.item())
+        assert str(row) == str(plain)
+
+
+def test_record_writes_like_numpy():
+    """各种来路的值写进各种字段：写进去的字节、报的错都一样"""
+    rng = random.Random(6)
+    values = [
+        0, 1, -1, 127, 128, 255, 300, -129, 2**31, 2**53 + 1, 2**63 - 1, 2**63, 2**64,
+        True, 1.5, -2.9, 1e10, 1e39, 1e300, math.nan, math.inf, "12", "x", "中文", "",
+        "0123456789", "a\x00", b"12", b"ab\x00\xff", b"0123456789", None, (1, 2), [1],
+        np.int8(-5), np.int64(300), np.int64(2**40), np.uint64(2**64 - 1), np.True_,
+        np.float32(0.1), np.float64(0.1), np.float64(1e300), np.str_("éa"),
+        np.bytes_(b"q"), np.array(7), np.array([8]), np.datetime64("2020-01-01"), 1 + 2j,
+    ]  # fmt: skip
+
+    def assign(row, name, value, by_item):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            if by_item:
+                row[name] = value
+            else:
+                setattr(row, name, value)
+        return row.tobytes(), sorted(str(w.message) for w in caught)
+
+    for name in FIELDS:
+        for value in values:
+            for by_item in (False, True):
+                row = _random_row(rng)
+                plain = _plain(row)
+                got = _outcome(assign, row, name, value, by_item)
+                want = _outcome(assign, plain, name, value, by_item)
+                assert got == want, (name, value, by_item)
+
+
+def test_record_rejects_unknown_fields():
+    """写错字段名要报错，不能悄悄存成实例属性"""
+    row = NativeKinds.default_row_[0].copy()
+    with pytest.raises(AttributeError, match="glod"):
+        row.glod = 1
+    with pytest.raises(AttributeError, match="glod"):
+        _ = row.glod
+    with pytest.raises(AttributeError):
+        del row.i8
+    with pytest.raises(AttributeError):
+        row.dtype = np.dtype("i4")
+    for bad in ("glod", "dtype"):
+        with pytest.raises((ValueError, KeyError, IndexError)):
+            row[bad]
+
+
+def test_rows_keep_their_type():
+    """下标、遍历、切片、掩码、拷贝出来的都还是组件自己的行类型；视图照样共享内存"""
+    rows = schema_of(NativeKinds).decode_rows(
+        [_as_reply(_random_row(random.Random(i))) for i in range(4)]
+    )
+    own = NativeKinds.dtypes.type
+    assert isinstance(rows, RowArray) and isinstance(rows, np.recarray)
+    for part in (rows, rows[1:], rows[rows.i1 >= -128], rows.copy(), rows[[2, 0]]):
+        assert isinstance(part, RowArray)
+        assert all(type(row) is own for row in part)
+    rows[1].i8 = 77
+    assert rows.i8[1] == 77
+    detached = rows[1].copy()
+    detached.i8 = 78
+    assert rows.i8[1] == 77
+    assert type(rows.i8) is np.ndarray
+    assert type(NativeKinds.new_row()) is own
+    assert all(type(row) is own for row in NativeKinds.new_rows(3))
+
+
+def test_pickle_and_deepcopy():
+    """序列化成普通的 np.record / np.recarray：读的一方不需要有这个组件"""
+    row = _random_row(random.Random(7))
+    rows = np.array([row, row], dtype=NativeKinds.dtypes).view(RowArray)
+    for protocol in range(2, pickle.HIGHEST_PROTOCOL + 1):
+        one, many = pickle.loads(pickle.dumps((row, rows), protocol))
+        assert type(one) is np.record and type(many) is np.recarray
+        assert one.tobytes() == row.tobytes() and many.tobytes() == rows.tobytes()
+        assert type(many[0]) is np.record
+    assert copy.deepcopy(row).tobytes() == row.tobytes()
+
+
+def test_sortable_single_value_kinds():
+    """to_sortable_bytes 的几个特例：-0.0 与 0.0 相同，NaN 不分符号，\\x00 转义"""
+    schema = schema_of(NativeKinds)
+    rows = np.zeros(4, dtype=NativeKinds.dtypes)
+    rows["f8"] = [0.0, -0.0, math.nan, -math.nan]
+    rows["text"] = ["a\x00b", "a", "", "\x00\x00c"]
+    f8 = schema.index_values("f8", rows)
+    assert f8[0] == f8[1] and f8[2] == f8[3]
+    assert schema.index_values("text", rows) == [
+        to_sortable_bytes(value) for value in rows["text"]
+    ]

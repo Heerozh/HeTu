@@ -30,6 +30,8 @@ import msgpack
 import numpy as np
 
 from ...i18n import _
+from ...native import core
+from ..rows import RowArray, schema_of
 from .base import (
     COMMIT_SEQ_LIMIT,
     BackendClient,
@@ -430,6 +432,8 @@ class RedisModelClient(BackendClient):
         把 HGETALL 读回的多行一次解码成 recarray，顺序与传入一致。`row_decode_` 的 STRUCT
         格式就是它的单行特例，解码规则只写在这里。
         """
+        if core is not None:
+            return schema_of(comp_cls).decode_rows(rows)
         # bytes 字段用原始字节：utf-8 解码会丢掉不合法的字节，非 ASCII 的 str 也存不进
         # S 类型。其余字段按 utf-8 容错解码成 str，交给 numpy 按 dtype 转换
         fields = [
@@ -445,7 +449,7 @@ class RedisModelClient(BackendClient):
             )
             for row in rows
         ]
-        return np.array(values, dtype=comp_cls.dtypes).view(np.recarray)
+        return np.array(values, dtype=comp_cls.dtypes).view(RowArray)
 
     # ============ 索引区间 ============
 

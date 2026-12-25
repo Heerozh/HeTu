@@ -20,6 +20,9 @@ enum class Kind : std::uint8_t {
     Other,  // float16、复数、时间等少见的类型：编码、解码都退回 Python 做
 };
 
+// 字段的 dtype 属于哪一类
+Kind kind_of(PyArray_Descr* descr);
+
 struct Field {
     Ref name;  // 驻留的 str，可以直接比指针
     std::string name8;
@@ -60,6 +63,7 @@ public:
     // 按名字找，找不到返回 -1。name 是 str，驻留过的只比指针
     int find_field(PyObject* name) const;
     int find_index(PyObject* name) const;
+    int field_by_name8(std::string_view name) const;
 
     // ---- 行 ----
     std::int64_t row_id(const char* row) const;
@@ -67,6 +71,8 @@ public:
     // HGETALL 的回复：字段名、值交替的 n 个 Bulk，解码进 dst（row_size 字节）。规则同 rows_decode_：
     // 缺字段抛 KeyError，多出来的字段不管
     void decode_row(const Elem* pairs, std::size_t n, char* dst) const;
+    // 一个字段的文本解码进这一行
+    void decode_field(int field, std::string_view text, char* row) const;
     // 拷一份，做成 np.record / RowArray
     Ref make_record(const char* row) const;
     Ref make_rows(const char* rows, std::size_t count) const;
@@ -98,5 +104,11 @@ void append_sortable_token(std::string_view sortable, std::string& out);
 
 // Python 侧的 core.Schema 对象里的 Schema。不是这个类型抛 TypeError。返回的引用和 o 活得一样久
 const Schema& schema_from(PyObject* o);
+
+// 造一个行对象，内容拷自 data（records.cpp）。不要用 PyArray_Scalar(data, descr, nullptr)，见那里的说明
+Ref new_record(PyArray_Descr* dtype, const char* data);
+
+// core.record_type(name, dtype, metaclass)：给一个组件造它自己的 np.record 子类（records.cpp）
+PyObject* record_type(PyObject* module, PyObject* args) noexcept;
 
 }  // namespace hetu
