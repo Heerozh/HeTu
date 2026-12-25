@@ -167,6 +167,11 @@ Ref Schema::make_rows(const char* rows, std::size_t count) const {
     return arr;
 }
 
+bool Schema::same_layout(PyArray_Descr* descr) const {
+    // 切片、取过视图的 dtype 是另一个对象，字段表还是同一个；内容相等的也收
+    return descr == dtype_ || PyDataType_FIELDS(descr) == PyDataType_FIELDS(dtype_) || PyArray_EquivTypes(descr, dtype_);
+}
+
 const char* Schema::record_data(PyObject* record) const {
     PyArray_Descr* descr = nullptr;
     const char* data = nullptr;
@@ -182,7 +187,7 @@ const char* Schema::record_data(PyObject* record) const {
     } else {
         raise(PyExc_TypeError, "a row must be a np.record, not %s", Py_TYPE(record)->tp_name);
     }
-    if (descr != dtype_ && descr->typeobj != dtype_->typeobj && !PyArray_EquivTypes(descr, dtype_)) {
+    if (!same_layout(descr)) {
         raise(PyExc_AssertionError, "row dtype(%S) does not match component class (%s, %S)", descr, comp_name.c_str(), dtype_);
     }
     return data;
@@ -248,7 +253,7 @@ PyObject* index_values(PyObject* self, PyObject* const* args, Py_ssize_t nargs) 
         const int index = s.find_index(args[0]);
         if (index < 0) raise(PyExc_KeyError, "%S", args[0]);
         auto* arr = reinterpret_cast<PyArrayObject*>(args[1]);
-        if (PyArray_NDIM(arr) != 1 || static_cast<std::size_t>(PyArray_ITEMSIZE(arr)) != s.row_size) {
+        if (PyArray_NDIM(arr) != 1 || !s.same_layout(PyArray_DESCR(arr))) {
             raise(PyExc_ValueError, "rows has a wrong shape or dtype");
         }
         const npy_intp n = PyArray_DIM(arr, 0);

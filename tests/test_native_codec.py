@@ -20,6 +20,7 @@ from hetu.data.backend import redis_model
 from hetu.data.backend.base import index_value_bytes_list_, to_sortable_bytes
 from hetu.data.backend.idmap import _row_to_db, changed_fields
 from hetu.data.backend.redis_model import RedisModelClient
+from hetu.data.backend.table import TableReference
 from hetu.data.rows import RowArray, schema_of
 from hetu.native import core
 
@@ -361,6 +362,37 @@ def test_rows_of_other_layouts(layout):
         with pytest.raises(AttributeError):
             setattr(rows[0], name, 1)
     assert repr(rows.tolist()) == repr(plain.tolist())
+
+
+@pytest.mark.parametrize(
+    "layout", ["部分列", "部分列重排", "换字节序", "换字节序的行类型", "多出来的列"]
+)
+def test_rows_of_other_layouts_are_refused(layout):
+    """把布局对不上的行交给内核要报错，同 IdentityMap 的断言。照收的话按整行去读，存成乱码，短的还会越界"""
+    row = _random_row(random.Random(7))
+    rows = np.array([row], dtype=NativeKinds.dtypes).view(RowArray)
+    bad = _odd_layouts(rows)[layout]
+    schema = schema_of(NativeKinds)
+    ref = TableReference(NativeKinds, "pytest", 1)
+    cache = core.SessionCore()
+    for call in (
+        lambda: schema.row_to_db(bad[0]),
+        lambda: schema.to_dict(bad[0]),
+        lambda: schema.changes_to_db(bad[0], row),
+        lambda: schema.changes_to_db(row, bad[0]),
+        lambda: cache.add_insert(ref, bad[0]),
+        lambda: cache.update(ref, bad[0]),
+        lambda: cache.add_clean(ref, bad[0]),
+        lambda: cache.add_clean(ref, bad),
+    ):
+        with pytest.raises(AssertionError, match="does not match component"):
+            call()
+    with pytest.raises((AssertionError, TypeError, ValueError)):
+        schema.index_values("i8", bad)
+    # dtype 等价就收，不管是不是同一个对象、是不是组件的行类型：副本组件、反序列化回来的行都是这样
+    plain = np.array([row.item()], dtype=NativeKinds.dtypes.descr)
+    for good in (rows[:1][0], _plain(row), plain[0]):
+        assert schema.row_to_db(good) == schema.row_to_db(row)
 
 
 def test_row_array_access_like_recarray():

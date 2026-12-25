@@ -101,9 +101,9 @@ struct Rows {
 Rows rows_of(const Table& t, PyObject* rows) {
     auto* array = reinterpret_cast<PyArrayObject*>(rows);
     if (!PyArray_Check(rows) || PyArray_NDIM(array) == 0) return {t.schema.record_data(rows), 1, {}};
-    Ref dtype = attr(t.comp_cls.get(), "dtypes");
     PyArray_Descr* descr = PyArray_DESCR(array);
-    if (!PyArray_EquivTypes(descr, reinterpret_cast<PyArray_Descr*>(dtype.get()))) {
+    if (!t.schema.same_layout(descr)) {
+        Ref dtype = attr(t.comp_cls.get(), "dtypes");
         raise(PyExc_AssertionError, "row dtype(%S) does not match component class (%s, %S)", descr, t.schema.comp_name.c_str(), dtype.get());
     }
     Ref flat = PyArray_IS_C_CONTIGUOUS(array) ? Ref::borrow(rows) : Ref::checked(PyArray_NewCopy(array, NPY_CORDER));
