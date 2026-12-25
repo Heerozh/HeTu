@@ -145,9 +145,11 @@ void note_absent(Table& table, const Query& q, const Observation& seen) {
     const Table::Absent* known = table.find_absent(q.index, q.key);
     if (known && known->seen) return;  // 留第一次的
     auto snapshot = std::make_unique<Observation>(seen);
-    // range 合并本事务的行时可能收窄过，读空记录说的却是整个点
-    snapshot->lo = q.lo;
-    snapshot->hi = q.hi;
+    if (seen.ids.empty()) {
+        // 库里读空。range 合并本事务的行时可能收窄过，读空记录说的却是整个点
+        snapshot->lo = q.lo;
+        snapshot->hi = q.hi;
+    }
     snapshot->missing.clear();
     snapshot->point = true;
     snapshot->value = q.key;

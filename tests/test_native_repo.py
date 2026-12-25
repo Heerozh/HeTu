@@ -1350,7 +1350,11 @@ class Fuzz:
         results, commands = [], []
         for side in self.sides:
             self.active = side
-            results.append(await side.run(op))
+            result = await side.run(op)
+            if op[0] == "commit" and not self.script.ordered:
+                # 有几处冲突时报的是哪一处，看哪一行先读进来
+                result = "没提交成" if isinstance(result, tuple) else result
+            results.append(result)
             sent: Any = side.commands()
             if op[0] == "together":
                 # 谁先读到、后到的还用不用读，说不准：只比读了哪些
@@ -1503,6 +1507,66 @@ async def test_same_questions(comp, whose, start_fuzz):
                 await fuzz.both(earlier)
         await fuzz.both(op)
         fuzz.same_cache()
+
+
+async def _one_transaction(fuzz: Fuzz, *ops: Op) -> None:
+    for side in fuzz.sides:
+        side.held.clear()
+        await side.session.__aenter__()
+    for op in ops:
+        await fuzz.both(op)
+        fuzz.same_cache()
+    await fuzz.commit()
+    await fuzz.same_database()
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("first", ["get", "range", "count"])
+@pytest.mark.parametrize(
+    "comp, index",
+    [(comp, index) for comp, names in UNIQUE.items() for index in names],
+    ids=lambda value: value if isinstance(value, str) else value.name_,
+)
+async def test_same_checks_for_a_free_value(comp, index, first, start_fuzz):
+    """
+    一个没人占的 unique 值，先读空一次，再用内核不收的写法（给了 `_group`）、走 Python 版读一次，然后插入它。第二次靠第一次
+    留下的记录返回，内核留的记录要够 Python 版用：缺了东西，提交时的检查就和全程用 Python 版的不一样
+    """
+    fuzz = start_fuzz(0)
+    await fuzz.reset()
+    values = fuzz.script.new_values(comp, clash=False)
+    if comp is Unit:
+        values["name"] = "zz"  # 开头的 [ ( 对 range 有别的意思
+    value, group = values[index], {c: values[c] for c in comp.index_groups_[index]}
+    if first == "get":
+        asked = {index: value, **group}
+    else:
+        asked = {index: (value, value), **group, "phantom_check": False}
+    await _one_transaction(
+        fuzz,
+        ("call", comp, first, (), asked),
+        ("call", comp, "get", (index, value), {"_group": group or None}),
+        ("insert", comp, -7, values),
+    )
+
+
+@pytest.mark.filterwarnings("ignore")
+async def test_same_record_when_the_row_is_just_gone(start_fuzz):
+    """
+    unique 点查在索引里读到了一行，取行之前它被别的事务删了：返回 None，留下读空的记录。再查一次靠记录返回，补登记的观察要和
+    Python 版的一样
+    """
+    fuzz = start_fuzz(0)
+    await fuzz.reset()
+    row = fuzz.script.rows[Unit][0]
+    get: Op = ("call", Unit, "get", (), {"name": row["name"]})
+    steal: Op = ("others", Unit, [(row["id"], None)], 77)
+    await _one_transaction(
+        fuzz,
+        ("during", get, "before", "HGETALL", 0, [steal]),
+        get,
+        ("insert", Unit, -7, fuzz.script.new_values(Unit, clash=False)),
+    )
 
 
 async def _each_alone(fuzz: Fuzz, before: list[Op], ops: list[Op]) -> None:

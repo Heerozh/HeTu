@@ -346,8 +346,7 @@ private:
 // Python 侧的 core.SessionCore 对象里的缓存。不是这个类型抛 TypeError。返回的引用和 o 活得一样久
 SessionCore& session_from(PyObject* o);
 
-// idmap.RangeObservation 对象与 Observation 互转。从 Python 来的转回去还是原来那个对象；C++ 里造的不还原 point（是
-// None），它只在判定要不要校验区间时用，那一步已经在 C++ 里做了
+// idmap.RangeObservation 对象与 Observation 互转。从 Python 来的转回去还是原来那个对象
 Observation observation_from(const Table& t, PyObject* o);
 Ref observation_object(const Table& t, const Observation& seen);
 

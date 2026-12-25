@@ -285,6 +285,48 @@ void escape_zeros(std::string& out, std::size_t from) {
 
 Ref raw_bytes(const Field& f, const char* row) { return to_bytes({row + f.offset, f.size}); }
 
+std::uint64_t take_big_endian(std::string_view& in) {
+    std::uint64_t v = 0;
+    for (const char c : in.substr(0, 8)) v = v << 8 | static_cast<unsigned char>(c);
+    in.remove_prefix(std::min<std::size_t>(in.size(), 8));
+    return v;
+}
+
+// 变长的值：还原 escape_zeros，到组终止符或者末尾为止
+std::string take_text(std::string_view& in) {
+    std::string text;
+    while (!in.empty()) {
+        const bool zero = in[0] == '\0', end = zero && in.substr(1, 1) == "\x01";
+        if (!end) text += in[0];
+        in.remove_prefix(std::min<std::size_t>(in.size(), zero ? 2 : 1));
+        if (end) break;
+    }
+    return text;
+}
+
+// Schema::append_sortable 的反过来：取出 in 开头的一个值，in 移到它后面。NaN 编不回来，点查里也没有它
+Ref take_sortable(Kind kind, std::string_view& in) {
+    switch (kind) {
+        case Kind::I8:
+        case Kind::I16:
+        case Kind::I32:
+        case Kind::I64: return Ref::checked(PyLong_FromLongLong(static_cast<std::int64_t>(take_big_endian(in) ^ 1ULL << 63)));
+        case Kind::U8:
+        case Kind::U16:
+        case Kind::U32:
+        case Kind::U64: return Ref::checked(PyLong_FromUnsignedLongLong(take_big_endian(in)));
+        case Kind::F32:
+        case Kind::F64: {
+            const std::uint64_t v = take_big_endian(in);
+            return Ref::checked(PyFloat_FromDouble(std::bit_cast<double>(v >> 63 ? v ^ 1ULL << 63 : ~v)));
+        }
+        case Kind::Str: return to_str(take_text(in));
+        case Kind::Bytes: return to_bytes(take_text(in));
+        case Kind::Other: break;
+    }
+    return {};
+}
+
 }  // namespace
 
 void Schema::decode_row(const Elem* pairs, std::size_t n, char* dst) const {
@@ -475,6 +517,19 @@ void Schema::append_group_prefix(int index, const char* row, std::string& out) c
 void Schema::append_index_value(int index, const char* row, std::string& out) const {
     append_group_prefix(index, row, out);
     append_sortable(indexes[static_cast<std::size_t>(index)].field, row, out);
+}
+
+Ref Schema::index_value_key(int index, std::string_view value) const {
+    const Index& ix = indexes[static_cast<std::size_t>(index)];
+    const auto take = [&](int field) { return take_sortable(fields[static_cast<std::size_t>(field)].kind, value); };
+    if (ix.groups.empty()) return take(ix.field);
+    Ref key = Ref::checked(PyTuple_New(static_cast<Py_ssize_t>(ix.groups.size()) + 1));
+    for (std::size_t i = 0; i <= ix.groups.size(); i++) {
+        Ref part = take(i < ix.groups.size() ? ix.groups[i] : ix.field);
+        if (!part) return {};
+        PyTuple_SET_ITEM(key.get(), static_cast<Py_ssize_t>(i), part.release());
+    }
+    return key;
 }
 
 bool Schema::field_changed(int field, const char* a, const char* b) const {

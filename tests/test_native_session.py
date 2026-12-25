@@ -1089,10 +1089,7 @@ def test_unique_conflict_matches_repository():
 
 
 def test_native_observation_as_python_object():
-    """
-    C++ 里登记的观察，给 Python 看时造成 RangeObservation：除了 point 都要还原（见 session.hpp 的
-    observation_object）
-    """
+    """C++ 里登记的观察，给 Python 看时造成 RangeObservation，样样都要还原"""
     bounds = (b"[a\x00", b"[c\x00\xff")
     members = [b"b\x00x", b"a\x00y"]
     full = RangeObservation("guild", [3, -1], bounds, members, (b"a\x00", b"d"))
@@ -1102,6 +1099,36 @@ def test_native_observation_as_python_object():
         copy = core.SessionCore().copy_observation(HERO, seen)
         assert copy == seen and copy is not seen
         assert type(copy) is RangeObservation
+
+
+def test_observation_object_keeps_the_point():
+    """点查的观察还要还原查的是什么值，类型也要对：Python 版拿它去和行里的值比"""
+    rng = random.Random(3)
+    bounds = (b"[a", b"[b")
+    checked = 0
+    for comp in COMPONENTS:
+        ref = TableReference(comp, "pytest", 1)
+        for index in comp.indexes_:
+            kinds = [comp.dtype_map_[c] for c in (*comp.index_groups_[index], index)]
+            # float16、大端的列内核自己不查，没有这样的观察
+            if any(k == np.float16 or not k.isnative for k in kinds):
+                continue
+            for _ in range(20):
+                row = comp.new_row(id_=int(rng.choice(IDS)))
+                for name in comp.dtypes.names:
+                    if name not in ("id", "_version"):
+                        row[name] = _random_value(rng, comp.dtype_map_[name])
+                key = unique_key_of_row_(comp, index, row)
+                parts = key if isinstance(key, tuple) else (key,)
+                if any(isinstance(v, float) and math.isnan(v) for v in parts):
+                    continue  # 不算点查
+                seen = RangeObservation(index, [], bounds, [], bounds, point=key)
+                copy = core.SessionCore().copy_observation(ref, seen)
+                assert copy == seen
+                got = copy.point if isinstance(key, tuple) else (copy.point,)
+                assert [type(v) for v in got] == [type(v) for v in parts]
+                checked += 1
+    assert checked > 1000
 
 
 def test_cycles_are_collected():

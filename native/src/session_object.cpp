@@ -263,7 +263,10 @@ Ref observation_object(const Table& t, const Observation& seen) {
     for (std::size_t i = 0; i < seen.members.size(); i++) append(members, to_bytes(seen.members[i]));
     Ref bounds = tuple(to_bytes("[" + seen.lo), to_bytes("[" + seen.hi)), query = tuple(to_bytes(seen.query_lo), to_bytes(seen.query_hi));
     Ref count = seen.count < 0 ? none() : integer(seen.count);
-    return Ref::checked(PyObject_CallFunctionObjArgs(observation_type(), ix.name.get(), ids.get(), bounds.get(), members.get(), query.get(), Py_None, missing.get(),
+    // Python 版的 get 会把它原样登记回来。没有点查的值，提交时就认不出这个点已经由 unique 检查保证，会多校验一次区间
+    Ref point = seen.point ? t.schema.index_value_key(seen.index, seen.value) : Ref();
+    if (!point) point = none();
+    return Ref::checked(PyObject_CallFunctionObjArgs(observation_type(), ix.name.get(), ids.get(), bounds.get(), members.get(), query.get(), point.get(), missing.get(),
                                                      boolean(seen.rows_only).get(), to_str(seen.key).get(), count.get(), boolean(seen.absent).get(), nullptr));
 }
 

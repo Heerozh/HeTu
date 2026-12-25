@@ -95,6 +95,9 @@ public:
     void append_sortable(int field, const char* row, std::string& out) const;      // to_sortable_bytes
     void append_group_prefix(int index, const char* row, std::string& out) const;  // row_group_prefix_
     void append_index_value(int index, const char* row, std::string& out) const;   // index_value_bytes_
+    // append_index_value 的反过来：值段 → unique_key_of_query_ 形式的值（单列索引是值，复合索引是 (分组值…, 值)）。
+    // 有 Kind::Other 的列返回空
+    Ref index_value_key(int index, std::string_view value) const;
 
 private:
     PyArray_Descr* dtype_ = nullptr;  // 元素类型是这个组件自己的 np.record 子类
