@@ -193,11 +193,11 @@ PyTypeObject *conn_type, *pool_type;
 Conn& conn_of(PyObject* o) { return *reinterpret_cast<ConnObject*>(o)->impl; }
 Pool& pool_of(PyObject* o) { return *reinterpret_cast<PoolObject*>(o)->impl; }
 
-// 事件循环的回调。self 是 ConnObject / PoolObject，on_timer 的是指着 Pool 的胶囊
+// 事件循环的回调。self 是 ConnObject / PoolObject，on_timer 的是 PoolObject 的弱引用
 PyObject* on_readable(PyObject* self, PyObject*) noexcept;
 PyObject* on_writable(PyObject* self, PyObject*) noexcept;
 PyObject* on_connected(PyObject* self, PyObject* task) noexcept;
-PyObject* on_timer(PyObject* capsule, PyObject*) noexcept;
+PyObject* on_timer(PyObject* pool_ref, PyObject*) noexcept;
 PyMethodDef on_readable_def = {"on_readable", on_readable, METH_NOARGS, nullptr};
 PyMethodDef on_writable_def = {"on_writable", on_writable, METH_NOARGS, nullptr};
 PyMethodDef on_connected_def = {"on_connected", on_connected, METH_O, nullptr};
@@ -498,6 +498,7 @@ void Conn::take_replies() {
 
 void Conn::deliver(const Reply& reply) {
     NetOp* const op = op_;
+    const Ref hold = owner_;  // 期间执行的 Python 代码可能让它再也没人要了
     const std::size_t written = out_.size();
     try {
         CommandWriter writer(out_);
@@ -725,9 +726,9 @@ void Pool::wake_at(double when, double t) noexcept {
     if (Ref old = std::move(timer_)) call_quietly(old.get(), s_cancel);
     try {
         Ref delay = Ref::checked(PyFloat_FromDouble(std::max(when - t, 0.0)));
-        // 定时器不拿着池，免得没人用的池要等它到点才能回收。池没了之前一定会先取消它，指针不会悬空
-        Ref capsule = Ref::checked(PyCapsule_New(this, nullptr, nullptr));
-        Ref callback = Ref::checked(PyCFunction_New(&on_timer_def, capsule.get()));
+        // 定时器不拿着池，免得没人用的池要等它到点才能回收
+        Ref self = Ref::checked(PyWeakref_NewRef(self_, nullptr));
+        Ref callback = Ref::checked(PyCFunction_New(&on_timer_def, self.get()));
         Ref timer = Ref::checked(PyObject_CallMethodObjArgs(loop(), s_call_later, delay.get(), callback.get(), nullptr));
         // 期间关掉了池，或者定了更早的：这个就不要了
         if (closed_ || timer_at_ != when) call_quietly(timer.get(), s_cancel);
@@ -740,7 +741,6 @@ void Pool::wake_at(double when, double t) noexcept {
 }
 
 void Pool::on_timer() noexcept {
-    Ref hold = Ref::borrow(self_);
     timer_.reset();
     timer_at_ = kNever;
     const double t = now();
@@ -934,8 +934,12 @@ PyObject* on_connected(PyObject* self, PyObject* task) noexcept {
     pool_of(self).on_connected(task);
     Py_RETURN_NONE;
 }
-PyObject* on_timer(PyObject* capsule, PyObject*) noexcept {
-    static_cast<Pool*>(PyCapsule_GetPointer(capsule, nullptr))->on_timer();
+PyObject* on_timer(PyObject* pool_ref, PyObject*) noexcept {
+    PyObject* pool;
+    if (PyWeakref_GetRef(pool_ref, &pool) == 1) {
+        Ref hold = Ref::steal(pool);
+        pool_of(pool).on_timer();
+    }
     Py_RETURN_NONE;
 }
 
@@ -1010,6 +1014,7 @@ void pool_finalize(PyObject* self) {
 void pool_dealloc(PyObject* self) {
     if (PyObject_CallFinalizerFromDealloc(self) < 0) return;
     PyObject_GC_UnTrack(self);
+    PyObject_ClearWeakRefs(self);
     delete reinterpret_cast<PoolObject*>(self)->impl;
     PyTypeObject* type = Py_TYPE(self);
     type->tp_free(self);
@@ -1063,7 +1068,10 @@ void init_net(PyObject* module) {
         {Py_tp_methods, methods.data()},
         {0, nullptr},
     };
-    PyType_Spec spec = {"hetu._native.Pool", sizeof(PoolObject), 0, Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE, slots};
+    PyType_Spec spec = {
+        "hetu._native.Pool", sizeof(PoolObject), 0,
+        Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_MANAGED_WEAKREF | Py_TPFLAGS_IMMUTABLETYPE, slots,
+    };
     pool_type = reinterpret_cast<PyTypeObject*>(Ref::checked(PyType_FromModuleAndSpec(module, &spec, nullptr)).release());
     check(PyModule_AddObjectRef(module, "Pool", reinterpret_cast<PyObject*>(pool_type)));
 }

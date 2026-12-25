@@ -28,7 +28,7 @@ from fixtures.backends import ALL_BACKENDS, backend_config_by_name
 from fixtures.cluster_proxy import ClusterProxy
 from fixtures.contexts import wait_until
 from fixtures.event_loops import UvloopSignatureLoop
-from fixtures.fake_redis import FakeRedis
+from fixtures.fake_redis import FakeRedis, Peer
 from redis.asyncio import Redis
 from redis.asyncio.connection import Connection
 from redis.commands.core import AsyncScript
@@ -124,6 +124,16 @@ async def answer(fake: FakeRedis, *replies: bytes) -> None:
     for reply in replies:
         await peer.command()
         peer.reply(reply)
+
+
+async def warm(pool, fake: FakeRedis) -> Peer:
+    """建好一条连接、用过一次，现在空闲着"""
+    call = asyncio.create_task(pool.execute("PING"))
+    peer = await fake.accept()
+    await peer.command()
+    peer.reply(b"+PONG\r\n")
+    assert await call == b"PONG"
+    return peer
 
 
 async def test_awaitable_in_every_way_a_coroutine_is(fake, open_pool):
@@ -791,6 +801,57 @@ async def test_pool_closed_while_writing_a_command(fake, open_pool, queued):
         assert type(await outcome(call)) is RedisConnectionError
     assert counts(pool)
     assert await peer.closed_by_client()
+
+
+async def test_operation_dropped_while_handling_its_reply(fake, open_pool):
+    """处理回复、写下一轮命令时执行的 Python 代码把这个操作关掉、丢掉了最后一个引用：不能接着用它的内存（在内存检查下
+    才看得出来）。写了一半的命令也不能发出去"""
+    pool = open_pool(fake.url, max_connections=1)
+    peer = await warm(pool, fake)
+
+    class DropsTheCall:
+        def __str__(self) -> str:
+            calls.pop().close()
+            return "2"
+
+    calls = [pool.hgetall_many("k:", [1, DropsTheCall(), 3], 1)]
+    calls[0].send(None)
+    assert await peer.command() == [b"HGETALL", b"k:1"]
+    peer.reply(b"*0\r\n")
+    await wait_until(lambda: not calls)
+    assert await peer.closed_by_client()
+    following = asyncio.create_task(pool.execute("GET", "a"))
+    await answer(fake, b"$1\r\nA\r\n")
+    assert await following == b"A"
+
+
+async def test_timer_outlives_the_pool(fake, open_pool, monkeypatch):
+    """定时器定好了，句柄却没拿回来（正好这时来了 Ctrl+C），取消不了它：池回收之后它到点，什么也不做"""
+    loop = asyncio.get_running_loop()
+    call_later = loop.call_later
+    unraisable = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda args: unraisable.append(args))
+
+    def interrupted(*args, **kwargs):
+        call_later(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    aio = Redis.from_pool(
+        HeTuConnectionPool.from_url(fake.url + "?socket_timeout=0.1", max_connections=1)
+    )
+    pool = native.open_pool(aio)
+    with monkeypatch.context() as patch:
+        call = asyncio.create_task(pool.execute("GET", "a"))
+        peer = await fake.accept()
+        patch.setattr(loop, "call_later", interrupted)
+        await peer.command()
+        peer.reply(b"$1\r\nA\r\n")
+        assert await call == b"A"
+    assert unraisable
+    unraisable.clear()
+    del call, pool
+    assert await peer.closed_by_client()
+    await asyncio.sleep(0.2)
 
 
 async def test_pool_closed_while_dropping_a_connection(fake, open_pool, monkeypatch):
