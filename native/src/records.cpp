@@ -5,6 +5,9 @@
 //
 // 读到的仍是 numpy 标量，不是 python 的 int / float：运算规则（溢出、float32 的精度）、.item() 这些都不能变。
 // 写入只有值肯定放得下、不用转换时才直接写，其余交给 np.void.setfield，越界、截断、报错都和原来一样。
+//
+// 行类型不等于布局：numpy 从一个 dtype 造另一个时会把行类型一起传过去，只取部分列、重排（repack_fields）、换字节序之后，元素还是
+// 这个类型，偏移却变了。所以按偏移读写之前都要先核对 same_layout，对不上的按名字走 numpy 原来的路，不然就是读写别处的内存。
 #include "schema.hpp"
 
 #include <cmath>
@@ -16,6 +19,8 @@ namespace hetu {
 namespace {
 
 struct Slot {
+    PyObject* name;
+    PyObject* fields;  // 组件 dtype 的 fields。布局相同的 dtype 共用同一个对象
     npy_intp offset;
     npy_intp size;
     PyArray_Descr* descr;
@@ -31,6 +36,37 @@ struct ScalarObject {
 
 const Slot& slot_of(void* closure) { return *static_cast<const Slot*>(closure); }
 
+PyObject* fields_of(PyObject* self) {
+    return PyDataType_FIELDS(reinterpret_cast<PyArray_Descr*>(reinterpret_cast<PyVoidScalarObject*>(self)->descr));
+}
+
+bool same_layout(PyObject* self, const Slot& slot) { return fields_of(self) == slot.fields; }
+
+PyMappingMethods* void_mapping() { return PyVoidArrType_Type.tp_as_mapping; }
+
+// np.void 对没有的字段报 KeyError 或 ValueError，访问属性要报 AttributeError
+void as_attribute_error(PyObject* name) {
+    if (!PyErr_ExceptionMatches(PyExc_KeyError) && !PyErr_ExceptionMatches(PyExc_ValueError)) return;
+    PyErr_Clear();
+    PyErr_Format(PyExc_AttributeError, "'record' object has no attribute '%U'", name);
+}
+
+// 布局对不上时的读、写
+PyObject* get_by_name(PyObject* self, PyObject* name) {
+    PyObject* value = void_mapping()->mp_subscript(self, name);
+    if (!value) as_attribute_error(name);
+    return value;
+}
+
+int set_by_name(PyObject* self, PyObject* name, PyObject* value) {
+    PyObject* fields = fields_of(self);
+    const int known = fields ? PyDict_Contains(fields, name) : 0;
+    if (known > 0) return void_mapping()->mp_ass_subscript(self, name, value);
+    if (!known) PyErr_Format(PyExc_AttributeError, "'record' object has no attribute '%U'", name);
+    return -1;
+}
+
+// 要先核对过 same_layout
 char* field_data(PyObject* self, const Slot& slot) {
     return static_cast<char*>(static_cast<void*>(reinterpret_cast<PyVoidScalarObject*>(self)->obval)) + slot.offset;
 }
@@ -38,6 +74,7 @@ char* field_data(PyObject* self, const Slot& slot) {
 template <class T>
 PyObject* get_number(PyObject* self, void* closure) {
     const Slot& slot = slot_of(closure);
+    if (!same_layout(self, slot)) return get_by_name(self, slot.name);
     PyObject* o = slot.scalar->tp_alloc(slot.scalar, 0);
     if (o) std::memcpy(&reinterpret_cast<ScalarObject<T>*>(o)->value, field_data(self, slot), sizeof(T));
     return o;
@@ -45,6 +82,7 @@ PyObject* get_number(PyObject* self, void* closure) {
 
 PyObject* get_any(PyObject* self, void* closure) {
     const Slot& slot = slot_of(closure);
+    if (!same_layout(self, slot)) return get_by_name(self, slot.name);
     return PyArray_Scalar(field_data(self, slot), slot.descr, nullptr);
 }
 
@@ -59,15 +97,22 @@ int set_any(PyObject* self, PyObject* value, void* closure) {
     return done ? 0 : -1;
 }
 
-int no_delete(PyObject* self) {
-    PyErr_Format(PyExc_AttributeError, "cannot delete a field of '%s'", Py_TYPE(self)->tp_name);
-    return -1;
+// 各种写法开头都要过的：删除字段、布局对不上。返回 true 就是处理完了，result 是结果
+bool set_unusual(PyObject* self, PyObject* value, const Slot& slot, int& result) {
+    if (value && same_layout(self, slot)) return false;
+    if (value) {
+        result = set_by_name(self, slot.name, value);
+    } else {
+        PyErr_Format(PyExc_AttributeError, "cannot delete a field of '%s'", Py_TYPE(self)->tp_name);
+        result = -1;
+    }
+    return true;
 }
 
 template <class T>
 int set_number(PyObject* self, PyObject* value, void* closure) {
-    if (!value) return no_delete(self);
     const Slot& slot = slot_of(closure);
+    if (int result; set_unusual(self, value, slot, result)) return result;
     char* dst = field_data(self, slot);
     // 同类型的标量：row.a = row.b、row.gold += 1 的结果
     if (Py_IS_TYPE(value, slot.scalar)) {
@@ -107,9 +152,9 @@ int set_number(PyObject* self, PyObject* value, void* closure) {
 }
 
 int set_str(PyObject* self, PyObject* value, void* closure) {
-    if (!value) return no_delete(self);
-    if (!PyUnicode_Check(value)) return set_any(self, value, closure);
     const Slot& slot = slot_of(closure);
+    if (int result; set_unusual(self, value, slot, result)) return result;
+    if (!PyUnicode_Check(value)) return set_any(self, value, closure);
     char* dst = field_data(self, slot);
     const Py_ssize_t width = slot.size / 4, length = PyUnicode_GET_LENGTH(value);
     const Py_ssize_t n = length < width ? length : width;
@@ -124,9 +169,9 @@ int set_str(PyObject* self, PyObject* value, void* closure) {
 }
 
 int set_bytes(PyObject* self, PyObject* value, void* closure) {
-    if (!value) return no_delete(self);
-    if (!PyBytes_Check(value)) return set_any(self, value, closure);
     const Slot& slot = slot_of(closure);
+    if (int result; set_unusual(self, value, slot, result)) return result;
+    if (!PyBytes_Check(value)) return set_any(self, value, closure);
     char* dst = field_data(self, slot);
     const Py_ssize_t length = PyBytes_GET_SIZE(value);
     const Py_ssize_t n = length < slot.size ? length : slot.size;
@@ -136,7 +181,7 @@ int set_bytes(PyObject* self, PyObject* value, void* closure) {
 }
 
 int set_other(PyObject* self, PyObject* value, void* closure) {
-    if (!value) return no_delete(self);
+    if (int result; set_unusual(self, value, slot_of(closure), result)) return result;
     return set_any(self, value, closure);
 }
 
@@ -164,24 +209,42 @@ PyGetSetDef descriptor(const Field& f, const char* name, Slot* slot) {
     return {name, get_any, set_other, nullptr, slot};
 }
 
-// name 是不是这个类型自己的字段，是就返回它的描述符（新引用），否则为空、不设异常
-Ref own_field(PyTypeObject* type, PyObject* name) {
+// name 是这个类型自己的字段、布局也对得上，就返回它的描述符（新引用），否则为空、不设异常
+Ref own_field(PyObject* self, PyObject* name) {
+    PyTypeObject* type = Py_TYPE(self);
     Ref d = Ref::steal(PyObject_GetAttr(reinterpret_cast<PyObject*>(type), name));
     if (!d) {
         PyErr_Clear();
         return {};
     }
-    if (Py_IS_TYPE(d.get(), &PyGetSetDescr_Type) && PyDescr_TYPE(d.get()) == type) return d;
-    return {};
+    if (!Py_IS_TYPE(d.get(), &PyGetSetDescr_Type) || PyDescr_TYPE(d.get()) != type) return {};
+    const PyGetSetDef* def = reinterpret_cast<PyGetSetDescrObject*>(d.get())->d_getset;
+    if (!same_layout(self, slot_of(def->closure))) return {};
+    return d;
+}
+
+PyObject* record_getattro(PyObject* self, PyObject* name) {
+    PyObject* value = PyObject_GenericGetAttr(self, name);
+    if (value || !PyErr_ExceptionMatches(PyExc_AttributeError)) return value;
+    // 改过名、多出来的列，组件的行类型上没有
+    PyObject* fields = fields_of(self);
+    if (!fields) return nullptr;
+    PyObject* error = PyErr_GetRaisedException();
+    const int known = PyDict_Contains(fields, name);
+    if (known) {
+        Py_DECREF(error);
+        return known > 0 ? void_mapping()->mp_subscript(self, name) : nullptr;
+    }
+    PyErr_SetRaisedException(error);
+    return nullptr;
 }
 
 // np.record 的 __setattr__：写不存在的字段要报 AttributeError。直接用 PyObject_GenericSetAttr 的话，
 // 写错的字段名会悄悄进实例的 __dict__
 int record_setattro(PyObject* self, PyObject* name, PyObject* value) {
-    PyTypeObject* type = Py_TYPE(self);
-    if (Ref d = own_field(type, name)) return Py_TYPE(d.get())->tp_descr_set(d.get(), self, value);
+    if (Ref d = own_field(self, name)) return Py_TYPE(d.get())->tp_descr_set(d.get(), self, value);
     if (!value) {
-        PyErr_Format(PyExc_AttributeError, "'%s' object has no attribute '%U'", type->tp_name, name);
+        PyErr_Format(PyExc_AttributeError, "'%s' object has no attribute '%U'", Py_TYPE(self)->tp_name, name);
         return -1;
     }
     // 直接叫 np.record 的那个函数。经它的 tp_setattro 会按 type(self) 再查一遍 __setattr__，又回到这里
@@ -194,18 +257,16 @@ int record_setattro(PyObject* self, PyObject* name, PyObject* value) {
     });
 }
 
-PyMappingMethods* void_mapping() { return PyVoidArrType_Type.tp_as_mapping; }
-
 PyObject* record_subscript(PyObject* self, PyObject* key) {
     if (PyUnicode_CheckExact(key)) {
-        if (Ref d = own_field(Py_TYPE(self), key)) return Py_TYPE(d.get())->tp_descr_get(d.get(), self, reinterpret_cast<PyObject*>(Py_TYPE(self)));
+        if (Ref d = own_field(self, key)) return Py_TYPE(d.get())->tp_descr_get(d.get(), self, reinterpret_cast<PyObject*>(Py_TYPE(self)));
     }
     return void_mapping()->mp_subscript(self, key);
 }
 
 int record_ass_subscript(PyObject* self, PyObject* key, PyObject* value) {
     if (value && PyUnicode_CheckExact(key)) {
-        if (Ref d = own_field(Py_TYPE(self), key)) return Py_TYPE(d.get())->tp_descr_set(d.get(), self, value);
+        if (Ref d = own_field(self, key)) return Py_TYPE(d.get())->tp_descr_set(d.get(), self, value);
     }
     return void_mapping()->mp_ass_subscript(self, key, value);
 }
@@ -262,16 +323,22 @@ PyObject* record_type(PyObject*, PyObject* args) noexcept {
             Field f;
             f.descr = reinterpret_cast<PyArray_Descr*>(PyTuple_GET_ITEM(item, 0));
             f.kind = kind_of(f.descr);
-            slots[i] = {PyLong_AsSsize_t(PyTuple_GET_ITEM(item, 1)), PyDataType_ELSIZE(f.descr), reinterpret_cast<PyArray_Descr*>(Py_NewRef(reinterpret_cast<PyObject*>(f.descr))),
-                        f.descr->typeobj};
-            const char* field_name8 = PyUnicode_AsUTF8(Py_NewRef(field_name));
+            slots[i] = {
+                Py_NewRef(field_name),
+                Py_NewRef(fields),
+                PyLong_AsSsize_t(PyTuple_GET_ITEM(item, 1)),
+                PyDataType_ELSIZE(f.descr),
+                reinterpret_cast<PyArray_Descr*>(Py_NewRef(reinterpret_cast<PyObject*>(f.descr))),
+                f.descr->typeobj,
+            };
+            const char* field_name8 = PyUnicode_AsUTF8(field_name);
             if (!field_name8) throw PyError{};
             getset[i] = descriptor(f, field_name8, &slots[i]);
         }
         PyType_Slot type_slots[] = {
             {Py_tp_getset, getset},
             {Py_tp_methods, record_methods},
-            {Py_tp_getattro, reinterpret_cast<void*>(PyObject_GenericGetAttr)},
+            {Py_tp_getattro, reinterpret_cast<void*>(record_getattro)},
             {Py_tp_setattro, reinterpret_cast<void*>(record_setattro)},
             {Py_mp_subscript, reinterpret_cast<void*>(record_subscript)},
             {Py_mp_ass_subscript, reinterpret_cast<void*>(record_ass_subscript)},

@@ -36,11 +36,34 @@ else:
 
     class RowArray(np.recarray):  # type: ignore[no-redef]
         """
-        多行数据。就是 `np.recarray`，只是不在 `view` 时把元素类型改回 `np.record`，遍历、下标取出来的行才是
-        组件自己的行类型
+        多行数据，用起来和 `np.recarray` 一样。换掉的几个方法：
+
+        - 不在 `view` 时把元素类型改回 `np.record`，遍历、下标取出来的行才是组件自己的行类型；
+        - 取一列、切片少造几层视图：`rows.owner` 从约 1 µs 降到 0.3 µs
         """
 
         __array_finalize__ = np.ndarray.__array_finalize__  # type: ignore[assignment]
+        # np.recarray 的是 Python 写的，每次读 rows.dtype、rows.size 都要经过它。它也是先找普通属性、找不到
+        # 才当成列名，正是 __getattr__ 的时机
+        __getattribute__ = np.ndarray.__getattribute__  # type: ignore[assignment]
+
+        def __getattr__(self, name: str) -> np.ndarray:
+            field = (self.dtype.fields or {}).get(name)
+            if field is None:
+                raise AttributeError(f"recarray has no attribute {name}")
+            return self.getfield(*field[:2]).view(np.ndarray)
+
+        def __getitem__(self, index: Any) -> Any:
+            got = np.ndarray.__getitem__(self, index)
+            if not isinstance(got, np.ndarray):
+                return got  # 一行
+            dtype = got.dtype
+            if dtype is self.dtype:
+                return got
+            if dtype.names is None:
+                return got.view(np.ndarray)  # 一列
+            # 部分列。行类型是按组件整行的布局读写的，换成普通的 np.record
+            return got.view(np.dtype((np.record, dtype)))
 
         def __reduce__(self):
             return self.view(np.recarray).__reduce__()

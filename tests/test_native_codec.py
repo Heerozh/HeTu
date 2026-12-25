@@ -11,6 +11,7 @@ import struct
 import warnings
 
 import numpy as np
+import numpy.lib.recfunctions as rfn
 import pytest
 
 from hetu.common.snowflake_id import SnowflakeID
@@ -223,6 +224,16 @@ def test_missing_extra_and_shuffled_fields():
     assert len(schema.decode_rows([])) == 0
 
 
+def _plain_rows(rows: np.ndarray) -> np.recarray:
+    """同样的数据、同样的布局，元素换回普通的 np.record"""
+    return (
+        rows.view(np.ndarray)
+        .view(np.dtype((np.record, rows.dtype)))
+        .copy()
+        .view(np.recarray)
+    )
+
+
 def _plain(row: np.record) -> np.record:
     """同样的数据，换回普通的 np.record"""
     array = np.array(
@@ -291,6 +302,101 @@ def test_record_rejects_unknown_fields():
     for bad in ("glod", "dtype"):
         with pytest.raises((ValueError, KeyError, IndexError)):
             row[bad]
+
+
+def _odd_layouts(rows: np.recarray) -> dict[str, np.ndarray]:
+    """
+    元素还是组件的行类型、布局却不是组件整行的数组：numpy 从一个 dtype 造另一个时会把行类型一起传过去
+    """
+    row_type = NativeKinds.dtypes.type
+    some = rows[["i8", "text", "f4"]]
+    renamed = rfn.rename_fields(rfn.repack_fields(some), {"i8": "extra"})
+    return {
+        "部分列": some,
+        "部分列重排": rfn.repack_fields(some),
+        "换字节序": rows.astype(NativeKinds.dtypes.newbyteorder()),
+        "换字节序的行类型": rows.view(np.ndarray)
+        .astype(NativeKinds.dtypes.newbyteorder())
+        .view(np.dtype((row_type, NativeKinds.dtypes.newbyteorder()))),
+        "多出来的列": renamed.view(np.dtype((row_type, renamed.dtype))),
+    }
+
+
+@pytest.mark.parametrize(
+    "layout", ["部分列", "部分列重排", "换字节序", "换字节序的行类型", "多出来的列"]
+)
+def test_rows_of_other_layouts(layout):
+    """布局对不上时不能按组件的偏移读写：读到、写进的是别处的内存。结果和 np.record 一样"""
+    rng = random.Random(7)
+    source = schema_of(NativeKinds).decode_rows(
+        [_as_reply(_random_row(rng)) for _ in range(3)]
+    )
+    rows = _odd_layouts(source)[layout]
+    plain = _plain_rows(rows)
+    names = [*FIELDS, "extra", "nope"]
+
+    def read(func, *args):
+        try:
+            return func(*args)
+        except (KeyError, ValueError, AttributeError) as e:
+            return type(e)
+
+    def fields_of(row):
+        by_name = {name: read(row.__getitem__, name) for name in names}
+        return repr((by_name, {name: read(getattr, row, name) for name in names}))
+
+    for row, want in zip(rows, plain, strict=True):
+        assert isinstance(row, np.record)
+        assert fields_of(row) == fields_of(want)
+        for name in rows.dtype.names:
+            value = source[0][name] if name in FIELDS else 123
+            row[name], want[name] = value, value
+            setattr(row, name, value)
+            setattr(want, name, value)
+        assert fields_of(row) == fields_of(want)
+        copied = row.copy()
+        assert copied.dtype == row.dtype and repr(copied) == repr(row)
+    # 写错的列、这个布局里没有的列照样报错
+    for name in {*FIELDS, "nope"} - set(rows.dtype.names):
+        with pytest.raises(AttributeError):
+            setattr(rows[0], name, 1)
+    assert repr(rows.tolist()) == repr(plain.tolist())
+
+
+def test_row_array_access_like_recarray():
+    """取一列、切片、掩码、花式下标：值和类型都和 np.recarray 一样"""
+    rng = random.Random(9)
+    rows = schema_of(NativeKinds).decode_rows(
+        [_as_reply(_random_row(rng)) for _ in range(5)]
+    )
+    plain = _plain_rows(rows)
+    for name in FIELDS:
+        for got, want in (
+            (getattr(rows, name), getattr(plain, name)),
+            (rows[name], plain[name]),
+        ):
+            assert type(got) is type(want) is np.ndarray and got.dtype == want.dtype
+            assert got.tobytes() == want.tobytes()
+        assert np.shares_memory(getattr(rows, name), rows)
+    for index in (
+        slice(1, 4),
+        slice(0, 0),
+        np.array([True, False] * 2 + [True]),
+        [3, 0],
+        ...,
+    ):
+        got, want = rows[index], plain[index]
+        assert type(got) is RowArray and got.dtype.type is NativeKinds.dtypes.type
+        assert got.dtype == want.dtype and got.tobytes() == want.tobytes()
+    some = rows[["i8", "text"]]
+    assert some.dtype == plain[["i8", "text"]].dtype and type(some[0]) is np.record
+    for bad in ("nope", "__missing__"):
+        with pytest.raises(AttributeError, match=bad):
+            getattr(rows, bad)
+    with pytest.raises((KeyError, ValueError)):
+        rows["nope"]
+    rows.i4 = 5
+    assert set(rows.i4.tolist()) == {5} and "i4" not in vars(rows)
 
 
 def test_rows_keep_their_type():
