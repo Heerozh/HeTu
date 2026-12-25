@@ -163,8 +163,8 @@ def test_threaded_accept_keeps_loop_alive_on_blocking_listen_socket():
 async def test_threaded_accept_serves_and_stops():
     """正常（非阻塞）模式下：连接走原版 _accept_connection2 建 transport，
     peername、Server 的连接计数都和原版一致；Server.close() 后 accept 线程退出"""
-    # 测试用的 loop 是 module 级共享的（Windows 上还是 Proactor），补丁装在一个新的
-    # selector loop 上更干净，所以另起线程跑
+    # 测试用的 loop 是 module 级共享的，补丁装在一个新的 selector loop 上更干净，所以另起
+    # 线程跑
     result = await asyncio.to_thread(_serve_echo_in_new_loop)
     assert result["echo"] == [b"hello-0", b"hello-1", b"hello-2"]
     assert all(p is not None and p[0] == "127.0.0.1" for p in result["peernames"])
@@ -209,6 +209,12 @@ def _serve_echo_in_new_loop():
 def test_install_threaded_accept_only_on_selector_loops():
     # 不是 selector 事件循环（Proactor、uvloop……）不装
     assert install_threaded_accept(SimpleNamespace()) is False  # pyright: ignore[reportArgumentType]
+    if sys.platform == "win32":
+        proactor = asyncio.ProactorEventLoop()
+        try:
+            assert install_threaded_accept(proactor) is False  # pyright: ignore[reportArgumentType]
+        finally:
+            proactor.close()
 
     loop = asyncio.SelectorEventLoop()
     try:
