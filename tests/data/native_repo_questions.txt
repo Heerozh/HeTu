@@ -35,7 +35,6 @@
     HGETALL Unit 9 10 13 16
     range(code=(b'\xff', b'\xff'))
     range(code=(np.bytes_(b'\xff'), np.bytes_(b'\xff')))
-    range(code=(b'\xff', None))
     range(code=(np.bytes_(b'\xff'), b'\xff'))
     range(code=(b'\xff', np.bytes_(b'\xff')))
     range(code=(b'\xff\x00', b'\xff'))
@@ -53,7 +52,6 @@
     ZLEXCOUNT Unit.code [b'\xff' .. b'\xff']
     count(code=(b'\xff', b'\xff'))
     count(code=(np.bytes_(b'\xff'), np.bytes_(b'\xff')))
-    count(code=(b'\xff', None))
     count(code=(np.bytes_(b'\xff'), b'\xff'))
     count(code=(b'\xff', np.bytes_(b'\xff')))
     count(code=(b'\xff\x00', b'\xff'))
@@ -219,11 +217,6 @@
     count(code=(5, 5))
 得到 ValueError: Unit 的查询：code 的值不能是 None
     get(code=None)
-    range(code=(None, None))
-    count(code=(None, None))
-    range(code=(None, b'\xff'))
-    count(code=(None, b'\xff'))
-    range(code=(None, b'\xff'), limit=0)
 得到 ValueError: Unit 的 get：位置参数写法要同时给出 index_name 和 query_value，否则都不给、改用 字段=值 的 kwargs 写法
     get('code', None)
     get('code')
@@ -254,6 +247,14 @@
     get(None, 9)
 得到 ValueError: Unit 的 upsert：code 的值不能是 None
     upsert(code=None)
+得到 ValueError: Unit 的查询：code 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
+    range(code=(None, None))
+    count(code=(None, None))
+    range(code=(b'\xff', None))
+    range(code=(None, b'\xff'))
+    count(code=(b'\xff', None))
+    count(code=(None, b'\xff'))
+    range(code=(None, b'\xff'), limit=0)
 得到 ValueError: Unit 的查询条件 ['code', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
     upsert(code=b'\xff', note=1)
     get(code=b'\xff', note=1)
@@ -694,7 +695,6 @@
     range(grade=('1.0', '1.0'))
     range(grade=(b'1', b'1'))
     range(grade=(np.int64(1), np.int64(1)))
-    range(grade=(1, None))
     range(grade=('1', 1))
     range(grade=(1, '1'))
     range(grade=(1.0, 1))
@@ -735,7 +735,6 @@
     count(grade=('1.0', '1.0'))
     count(grade=(b'1', b'1'))
     count(grade=(np.int64(1), np.int64(1)))
-    count(grade=(1, None))
     count(grade=('1', 1))
     count(grade=(1, '1'))
     count(grade=(1.0, 1))
@@ -767,13 +766,16 @@
     count(grade=(1, 1), _group={})
 得到 ValueError: Unit 的查询：grade 的值不能是 None
     get(grade=None)
-    range(grade=(None, None))
-    count(grade=(None, None))
-    range(grade=(None, 1))
-    count(grade=(None, 1))
-    range(grade=(None, 1), limit=0)
 得到 ValueError: Unit 的 upsert：grade 的值不能是 None
     upsert(grade=None)
+得到 ValueError: Unit 的查询：grade 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
+    range(grade=(None, None))
+    count(grade=(None, None))
+    range(grade=(1, None))
+    range(grade=(None, 1))
+    count(grade=(1, None))
+    count(grade=(None, 1))
+    range(grade=(None, 1), limit=0)
 得到 ValueError: 整数索引的区间边界不能是 NaN
     get(grade=nan)
     get('grade', nan)
@@ -1111,7 +1113,6 @@
     range(id=('13.0', '13.0'))
     range(id=(b'13', b'13'))
     range(id=(np.int64(13), np.int64(13)))
-    range(id=(13, None))
     range(id=('13', 13))
     range(id=(13, '13'))
     range(id=(13.0, 13))
@@ -1148,7 +1149,6 @@
     count(id=('13.0', '13.0'))
     count(id=(b'13', b'13'))
     count(id=(np.int64(13), np.int64(13)))
-    count(id=(13, None))
     count(id=('13', 13))
     count(id=(13, '13'))
     count(id=(13.0, 13))
@@ -1195,15 +1195,16 @@
 得到 0
     ZLEXCOUNT Unit.id [1 .. 1]
     count(id=(True, True))
-得到 TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+得到 ValueError: Unit 的查询：id 的值不能是 None
     get(id=None)
-    get_by_id(None)
 得到 ValueError: Unit 的 upsert：id 的值不能是 None
     upsert(id=None)
-得到 ValueError: Unit 的查询：id 的值不能是 None
+得到 ValueError: Unit 的查询：id 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
     range(id=(None, None))
     count(id=(None, None))
+    range(id=(13, None))
     range(id=(None, 13))
+    count(id=(13, None))
     count(id=(None, 13))
     range(id=(None, 13), limit=0)
 得到 {'_version': 0, 'code': b'', 'grade': 0, 'id': 0, 'key': 0, 'kind': '', 'name': '', 'note': 0, 'owner': 0, 'rank': 0.0, 'score': 0.0, 'slot': 0, 'zone': 0}
@@ -1434,7 +1435,6 @@
     range(key=('115.0', '115.0'))
     range(key=(b'115', b'115'))
     range(key=(np.int64(115), np.int64(115)))
-    range(key=(115, None))
     range(key=('115', 115))
     range(key=(115, '115'))
     range(key=(115.0, 115))
@@ -1471,7 +1471,6 @@
     count(key=('115.0', '115.0'))
     count(key=(b'115', b'115'))
     count(key=(np.int64(115), np.int64(115)))
-    count(key=(115, None))
     count(key=('115', 115))
     count(key=(115, '115'))
     count(key=(115.0, 115))
@@ -1515,13 +1514,16 @@
     count(key=(True, True))
 得到 ValueError: Unit 的查询：key 的值不能是 None
     get(key=None)
-    range(key=(None, None))
-    count(key=(None, None))
-    range(key=(None, 115))
-    count(key=(None, 115))
-    range(key=(None, 115), limit=0)
 得到 ValueError: Unit 的 upsert：key 的值不能是 None
     upsert(key=None)
+得到 ValueError: Unit 的查询：key 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
+    range(key=(None, None))
+    count(key=(None, None))
+    range(key=(115, None))
+    range(key=(None, 115))
+    count(key=(115, None))
+    count(key=(None, 115))
+    range(key=(None, 115), limit=0)
 得到 ValueError: upsert 的锚定值放不进 Unit.key 列：np.float32(0.1)。新行存进去就不是它了，之后拿这个值查不到这一行
     upsert(key=np.float32(0.1))
 得到 ValueError: upsert 的锚定值放不进 Unit.key 列：1180591620717411303424。新行存进去就不是它了，之后拿这个值查不到这一行
@@ -1677,7 +1679,6 @@
     HGETALL Unit 13
     range(name=('17', '17'))
     range(name=(np.str_('17'), np.str_('17')))
-    range(name=('17', None))
     range(name=(np.str_('17'), '17'))
     range(name=('17', np.str_('17')))
     range(name=('17', '[17'))
@@ -1693,7 +1694,6 @@
     ZLEXCOUNT Unit.name ['17' .. '17']
     count(name=('17', '17'))
     count(name=(np.str_('17'), np.str_('17')))
-    count(name=('17', None))
     count(name=(np.str_('17'), '17'))
     count(name=('17', np.str_('17')))
     count(name=('17', '[17'))
@@ -1729,13 +1729,16 @@
     count(name=(17, 17))
 得到 ValueError: Unit 的查询：name 的值不能是 None
     get(name=None)
-    range(name=(None, None))
-    count(name=(None, None))
-    range(name=(None, '17'))
-    count(name=(None, '17'))
-    range(name=(None, '17'), limit=0)
 得到 ValueError: Unit 的 upsert：name 的值不能是 None
     upsert(name=None)
+得到 ValueError: Unit 的查询：name 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
+    range(name=(None, None))
+    count(name=(None, None))
+    range(name=('17', None))
+    range(name=(None, '17'))
+    count(name=('17', None))
+    count(name=(None, '17'))
+    range(name=(None, '17'), limit=0)
 得到 ValueError: Unit 的查询条件 ['name', 'note'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
     upsert(name='17', note=1)
     get(name='17', note=1)
@@ -1847,7 +1850,6 @@
     range(owner=('-1.0', '-1.0'))
     range(owner=(b'-1', b'-1'))
     range(owner=(np.int64(-1), np.int64(-1)))
-    range(owner=(-1, None))
     range(owner=('-1', -1))
     range(owner=(-1, '-1'))
     range(owner=(-1.0, -1))
@@ -1884,7 +1886,6 @@
     count(owner=('-1.0', '-1.0'))
     count(owner=(b'-1', b'-1'))
     count(owner=(np.int64(-1), np.int64(-1)))
-    count(owner=(-1, None))
     count(owner=('-1', -1))
     count(owner=(-1, '-1'))
     count(owner=(-1.0, -1))
@@ -1925,13 +1926,16 @@
     count(owner=(True, True))
 得到 ValueError: Unit 的查询：owner 的值不能是 None
     get(owner=None)
-    range(owner=(None, None))
-    count(owner=(None, None))
-    range(owner=(None, -1))
-    count(owner=(None, -1))
-    range(owner=(None, -1), limit=0)
 得到 ValueError: Unit 的 upsert：owner 的值不能是 None
     upsert(owner=None)
+得到 ValueError: Unit 的查询：owner 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
+    range(owner=(None, None))
+    count(owner=(None, None))
+    range(owner=(-1, None))
+    range(owner=(None, -1))
+    count(owner=(-1, None))
+    count(owner=(None, -1))
+    range(owner=(None, -1), limit=0)
 得到 ValueError: Unit 的查询条件 ['note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
     upsert(owner=-1, note=1)
     get(owner=-1, note=1)
@@ -2113,7 +2117,6 @@
     range(rank=(np.float64(2.5), np.float64(2.5)), kind='', zone=2)
     range(rank=(' 2.5', ' 2.5'), kind='', zone=2)
     range(rank=(b'2.5', b'2.5'), kind='', zone=2)
-    range(rank=(2.5, None), kind='', zone=2)
     range(rank=('2.5', 2.5), kind='', zone=2)
     range(rank=(2.5, '2.5'), kind='', zone=2)
     range(rank=(np.float64(2.5), 2.5), kind='', zone=2)
@@ -2144,7 +2147,6 @@
     count(rank=(np.float64(2.5), np.float64(2.5)), kind='', zone=2)
     count(rank=(' 2.5', ' 2.5'), kind='', zone=2)
     count(rank=(b'2.5', b'2.5'), kind='', zone=2)
-    count(rank=(2.5, None), kind='', zone=2)
     count(rank=('2.5', 2.5), kind='', zone=2)
     count(rank=(2.5, '2.5'), kind='', zone=2)
     count(rank=(np.float64(2.5), 2.5), kind='', zone=2)
@@ -2182,12 +2184,15 @@
     count(rank=(True, True), kind='', zone=2)
 得到 ValueError: Unit 的查询：rank 的值不能是 None
     get(rank=None, kind='', zone=2)
+    get(rank=None)
+得到 ValueError: Unit 的查询：rank 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
     range(rank=(None, None), kind='', zone=2)
     count(rank=(None, None), kind='', zone=2)
+    range(rank=(2.5, None), kind='', zone=2)
     range(rank=(None, 2.5), kind='', zone=2)
+    count(rank=(2.5, None), kind='', zone=2)
     count(rank=(None, 2.5), kind='', zone=2)
     range(rank=(None, 2.5), kind='', zone=2, limit=0)
-    get(rank=None)
 得到 None
     ZRANGE Unit.rank['', 2] [0.10000000149011612 .. 0.10000000149011612] limit 1
     get(rank=np.float32(0.1), kind='', zone=2)
@@ -2548,7 +2553,6 @@
     range(score=(np.float64(-2.5), np.float64(-2.5)))
     range(score=(' -2.5', ' -2.5'))
     range(score=(b'-2.5', b'-2.5'))
-    range(score=(-2.5, None))
     range(score=('-2.5', -2.5))
     range(score=(-2.5, '-2.5'))
     range(score=(np.float64(-2.5), -2.5))
@@ -2573,7 +2577,6 @@
     count(score=(np.float64(-2.5), np.float64(-2.5)))
     count(score=(' -2.5', ' -2.5'))
     count(score=(b'-2.5', b'-2.5'))
-    count(score=(-2.5, None))
     count(score=('-2.5', -2.5))
     count(score=(-2.5, '-2.5'))
     count(score=(np.float64(-2.5), -2.5))
@@ -2613,13 +2616,16 @@
     count(score=(True, True))
 得到 ValueError: Unit 的查询：score 的值不能是 None
     get(score=None)
-    range(score=(None, None))
-    count(score=(None, None))
-    range(score=(None, -2.5))
-    count(score=(None, -2.5))
-    range(score=(None, -2.5), limit=0)
 得到 ValueError: Unit 的 upsert：score 的值不能是 None
     upsert(score=None)
+得到 ValueError: Unit 的查询：score 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
+    range(score=(None, None))
+    count(score=(None, None))
+    range(score=(-2.5, None))
+    range(score=(None, -2.5))
+    count(score=(-2.5, None))
+    count(score=(None, -2.5))
+    range(score=(None, -2.5), limit=0)
 得到 None
     ZRANGE Unit.score [0.10000000149011612 .. 0.10000000149011612] limit 1
     get(score=np.float32(0.1))
@@ -2911,7 +2917,6 @@
     range(slot=('9.0', '9.0'), zone=2)
     range(slot=(b'9', b'9'), zone=2)
     range(slot=(np.int64(9), np.int64(9)), zone=2)
-    range(slot=(9, None), zone=2)
     range(slot=('9', 9), zone=2)
     range(slot=(9, '9'), zone=2)
     range(slot=(9.0, 9), zone=2)
@@ -2953,7 +2958,6 @@
     count(slot=('9.0', '9.0'), zone=2)
     count(slot=(b'9', b'9'), zone=2)
     count(slot=(np.int64(9), np.int64(9)), zone=2)
-    count(slot=(9, None), zone=2)
     count(slot=('9', 9), zone=2)
     count(slot=(9, '9'), zone=2)
     count(slot=(9.0, 9), zone=2)
@@ -2995,14 +2999,17 @@
     count(slot=(True, True), zone=2)
 得到 ValueError: Unit 的查询：slot 的值不能是 None
     get(slot=None, zone=2)
-    range(slot=(None, None), zone=2)
-    count(slot=(None, None), zone=2)
-    range(slot=(None, 9), zone=2)
-    count(slot=(None, 9), zone=2)
-    range(slot=(None, 9), zone=2, limit=0)
     get(slot=None)
 得到 ValueError: Unit 的 upsert：slot 的值不能是 None
     upsert(slot=None, zone=2)
+得到 ValueError: Unit 的查询：slot 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
+    range(slot=(None, None), zone=2)
+    count(slot=(None, None), zone=2)
+    range(slot=(9, None), zone=2)
+    range(slot=(None, 9), zone=2)
+    count(slot=(9, None), zone=2)
+    count(slot=(None, 9), zone=2)
+    range(slot=(None, 9), zone=2, limit=0)
 得到 ValueError: upsert 的锚定值放不进 Unit.slot 列：np.float32(0.1)。新行存进去就不是它了，之后拿这个值查不到这一行
     upsert(slot=np.float32(0.1), zone=2)
 得到 ValueError: upsert 的锚定值放不进 Unit.slot 列：1180591620717411303424。新行存进去就不是它了，之后拿这个值查不到这一行
@@ -3232,6 +3239,8 @@
     get_by_id(13, 1)
 得到 TypeError: get_by_id() got an unexpected keyword argument 'id'
     get_by_id(id=13)
+得到 TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+    get_by_id(None)
 
 ======== Entry ========
 行 9：{'_version': 2147483647, 'id': 9, 'note': 2, 'owner': 0, 'seq': 0, 'uid': -10}
@@ -3305,7 +3314,6 @@
     range(seq=('0.0', '0.0'), owner=0)
     range(seq=(b'0', b'0'), owner=0)
     range(seq=(np.int64(0), np.int64(0)), owner=0)
-    range(seq=(0, None), owner=0)
     range(seq=('0', 0), owner=0)
     range(seq=(0, '0'), owner=0)
     range(seq=(0.0, 0), owner=0)
@@ -3348,7 +3356,6 @@
     count(seq=('0.0', '0.0'), owner=0)
     count(seq=(b'0', b'0'), owner=0)
     count(seq=(np.int64(0), np.int64(0)), owner=0)
-    count(seq=(0, None), owner=0)
     count(seq=('0', 0), owner=0)
     count(seq=(0, '0'), owner=0)
     count(seq=(0.0, 0), owner=0)
@@ -3412,16 +3419,19 @@
     count(seq=(True, True), owner=0)
 得到 ValueError: Entry 的查询：seq 的值不能是 None
     get(seq=None, owner=0)
-    range(seq=(None, None), owner=0)
-    count(seq=(None, None), owner=0)
-    range(seq=(None, 0), owner=0)
-    count(seq=(None, 0), owner=0)
-    range(seq=(None, 0), owner=0, limit=0)
     get(seq=None)
 得到 ValueError: Entry 的 get：位置参数写法要同时给出 index_name 和 query_value，否则都不给、改用 字段=值 的 kwargs 写法
     get('seq', None, owner=0)
     get('seq')
     get(None, 0)
+得到 ValueError: Entry 的查询：seq 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
+    range(seq=(None, None), owner=0)
+    count(seq=(None, None), owner=0)
+    range(seq=(0, None), owner=0)
+    range(seq=(None, 0), owner=0)
+    count(seq=(0, None), owner=0)
+    count(seq=(None, 0), owner=0)
+    range(seq=(None, 0), owner=0, limit=0)
 得到 ValueError: 整数索引的区间边界不能是 NaN
     get(seq=nan, owner=0)
     get('seq', nan, owner=0)
@@ -3765,7 +3775,6 @@
     range(a=('2.0', '2.0'), b=9)
     range(a=(b'2', b'2'), b=9)
     range(a=(np.int64(2), np.int64(2)), b=9)
-    range(a=(2, None), b=9)
     range(a=('2', 2), b=9)
     range(a=(2, '2'), b=9)
     range(a=(2.0, 2), b=9)
@@ -3807,7 +3816,6 @@
     count(a=('2.0', '2.0'), b=9)
     count(a=(b'2', b'2'), b=9)
     count(a=(np.int64(2), np.int64(2)), b=9)
-    count(a=(2, None), b=9)
     count(a=('2', 2), b=9)
     count(a=(2, '2'), b=9)
     count(a=(2.0, 2), b=9)
@@ -3884,13 +3892,14 @@
     get('b', None, a=2)
     get('b')
     get(None, 9)
-得到 ValueError: Pair 的查询：a 的值不能是 None
+得到 ValueError: Pair 的查询：a 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
     range(a=(None, None), b=9)
     count(a=(None, None), b=9)
+    range(a=(2, None), b=9)
     range(a=(None, 2), b=9)
+    count(a=(2, None), b=9)
     count(a=(None, 2), b=9)
     range(a=(None, 2), b=9, limit=0)
-    get(a=None)
 得到 ValueError: 整数索引的区间边界不能是 NaN
     get('a', nan, b=9)
     range(a=(nan, nan), b=9)
@@ -4216,6 +4225,8 @@
     get(a=2, note=1)
 得到 ValueError: Pair 的查询条件 ['a', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
     get(a=2, owner=1, note=1)
+得到 ValueError: Pair 的查询：a 的值不能是 None
+    get(a=None)
 得到 ValueError: Pair.b 的分组值 9.5 不合法：不是整数
     range(a=(2, 2), b=9.5)
 得到 []
@@ -4280,7 +4291,6 @@
     range(b=('9.0', '9.0'), a=2)
     range(b=(b'9', b'9'), a=2)
     range(b=(np.int64(9), np.int64(9)), a=2)
-    range(b=(9, None), a=2)
     range(b=('9', 9), a=2)
     range(b=(9, '9'), a=2)
     range(b=(9.0, 9), a=2)
@@ -4322,7 +4332,6 @@
     count(b=('9.0', '9.0'), a=2)
     count(b=(b'9', b'9'), a=2)
     count(b=(np.int64(9), np.int64(9)), a=2)
-    count(b=(9, None), a=2)
     count(b=('9', 9), a=2)
     count(b=(9, '9'), a=2)
     count(b=(9.0, 9), a=2)
@@ -4356,13 +4365,14 @@
 得到 0
     ZLEXCOUNT Pair.b[2] [1 .. 1]
     count(b=(True, True), a=2)
-得到 ValueError: Pair 的查询：b 的值不能是 None
+得到 ValueError: Pair 的查询：b 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
     range(b=(None, None), a=2)
     count(b=(None, None), a=2)
+    range(b=(9, None), a=2)
     range(b=(None, 9), a=2)
+    count(b=(9, None), a=2)
     count(b=(None, 9), a=2)
     range(b=(None, 9), a=2, limit=0)
-    get(b=None)
 得到 ValueError: 区间的下界大于上界：下界=9.5，上界=9（desc=True 时也按 (下界, 上界) 传）
     range(b=(9.5, 9), a=2)
     count(b=(9.5, 9), a=2)
@@ -4493,6 +4503,8 @@
     get(b=9, note=1)
 得到 ValueError: Pair 的查询条件 ['b', 'note', 'owner'] 对不上任何索引：要么只给一个有索引的字段，要么正好给出复合索引的本字段和全部分组列
     get(b=9, owner=1, note=1)
+得到 ValueError: Pair 的查询：b 的值不能是 None
+    get(b=None)
 得到 ValueError: Pair.a 的分组值 2.5 不合法：不是整数
     range(b=(9, 9), a=2.5)
 得到 []
@@ -4569,7 +4581,6 @@
     range(heat=(np.float64(-2.25), np.float64(-2.25)))
     range(heat=(' -2.25', ' -2.25'))
     range(heat=(b'-2.25', b'-2.25'))
-    range(heat=(-2.25, None))
     range(heat=('-2.25', -2.25))
     range(heat=(-2.25, '-2.25'))
     range(heat=(np.float64(-2.25), -2.25))
@@ -4594,7 +4605,6 @@
     count(heat=(np.float64(-2.25), np.float64(-2.25)))
     count(heat=(' -2.25', ' -2.25'))
     count(heat=(b'-2.25', b'-2.25'))
-    count(heat=(-2.25, None))
     count(heat=('-2.25', -2.25))
     count(heat=(-2.25, '-2.25'))
     count(heat=(np.float64(-2.25), -2.25))
@@ -4634,17 +4644,20 @@
     count(heat=(True, True))
 得到 ValueError: Rare 的查询：heat 的值不能是 None
     get(heat=None)
-    range(heat=(None, None))
-    count(heat=(None, None))
-    range(heat=(None, -2.25))
-    count(heat=(None, -2.25))
-    range(heat=(None, -2.25), limit=0)
 得到 ValueError: Rare 的 get：位置参数写法要同时给出 index_name 和 query_value，否则都不给、改用 字段=值 的 kwargs 写法
     get('heat', None)
     get('heat')
     get(None, -2.25)
 得到 ValueError: Rare 的 upsert：heat 的值不能是 None
     upsert(heat=None)
+得到 ValueError: Rare 的查询：heat 的上下界都不能是 None。数值字段不限下界、上界时写 -inf、inf；只查一个值，两端写成一样的
+    range(heat=(None, None))
+    count(heat=(None, None))
+    range(heat=(-2.25, None))
+    range(heat=(None, -2.25))
+    count(heat=(-2.25, None))
+    count(heat=(None, -2.25))
+    range(heat=(None, -2.25), limit=0)
 得到 None
     ZRANGE Rare.heat [0.0999755859375 .. 0.0999755859375] limit 1
     get(heat=np.float32(0.1))

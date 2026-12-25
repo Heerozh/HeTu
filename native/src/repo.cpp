@@ -1266,6 +1266,7 @@ bool parse_range(RepoObject* repo, Args args, Py_ssize_t nargs, PyObject* kwname
             field = kw.names[z(i)];
             left = PyTuple_GET_ITEM(bounds, 0);
             right = PyTuple_GET_ITEM(bounds, 1);
+            if (right == Py_None) return false;  // 位置参数写法里没给上界才是只查下界那一个值
         }
     }
     const int index = field && PyUnicode_Check(field) ? schema.find_index(field) : -1;

@@ -694,6 +694,8 @@ def _read_span(
             raise BadCall("分不清查的是哪个索引")
         (index,) = names
         left, right = kwargs[index]
+        if right is None:
+            raise BadCall("没说上界")
         kwargs = {name: kwargs[name] for name in kwargs if name != index}
     if not index or left is None or (kwargs and group is not None):
         raise BadCall("两种写法混在一起了，或者漏了")

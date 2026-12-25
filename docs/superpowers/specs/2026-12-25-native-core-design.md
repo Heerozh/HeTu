@@ -32,7 +32,7 @@ System、asyncio、WebSocket、订阅、命令行都留在 Python，worker 仍�
 - 字段类型写成 Python 对象（枚举、`list`）的，定义组件时就报错（§5.1）；
 - 查的值放不进列里（整数列查 1.5、超过列宽的字符串、超出 int64 的 id）：没有行会等于它，直接是读空，不登记读空记录。`upsert` 锚定这样的值要新
   建行时报 `ValueError`：存进去就不是它了，下次照样查不到、又去插入；
-- 查 `None` 一律报 `ValueError`。原来浮点列会当成查 NaN。
+- 查 `None` 一律报 `ValueError`。原来浮点列会当成查 NaN；区间的上界写 `None`（`level=(3, None)`）会当成只查 3，写的人多半是想要 3 以上。
 
 另外修了三处原来就有的错，是用朴素模型（§6）随机比对时找到的，用例在 `tests/test_backend_same_id.py`：
 

@@ -338,14 +338,17 @@ async def test_get_nan_written_by_this_transaction(refs, mod_auto_backend):
         assert await repo.count(score=(math.nan, math.nan)) == 2
 
 
-@pytest.mark.parametrize("column", ["score", "level", "key"])
+@pytest.mark.parametrize("column", ["score", "level", "key", "id"])
 async def test_none_is_not_a_value(refs, mod_auto_backend, column):
-    """查 None 报错，不会在浮点列上当成查 NaN"""
+    """查 None 报错。不会在浮点列上当成查 NaN，也不会把"3 级以上"写成 (3, None) 的当成只查 3 级"""
     async with mod_auto_backend().session("pytest", 1) as session:
         repo = session.using(Card)
         with pytest.raises(ValueError, match=f"{column} 的值不能是 None"):
             await repo.get(**{column: None})
-        with pytest.raises(ValueError, match=f"{column} 的值不能是 None"):
-            await repo.range(**{column: (None, 5)})
-        with pytest.raises(ValueError, match=f"{column} 的值不能是 None"):
-            await repo.count(**{column: (None, 5)})
+        for bounds in ((None, 5), (5, None), (None, None), [5, None]):
+            for read in (repo.range, repo.count):
+                with pytest.raises(ValueError, match=f"{column} 的上下界都不能是 None"):
+                    await read(**{column: bounds})
+        # 位置参数写法里不给上界，就是只查一个值
+        assert len(await repo.range(column, 5, None)) == 0
+        assert await repo.count(column, 5) == 0

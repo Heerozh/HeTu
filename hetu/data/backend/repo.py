@@ -228,7 +228,8 @@ class SessionRepository(core.Repo):
             `ValueError`。
             不限下界或上界时传 `-inf` / `inf`（`float("inf")` 或 `np.inf`），比如
             `level=(10, np.inf)` 是 10 级及以上；读全表用 `id=(-np.inf, np.inf)` 并设
-            `limit=-1`。只有数值字段能这么写，字符串字段的边界只能是 str / bytes。
+            `limit=-1`。只有数值字段能这么写，字符串字段的边界只能是 str / bytes。边界写
+            `None` 报 `ValueError`。
             整数字段超出类型范围的边界（含 ±inf）钳到类型的极值：int8 字段上
             `(0, 1000)` 就是 `(0, 127)`，不会溢出或报错；小数边界向区间内取整，
             `(0.5, 10)` 就是 `(1, 10)`。
@@ -645,6 +646,14 @@ class SessionRepository(core.Repo):
                 )
             index_name = ranged[0]
             _left, _right = cast(tuple[IndexScalar, IndexScalar], kwargs[index_name])
+            if _left is None or _right is None:
+                # 上界是 None 的不拦的话，会当成只查下界那一个值
+                raise ValueError(
+                    _(
+                        "{comp_name} 的查询：{index_name} 的上下界都不能是 None。数值字段不限"
+                        "下界、上界时写 -inf、inf；只查一个值，两端写成一样的"
+                    ).format(comp_name=self.ref.comp_cls.name_, index_name=index_name)
+                )
             group_kwargs = {
                 name: value for name, value in kwargs.items() if name != index_name
             }
@@ -746,7 +755,7 @@ class SessionRepository(core.Repo):
                         ).format(comp_name=comp_name)
                     )
                 _group = kwargs
-        if index_name == "id":
+        if index_name == "id" and query_value is not None:  # None 由 _keys 报错
             resolve_group_(self.ref.comp_cls, "id", _group)
             return await self.get_by_id_slow_(query_value)
         # 查询值按字面比较：字符串开头的 ( / [ 不是区间标记（range 才是）。否则 "(cool)" 永远读空，插入时撞上已有的
