@@ -191,18 +191,15 @@ async def test_range_own_inserts_ordered_like_db(item_ref, mod_auto_backend, des
 
 
 async def test_range_unique_point_hits_db_row_without_db_read(
-    item_ref, mod_auto_backend
+    item_ref, watched_backend
 ):
     """unique 列点查：本事务从库里读过、这一列没改过的行就是结果，直接返回、不去数据库
     （同 get），提交时它的版本校验加 unique 保证这个值上仍只有它。本事务写成这个值的行
     （insert 的、改成这个值的）提交前可能又离开这个值，库里也可能本来就有同值的行，照样去
     数据库读。参数照样校验"""
-    from unittest.mock import patch
-
-    backend: Backend = mod_auto_backend()
+    backend, log = watched_backend
     comp = item_ref.comp_cls
     await _insert_rows(backend, comp, *_timed(comp, 1, 2, 3))
-    master = backend.master
 
     async with backend.session("pytest", 1) as session:
         session.only_master = True
@@ -218,21 +215,18 @@ async def test_range_unique_point_hits_db_row_without_db_read(
         await repo.update(touched)
         await repo.insert(_item(comp, time=11, name="11"))
 
-        with (
-            patch.object(master, "range_read_", wraps=master.range_read_) as m_read,
-            patch.object(master, "range", wraps=master.range) as m_range,
-        ):
-            assert list((await repo.range(name=("t3", "t3"))).time) == [3]
-            rows = await repo.range("name", "t3", desc=True, phantom_check=False)
-            assert list(rows.time) == [3]
-            assert list((await repo.range(time=(3, 3))).name) == ["t3"]
-            moved_id = int(moved.id)
-            assert list((await repo.range(id=(moved_id, moved_id))).name) == ["moved"]
-            assert m_read.call_count == 0 and m_range.call_count == 0
-            # 本事务写成这个值的行：去数据库读，合并进结果
-            for name, time in (("t4", 4), ("moved", 2)):
-                assert list((await repo.range(name=(name, name))).time) == [time]
-            assert m_read.call_count == 2
+        log.log.clear()
+        assert list((await repo.range(name=("t3", "t3"))).time) == [3]
+        rows = await repo.range("name", "t3", desc=True, phantom_check=False)
+        assert list(rows.time) == [3]
+        assert list((await repo.range(time=(3, 3))).name) == ["t3"]
+        moved_id = int(moved.id)
+        assert list((await repo.range(id=(moved_id, moved_id))).name) == ["moved"]
+        assert log.names() == []
+        # 本事务写成这个值的行：去数据库读，合并进结果
+        for name, time in (("t4", 4), ("moved", 2)):
+            assert list((await repo.range(name=(name, name))).time) == [time]
+        assert log.count("ZRANGE") == 2
         # 字符串列拿数字查照样报错，不因为本地有 name="11" 的行就放过
         with pytest.raises(ValueError, match="str"):
             await repo.range(name=(11, 11))
@@ -432,7 +426,9 @@ async def test_range_truncated_reread_after_phantom_is_race(item_ref, mod_auto_b
             await repo.insert(_timed(comp, 500)[0])
 
 
-async def test_range_merged_row_deleted_while_reading(item_ref, mod_auto_backend):
+async def test_range_merged_row_deleted_while_reading(
+    item_ref, mod_auto_backend, python_repo
+):
     """有本事务写入时照样核对读取一致性：读索引之后、取行之前被删的行不在结果里，写事务
     提交时判竞态（同没有写入时的 range）"""
     from unittest.mock import patch
@@ -583,21 +579,18 @@ async def test_range_limit_checked_the_same_on_every_path(
         session.discard()
 
 
-async def test_range_limit_zero_skips_db(item_ref, mod_auto_backend):
+async def test_range_limit_zero_skips_db(item_ref, watched_backend):
     """limit=0 一行都不要：不去数据库、不登记观察，直接返回空；参数照样校验"""
-    from unittest.mock import patch
-
-    backend: Backend = mod_auto_backend()
+    backend, log = watched_backend
     comp = item_ref.comp_cls
     await _insert_rows(backend, comp, *_timed(comp, 1, 2))
-    master = backend.master
 
     async with backend.session("pytest", 1) as session:
         session.only_master = True
         repo = session.using(comp)
-        with patch.object(master, "range_read_", wraps=master.range_read_) as m_read:
-            rows = await repo.range(time=(0, 10), limit=0)
-        assert len(rows) == 0 and m_read.call_count == 0
+        log.log.clear()
+        rows = await repo.range(time=(0, 10), limit=0)
+        assert len(rows) == 0 and log.names() == []
         assert not session.idmap.range_observations()
         with pytest.raises(ValueError, match="str"):
             await repo.range(name=(1, 1), limit=0)
@@ -657,13 +650,11 @@ async def test_range_merged_phantom_check_off_skips_range_check(
     assert len(await _master_range(backend, comp, owner=(7, 7))) == 1
 
 
-async def test_range_reads_extra_only_for_own_rows_in_range(item_ref, mod_auto_backend):
+async def test_range_reads_extra_only_for_own_rows_in_range(item_ref, watched_backend):
     """本事务删掉、改走的行，只有原值落在查询区间里的才在数据库结果里占位置。删改的行多了，
     多读也只多读这几行，不按整张表删改了多少行去读（删改的行少时全算上，见
     repo._COUNT_ALL_MOVED_UPTO）"""
-    from unittest.mock import patch
-
-    backend: Backend = mod_auto_backend()
+    backend, log = watched_backend
     comp = item_ref.comp_cls
     owners = {1: 1, 2: 1, 3: 1} | {t: 2 for t in range(100, 120)}  # time -> owner
     await _insert_rows(
@@ -671,7 +662,6 @@ async def test_range_reads_extra_only_for_own_rows_in_range(item_ref, mod_auto_b
         comp,
         *(_item(comp, owner=o, time=t, name=f"n{t}") for t, o in owners.items()),
     )
-    master = backend.master
 
     async with backend.session("pytest", 1) as session:
         session.only_master = True
@@ -684,19 +674,22 @@ async def test_range_reads_extra_only_for_own_rows_in_range(item_ref, mod_auto_b
         moved = rows[1]
         moved.owner = 9  # 原值在 owner=1 上
         await repo.update(moved)
-        with patch.object(master, "range_read_", wraps=master.range_read_) as m_read:
-            rows = await repo.range(owner=(1, 1), limit=1)
-            assert list(rows.time) == [3]
-            rows = await repo.range(owner=(1, 1), limit=1, desc=True)
-            assert list(rows.time) == [3]
+        log.log.clear()
+        rows = await repo.range(owner=(1, 1), limit=1)
+        assert list(rows.time) == [3]
+        rows = await repo.range(owner=(1, 1), limit=1, desc=True)
+        assert list(rows.time) == [3]
         # 1 行 + owner=1 上删掉、改走的 2 行；owner=2 上删掉的 20 行不在区间里
-        assert [call.args[4] for call in m_read.call_args_list] == [3, 3]
+        assert log.names() == ["ZRANGE", "ZRANGE"]
+        assert [int(command.args[-1]) for command in log.log] == [3, 3]
         session.discard()
 
 
-async def test_range_keys_each_own_row_once(item_ref, mod_auto_backend):
+async def test_range_keys_each_own_row_once(item_ref, mod_auto_backend, python_repo):
     """事务里反复 range、写入：本事务的每一行在每个索引上只算一次排序键，不随 range 的次数
-    重算（"查不到就插"的循环原来是平方级）；只改了别的列的行不用算"""
+    重算（"查不到就插"的循环原来是平方级）；只改了别的列的行不用算。
+
+    数的是 Python 版调了几次 index_sort_keys_，内核版自己编码，不经过它"""
     from unittest.mock import patch
 
     backend: Backend = mod_auto_backend()

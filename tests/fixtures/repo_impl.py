@@ -5,6 +5,8 @@ repo 有两种实现：纯 Python 的 `SessionRepository`，和 C++ 内核的。
 
 import importlib.util
 
+import pytest
+
 from hetu.data.backend import Session, SessionRepository
 from hetu.data.backend.idmap import IdentityMap
 from hetu.native import core
@@ -45,3 +47,22 @@ def python_url(url: str) -> str:
     对 redis-py 没有影响
     """
     return url + "?health_check_interval=0"
+
+
+def use_python_repo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    从现在起 `Session.using()` 给的都是 Python 版的 repo。
+
+    给要拦截 repo 内部步骤的用例用：换掉客户端的读方法（`get`、`range_read_`、`get_many_array_`……）来模拟副本
+    落后、断线，或者在两次读之间插进别的写入。内核版的 repo 在 C++ 里读库，不经过这些方法，拦了也白拦。事务本身在
+    这些时机上对不对，test_native_repo_races.py 从网络上拦，两种实现都测
+    """
+    monkeypatch.setattr(
+        Session, "using", lambda self, comp_cls: SessionRepository(self, comp_cls)
+    )
+
+
+@pytest.fixture
+def python_repo(monkeypatch):
+    """整个用例都用 Python 版的 repo，原因见 `use_python_repo`"""
+    use_python_repo(monkeypatch)

@@ -398,52 +398,45 @@ async def test_unique_explicit_id_pk_conflict(item_ref, mod_auto_backend):
             await repo.insert(r)
 
 
-async def test_get_negative_cache(item_ref, mod_auto_backend):
+async def test_get_negative_cache(item_ref, watched_backend):
     """get 读空后登记 absent，同一事务内再 get 同一值不再打远程；本地新 insert 的行优先；
     非 unique 索引不登记；upsert 内部的二次 get 因此省一次往返"""
-    from unittest.mock import patch
-
-    backend: Backend = mod_auto_backend()
+    backend, log = watched_backend
     comp = item_ref.comp_cls
-    master = backend.master
 
     async with backend.session("pytest", 1) as session:
         session.only_master = True
         repo = session.using(comp)
-        with (
-            patch.object(master, "range_read_", wraps=master.range_read_) as m_range,
-            patch.object(master, "get", wraps=master.get) as m_get,
-        ):
-            # unique 列读空：第一次打远程，第二次命中 negative cache
-            assert await repo.get(name="nope") is None
-            assert m_range.call_count == 1
-            assert await repo.get(name="nope") is None
-            assert m_range.call_count == 1
-            # 主键同理
-            assert await repo.get(id=424242) is None
-            assert m_get.call_count == 1
-            assert await repo.get(id=424242) is None
-            assert m_get.call_count == 1
-            # 非 unique 索引读空不登记，每次都查
-            assert await repo.get(owner=777) is None
-            assert await repo.get(owner=777) is None
-            assert m_range.call_count == 3
+        # unique 列读空：第一次打远程，第二次命中 negative cache
+        assert await repo.get(name="nope") is None
+        assert log.count("ZRANGE") == 1
+        assert await repo.get(name="nope") is None
+        assert log.count("ZRANGE") == 1
+        # 主键同理
+        assert await repo.get(id=424242) is None
+        assert log.count("HGETALL") == 1
+        assert await repo.get(id=424242) is None
+        assert log.count("HGETALL") == 1
+        # 非 unique 索引读空不登记，每次都查
+        assert await repo.get(owner=777) is None
+        assert await repo.get(owner=777) is None
+        assert log.count("ZRANGE") == 3
 
-            # 本事务内 insert 曾观察不存在的值后，get 能读到（本地缓存先于 negative cache）
-            row = comp.new_row(id_=424242)
-            row.name, row.time = "nope", 1
-            await repo.insert(row)
-            got = await repo.get(name="nope")
-            assert got is not None and got.id == 424242
-            got = await repo.get(id=424242)
-            assert got is not None and got.name == "nope"
-            assert m_range.call_count == 3 and m_get.call_count == 1
+        # 本事务内 insert 曾观察不存在的值后，get 能读到（本地缓存先于 negative cache）
+        row = comp.new_row(id_=424242)
+        row.name, row.time = "nope", 1
+        await repo.insert(row)
+        got = await repo.get(name="nope")
+        assert got is not None and got.id == 424242
+        got = await repo.get(id=424242)
+        assert got is not None and got.name == "nope"
+        assert log.count("ZRANGE") == 3 and log.count("HGETALL") == 1
 
-            # SystemLock 式：get 读空 + upsert 同一锚定值，只打一次远程
-            assert await repo.get(name="lock1") is None
-            async with repo.upsert(name="lock1") as lock:
-                lock.time = 2
-            assert m_range.call_count == 4
+        # SystemLock 式：get 读空 + upsert 同一锚定值，只打一次远程
+        assert await repo.get(name="lock1") is None
+        async with repo.upsert(name="lock1") as lock:
+            lock.time = 2
+        assert log.count("ZRANGE") == 4
 
     # 提交后的数据正确
     async with backend.session("pytest", 1) as session:
@@ -453,38 +446,34 @@ async def test_get_negative_cache(item_ref, mod_auto_backend):
         assert (await repo.get(id=424242)) is not None
 
 
-async def test_get_by_id_negative_cache(item_ref, mod_auto_backend):
+async def test_get_by_id_negative_cache(item_ref, watched_backend):
     """get_by_id 读空同 get(id=)：登记 absent，同一事务内再按 id 读不再打远程，get_by_id 和
     get(id=) 两种写法共用这条记录；本事务 insert 这个 id 之后能读到"""
-    from unittest.mock import patch
-
-    backend: Backend = mod_auto_backend()
+    backend, log = watched_backend
     comp = item_ref.comp_cls
-    master = backend.master
 
     async with backend.session("pytest", 1) as session:
         session.only_master = True
         repo = session.using(comp)
-        with patch.object(master, "get", wraps=master.get) as m_get:
-            assert await repo.get_by_id(434343) is None
-            assert m_get.call_count == 1
-            assert await repo.get_by_id(434343) is None
-            assert m_get.call_count == 1
-            # get_by_id 读空 → get(id=) 不再读库，反过来也一样
-            assert await repo.get(id=434343) is None
-            assert m_get.call_count == 1
-            assert await repo.get(id=434344) is None
-            assert m_get.call_count == 2
-            assert await repo.get_by_id(434344) is None
-            assert m_get.call_count == 2
+        assert await repo.get_by_id(434343) is None
+        assert log.count("HGETALL") == 1
+        assert await repo.get_by_id(434343) is None
+        assert log.count("HGETALL") == 1
+        # get_by_id 读空 → get(id=) 不再读库，反过来也一样
+        assert await repo.get(id=434343) is None
+        assert log.count("HGETALL") == 1
+        assert await repo.get(id=434344) is None
+        assert log.count("HGETALL") == 2
+        assert await repo.get_by_id(434344) is None
+        assert log.count("HGETALL") == 2
 
-            # 本事务 insert 曾观察不存在的 id 后能读到（本地缓存先于读空记录）
-            row = comp.new_row(id_=434343)
-            row.name, row.time = "by_id", 1
-            await repo.insert(row)
-            got = await repo.get_by_id(434343)
-            assert got is not None and got.name == "by_id"
-            assert m_get.call_count == 2
+        # 本事务 insert 曾观察不存在的 id 后能读到（本地缓存先于读空记录）
+        row = comp.new_row(id_=434343)
+        row.name, row.time = "by_id", 1
+        await repo.insert(row)
+        got = await repo.get_by_id(434343)
+        assert got is not None and got.name == "by_id"
+        assert log.count("HGETALL") == 2
 
 
 async def test_get_by_id_coerces_id_to_int(item_ref, mod_auto_backend):
@@ -849,14 +838,11 @@ async def test_unique_absent_from_point_read_then_get_is_checked(
             await repo.insert(_new_item(comp, -(base + 4), f"u{base + 4}", base + 4))
 
 
-async def test_unique_absent_check_registered_once(item_ref, mod_auto_backend):
+async def test_unique_absent_check_registered_once(item_ref, watched_backend):
     """get 靠读空记录返回 None 时补登记的观察只有一条，也不多读库：连续 get；range
     (phantom_check=False) 读空之后 get 两次；range(phantom_check=True) 读空之后 get"""
-    from unittest.mock import patch
-
-    backend: Backend = mod_auto_backend()
+    backend, log = watched_backend
     comp = item_ref.comp_cls
-    master = backend.master
     async with backend.session("pytest", 1) as s:
         s.only_master = True
         repo = s.using(comp)
@@ -864,31 +850,30 @@ async def test_unique_absent_check_registered_once(item_ref, mod_auto_backend):
         def observations() -> int:
             return len(s.idmap.range_observations().get(repo.ref, []))
 
-        with patch.object(master, "range_read_", wraps=master.range_read_) as m_range:
-            for _ in range(3):
-                assert await repo.get(name="u161") is None
-            assert (observations(), m_range.call_count) == (1, 1)
+        for _ in range(3):
+            assert await repo.get(name="u161") is None
+        assert (observations(), log.count("ZRANGE")) == (1, 1)
 
-            rows = await repo.range(name=("u162", "u162"), phantom_check=False)
-            assert len(rows) == 0
-            assert (observations(), m_range.call_count) == (1, 2)  # 关了：不登记
-            for _ in range(2):
-                assert await repo.get(name="u162") is None
-            assert (observations(), m_range.call_count) == (2, 2)  # 补登记一条，不读库
+        rows = await repo.range(name=("u162", "u162"), phantom_check=False)
+        assert len(rows) == 0
+        assert (observations(), log.count("ZRANGE")) == (1, 2)  # 关了：不登记
+        for _ in range(2):
+            assert await repo.get(name="u162") is None
+        assert (observations(), log.count("ZRANGE")) == (2, 2)  # 补登记一条，不读库
 
-            assert len(await repo.range(name=("u163", "u163"))) == 0
-            assert await repo.get(name="u163") is None
-            assert (observations(), m_range.call_count) == (3, 3)
+        assert len(await repo.range(name=("u163", "u163"))) == 0
+        assert await repo.get(name="u163") is None
+        assert (observations(), log.count("ZRANGE")) == (3, 3)
 
-            assert await repo.count(name=("u164", "u164"), phantom_check=False) == 0
-            for _ in range(2):
-                assert await repo.get(name="u164") is None
-            assert (observations(), m_range.call_count) == (4, 3)  # 同 range，不读库
+        assert await repo.count(name=("u164", "u164"), phantom_check=False) == 0
+        for _ in range(2):
+            assert await repo.get(name="u164") is None
+        assert (observations(), log.count("ZRANGE")) == (4, 3)  # 同 range，不读库
 
-            # 没带观察的读空记录（非 id 列登记时都带着，不该有）：get 不信它，照常读库
-            s.idmap.mark_absent(repo.ref, "name", "u165")
-            assert await repo.get(name="u165") is None
-            assert (observations(), m_range.call_count) == (5, 4)
+        # 没带观察的读空记录（非 id 列登记时都带着，不该有）：get 不信它，照常读库
+        s.idmap.mark_absent(repo.ref, "name", "u165")
+        assert await repo.get(name="u165") is None
+        assert (observations(), log.count("ZRANGE")) == (5, 4)
 
 
 async def test_id_absent_read_check_in_payload(item_ref, mod_auto_backend):
@@ -1174,44 +1159,36 @@ async def test_cache_hit_row_is_a_copy(
     assert final._version == first._version + 1
 
 
-async def test_range_batches_row_reads(filled_item_ref, mod_auto_backend):
-    """range 拿到 id 列表后，缓存未命中的行一次 get_many_array_ 批量读回（不逐行 get）；
+async def test_range_batches_row_reads(filled_item_ref, watched_backend):
+    """range 拿到 id 列表后，缓存未命中的行一次往返批量读回（不逐行 get）；
     命中缓存的行不再读、本事务修改可见、已删除的行排除；结果顺序与索引一致"""
-    from unittest.mock import patch
-
-    backend: Backend = mod_auto_backend()
+    backend, log = watched_backend
     comp = filled_item_ref.comp_cls
-    master = backend.master
-    fetch = "get_many_array_"
 
     async with backend.session("pytest", 1) as session:
         session.only_master = True
         repo = session.using(comp)
-        with (
-            patch.object(master, fetch, wraps=getattr(master, fetch)) as m_many,
-            patch.object(master, "get", wraps=master.get) as m_get,
-        ):
-            # 25 行全部未命中：1 次批量读、0 次 get
-            rows = await repo.range(owner=(10, 10), limit=100)
-            assert rows.shape[0] == 25
-            assert m_many.call_count == 1 and m_get.call_count == 0
-            assert len(m_many.call_args.args[1]) == 25
-            assert list(rows.time) == sorted(rows.time)  # 与索引顺序一致
+        # 25 行全部未命中：1 次批量读
+        rows = await repo.range(owner=(10, 10), limit=100)
+        assert rows.shape[0] == 25
+        assert log.trips("HGETALL") == 1
+        assert log.count("HGETALL") == 25
+        assert list(rows.time) == sorted(rows.time)  # 与索引顺序一致
 
-            # 全部命中缓存：不再读远程
-            rows = await repo.range(owner=(10, 10), limit=100)
-            assert rows.shape[0] == 25
-            assert m_many.call_count == 1
+        # 全部命中缓存：不再读远程
+        rows = await repo.range(owner=(10, 10), limit=100)
+        assert rows.shape[0] == 25
+        assert log.trips("HGETALL") == 1
 
-            # 本事务的修改在结果里可见；删除的行被排除
-            first = rows[0]
-            first.level = 99
-            await repo.update(first)
-            repo.delete(int(rows[1].id))
-            rows = await repo.range(owner=(10, 10), limit=100)
-            assert rows.shape[0] == 24
-            assert rows[rows.id == first.id].level[0] == 99
-            assert m_many.call_count == 1
+        # 本事务的修改在结果里可见；删除的行被排除
+        first = rows[0]
+        first.level = 99
+        await repo.update(first)
+        repo.delete(int(rows[1].id))
+        rows = await repo.range(owner=(10, 10), limit=100)
+        assert rows.shape[0] == 24
+        assert rows[rows.id == first.id].level[0] == 99
+        assert log.trips("HGETALL") == 1
 
     # 部分命中：只批量读未命中的那些（上面删掉的是 time=111，这里避开）
     async with backend.session("pytest", 1) as session:
@@ -1219,13 +1196,13 @@ async def test_range_batches_row_reads(filled_item_ref, mod_auto_backend):
         repo = session.using(comp)
         cached = await repo.range(time=(113, 115), limit=10)
         assert cached.shape[0] == 3
-        with patch.object(master, fetch, wraps=getattr(master, fetch)) as m_many:
-            rows = await repo.range(time=(113, 122), limit=10)
-            assert rows.shape[0] == 10
-            assert m_many.call_count == 1
-            assert len(m_many.call_args.args[1]) == 7
-            # 缓存里的行和读回的行按索引顺序拼在一起
-            assert list(rows.time) == list(range(113, 123))
+        log.log.clear()
+        rows = await repo.range(time=(113, 122), limit=10)
+        assert rows.shape[0] == 10
+        assert log.trips("HGETALL") == 1
+        assert log.count("HGETALL") == 7
+        # 缓存里的行和读回的行按索引顺序拼在一起
+        assert list(rows.time) == list(range(113, 123))
 
 
 async def test_range_interval(filled_item_ref, mod_auto_backend):

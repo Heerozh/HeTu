@@ -1530,7 +1530,7 @@ async def test_consumers_share_cursor_exactly_once(new_component_env, mod_auto_b
 
 
 async def test_consumer_recovers_row_missed_by_fetch(
-    new_component_env, mod_auto_backend, monkeypatch
+    new_component_env, mod_auto_backend, monkeypatch, python_repo
 ):
     """
     取行落到进度不同的副本（这里模拟成取行时读不到中间那一行）：phantom_check=False 时 range 静默
@@ -1580,7 +1580,7 @@ async def test_consumer_skips_permanent_gap(new_component_env, mod_auto_backend)
 
 
 async def test_consumer_gap_confirm_on_lagging_replica_races(
-    new_component_env, mod_auto_backend, monkeypatch
+    new_component_env, mod_auto_backend, monkeypatch, python_repo
 ):
     """
     缺号确认这一步本身也可能落到落后的副本、读空，而 master 上其实有这一行：提交时的 CNT 对不上，
@@ -1628,7 +1628,7 @@ async def test_consumer_gap_confirm_on_lagging_replica_races(
 
 
 async def test_consumer_large_gap_is_one_read(
-    new_component_env, mod_auto_backend, monkeypatch
+    new_component_env, mod_auto_backend, watched_backend
 ):
     """
     头部裁掉一大段之后，新消费方（游标为 0）确认这一整段缺口只读一次：每段缺口一次闭区间读、提交时
@@ -1642,24 +1642,13 @@ async def test_consumer_large_gap_is_one_read(
     create_ref(done, backend)
     await _insert(backend, log, *(_log(log, 7) for _ in range(203)))
     await _delete_seqs(backend, log, 7, range(1, 201))  # 裁掉头部 1..200
-    calls = []
-
-    def count(client):
-        read = client.range_read_
-
-        async def counted(ref, *args, **kwargs):
-            if ref.comp_cls is log:
-                calls.append(args[:2])
-            return await read(ref, *args, **kwargs)
-
-        monkeypatch.setattr(client, "range_read_", counted)
-
-    for client in {id(c): c for c in (backend.master, backend.servant)}.values():
-        count(client)
+    watched, commands = watched_backend
     assert (
-        await _consume_once(backend, log, cursor_comp, done, owner=7, limit=10) == 203
+        await _consume_once(watched, log, cursor_comp, done, owner=7, limit=10) == 203
     )
-    assert len(calls) == 2  # 往后读一次、确认 1..200 这段缺口一次
+    index_reads = [c.args[1] for c in commands.log if c.name == "ZRANGE"]
+    # 往后读一次、确认 1..200 这段缺口一次
+    assert len([key for key in index_reads if b":Log:" in key]) == 2
     assert await _done_seqs(backend, done) == [201, 202, 203]
 
 

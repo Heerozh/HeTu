@@ -606,7 +606,7 @@ async def test_range_read_only_unaffected(item_ref, mod_auto_backend):
 def _intrude_before_row_fetch(backend: Backend, intrude):
     """包住 master.get_many_array_：range 拿到 id 列表之后、取行之前，先跑一次
     intrude(repo) 并提交。用来构造"ZRANGE 与取行之间有行被改"（调用方的 session 要
-    only_master）"""
+    only_master，用例要带 python_repo）"""
     master = backend.master
     orig_fetch = master.get_many_array_
     fired = False
@@ -624,7 +624,9 @@ def _intrude_before_row_fetch(backend: Backend, intrude):
 
 
 @pytest.mark.parametrize("write", [True, False])
-async def test_range_row_deleted_while_reading(item_ref, mod_auto_backend, write):
+async def test_range_row_deleted_while_reading(
+    item_ref, mod_auto_backend, write, python_repo
+):
     """索引读到、取行时已被删的行：读到的不是任何一刻的区间，写事务判竞态；只读事务照旧"""
     backend: Backend = mod_auto_backend()
     comp = item_ref.comp_cls
@@ -654,7 +656,7 @@ async def test_range_row_deleted_while_reading(item_ref, mod_auto_backend, write
         await read(False)
 
 
-async def test_range_row_swapped_while_reading(item_ref, mod_auto_backend):
+async def test_range_row_swapped_while_reading(item_ref, mod_auto_backend, python_repo):
     """取行之前一行被改出区间、同时另一行插进来（行数不变）：写事务也要判竞态"""
     backend: Backend = mod_auto_backend()
     comp = item_ref.comp_cls
@@ -679,7 +681,9 @@ async def test_range_row_swapped_while_reading(item_ref, mod_auto_backend):
             await repo.insert(_item(comp, owner=9, time=4, name="d"))
 
 
-async def test_range_reads_ids_and_rows_on_same_node(item_ref, mod_auto_backend):
+async def test_range_reads_ids_and_rows_on_same_node(
+    item_ref, mod_auto_backend, python_repo
+):
     """range 查 id 与取行要落在同一个节点：两次各自随机选节点的话，节点间复制进度不同，
     取行时读不到或读到旧版本，会被读取一致性核对误判成竞态"""
     import itertools
@@ -1033,7 +1037,7 @@ async def test_nonunique_get_hit_ignores_rows_sorting_before(
 
 
 async def test_nonunique_get_hit_moved_while_reading_is_race(
-    item_ref, mod_auto_backend
+    item_ref, mod_auto_backend, python_repo
 ):
     """get 命中仍要核对读取一致性：取行前命中的行被改走（读回的行已不满足查询），写事务判竞态"""
     backend: Backend = mod_auto_backend()
@@ -1144,7 +1148,7 @@ def _readers(a):
 
 def _patch_row_fetch(backend: Backend, wrapper):
     """把 master 的两种取行（按 id 的 get、range 的 get_many_array_）都包一层：
-    wrapper(orig, *args, **kwargs)。调用方的 session 要 only_master"""
+    wrapper(orig, *args, **kwargs)。调用方的 session 要 only_master，用例要带 python_repo"""
     master = backend.master
     orig_get, orig_many = master.get, master.get_many_array_
 
@@ -1200,7 +1204,9 @@ def _before_first_row_fetch(backend: Backend, meddle):
         ("range", "get_nonunique"),
     ],
 )
-async def test_gather_reads_same_row(item_ref, mod_auto_backend, first, second):
+async def test_gather_reads_same_row(
+    item_ref, mod_auto_backend, first, second, python_repo
+):
     """两个读并发读同一行：不报 "already exists in cache"，拿到同一份；缓存里这一行只有一份，
     提交时只校验一次"""
     backend: Backend = mod_auto_backend()
@@ -1227,7 +1233,7 @@ async def test_gather_reads_same_row(item_ref, mod_auto_backend, first, second):
 )
 @pytest.mark.parametrize("action", ["update", "delete"])
 async def test_read_returns_row_changed_in_txn_during_fetch(
-    item_ref, mod_auto_backend, reader, action
+    item_ref, mod_auto_backend, reader, action, python_repo
 ):
     """读库期间，同一事务的别的协程把这一行读进来并改了（非查询列）/ 删了：读回来以缓存为准，
     返回改后的值、None、不在结果里，同顺序执行时命中缓存"""
@@ -1263,7 +1269,7 @@ async def test_read_returns_row_changed_in_txn_during_fetch(
 
 @pytest.mark.parametrize("reader", ["get_by_id", "range"])
 async def test_read_keeps_cached_version_if_row_changed_between_reads(
-    item_ref, mod_auto_backend, reader
+    item_ref, mod_auto_backend, reader, python_repo
 ):
     """先到的读放进缓存的是旧版本，后到的读回的是别的事务改过的新版本：以缓存为准（版本号分不出
     新旧，读回的也可能来自更落后的副本），提交时缓存那份的 VER 判竞态"""
@@ -1297,7 +1303,7 @@ async def test_read_keeps_cached_version_if_row_changed_between_reads(
 
 
 async def test_id_read_returns_none_if_marked_absent_during_fetch(
-    item_ref, mod_auto_backend
+    item_ref, mod_auto_backend, python_repo
 ):
     """按 id 读，读库期间同一事务的别的协程读空登记了这个 id、随后它被别的事务插入：读回来以
     读空记录为准，返回 None，读回的行不进缓存，同顺序执行时命中读空记录"""
@@ -1322,7 +1328,9 @@ async def test_id_read_returns_none_if_marked_absent_during_fetch(
 
 
 @pytest.mark.parametrize("desc", [False, True])
-async def test_range_orders_cached_and_fetched_rows(item_ref, mod_auto_backend, desc):
+async def test_range_orders_cached_and_fetched_rows(
+    item_ref, mod_auto_backend, desc, python_repo
+):
     """range 读库期间，同一事务的别的协程只把中间那一行读进了缓存：重新查缓存后，缓存里的和
     读回的按索引顺序排好，值和库里一样，缓存里每行只有一份"""
     backend: Backend = mod_auto_backend()
@@ -1348,7 +1356,9 @@ async def test_range_orders_cached_and_fetched_rows(item_ref, mod_auto_backend, 
         assert set(s1.idmap.get_clean_rows()[repo.ref]) == {int(r.id) for r in expected}
 
 
-async def test_range_skips_own_insert_deleted_during_fetch(item_ref, mod_auto_backend):
+async def test_range_skips_own_insert_deleted_during_fetch(
+    item_ref, mod_auto_backend, python_repo
+):
     """本事务 insert 的行 p 在区间里；range 读库期间，同一事务的别的协程把要读回的 x 读进了
     缓存（触发重新查缓存）、又删了 p：重新查缓存后 p 成了"缓存里没有"，但它没去读库，结果里
     不该有它（同先删再读），不能按读回的行去填它的位置"""

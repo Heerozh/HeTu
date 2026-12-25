@@ -1156,7 +1156,7 @@ async def test_run_due_calls_leaves_calls_not_yet_due(
 
 
 async def test_pop_upcoming_call_error_before_row_read(
-    monkeypatch, test_app, tbl_mgr, new_ctx
+    monkeypatch, test_app, tbl_mgr, new_ctx, python_repo
 ):
     """读行时就出错（如后端断线）：原样抛出；还没读到是哪条，不挂调用信息"""
     from hetu.system.future import FutureCalls, pop_upcoming_call

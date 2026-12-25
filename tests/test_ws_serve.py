@@ -986,6 +986,7 @@ async def test_anonymous_connection_touches_no_backend(mod_runtime):
 
     backend = mod_runtime.default_backend
     names = ("get", "get_many", "range", "commit", "direct_set", "is_synced")
+    names += ("read_pool_",)  # C++ 内核版的 repo 读库只经过它
     with ExitStack() as stack:
         mocks = [
             stack.enter_context(patch.object(client, name, wraps=getattr(client, name)))

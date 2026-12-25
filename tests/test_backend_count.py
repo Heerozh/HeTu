@@ -132,12 +132,12 @@ async def _same_as_range(repo: SessionRepository, *queries: dict) -> None:
 # ---------------------------------------------------------------- 区间写法
 
 
-async def test_count_bounds(filled_item_ref, mod_auto_backend):
+async def test_count_bounds(filled_item_ref, watched_backend):
     """
     区间写法同 range：闭区间、( 开区间、±inf、点查、字符串前缀、整数越界钳位、np 标量，kwargs
     与位置参数两种写法；空区间返回 0、不访问数据库
     """
-    backend: Backend = mod_auto_backend()
+    backend, log = watched_backend
     comp = filled_item_ref.comp_cls
     # 25 行：time 110..134、name Itm10..Itm34、owner 都是 10、model 0.0..2.4、used 都是 0
     async with backend.session("pytest", 1) as session:
@@ -161,10 +161,10 @@ async def test_count_bounds(filled_item_ref, mod_auto_backend):
         assert await repo.count("time", 115, 120) == 6
         await _same_as_range(repo, {"model": (0.5, 1.0)}, {"model": ("(0.5", np.inf)})
         # 空区间：两端开区间同值、整数区间里没有整数
-        client_cls = type(backend.master)
-        with patch.object(client_cls, "zlexcount_", side_effect=AssertionError):
-            assert await repo.count(time=("(120", "(120")) == 0
-            assert await repo.count(time=("(120", "(121")) == 0
+        log.log.clear()
+        assert await repo.count(time=("(120", "(120")) == 0
+        assert await repo.count(time=("(120", "(121")) == 0
+        assert log.names() == []
 
 
 async def test_count_argument_errors_match_range(item_ref, rank_ref, mod_auto_backend):
@@ -509,7 +509,9 @@ async def test_count_never_below_zero(item_ref, mod_auto_backend):
             assert await repo.count(owner=(7, 7)) == 0
 
 
-async def test_count_lagging_replica_caught_at_commit(item_ref, mod_auto_backend):
+async def test_count_lagging_replica_caught_at_commit(
+    item_ref, mod_auto_backend, python_repo
+):
     """
     副本滞后：本事务从 master 读到区间里的一行并删掉，count 读到的副本却还没有最新插入的一行，
     少数了一行。结果少算 1（不是负数，不会被钳），提交时 CNT 对不上，判竞态

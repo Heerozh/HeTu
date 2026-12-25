@@ -9,6 +9,7 @@ import logging
 import sys
 
 import pytest
+from fixtures.repo_impl import use_python_repo
 
 import hetu
 from hetu.common.snowflake_id import SnowflakeID
@@ -161,6 +162,7 @@ async def test_poke_gives_up_on_conflicts_with_a_warning(
         with monkeypatch.context() as m:
             m.setattr(poke_module, "POKE_ATTEMPTS", 2)
             if where == "body":
+                use_python_repo(m)  # 内核版的 upsert 不经过 UpsertContext
                 m.setattr(UpsertContext, "__aenter__", always_race)
             else:
                 m.setattr(Session, "commit", always_race)
