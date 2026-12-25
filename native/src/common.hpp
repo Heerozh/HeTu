@@ -144,6 +144,7 @@ Ref import_attr(const char* module, const char* name);
 
 // 各文件的初始化：往模块里加类型、函数。定义在各自的 .cpp 里，module.cpp 依次调用
 void init_schema(PyObject* module);
+void init_query(PyObject* module);
 void init_net(PyObject* module);
 void init_session(PyObject* module);
 void init_repo(PyObject* module);

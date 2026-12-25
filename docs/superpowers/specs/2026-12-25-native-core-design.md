@@ -20,8 +20,8 @@ System、asyncio、WebSocket、订阅、命令行都留在 Python，worker 仍�
 1. **Python 版是标准答案**。C++ 版的行为以它为准，包括报什么异常、按什么顺序写。对不上就是 C++ 版的 bug；觉得 Python 版不对的，记下来，不
    顺手改。
 2. **内核是可选的**。没编译、被关掉、连接方式不支持（§6.5）时走纯 Python，行为一样，只是慢。SQLite 后端一直走 Python。
-3. **热路径 C++，冷路径 Python**。常见写法全程在 C++ 里跑完；少见的参数写法、报错文案交给现有的 Python 代码处理，不在 C++ 里重写一遍。
-   两边操作的是同一份事务缓存，所以随时可以切过去。
+3. **热路径 C++，冷路径 Python**。常见写法全程在 C++ 里跑完；碰到少见的写法、会报错的参数，C++ 在动手之前就「拒收」，整个调用交给原来的
+   Python 方法。它跑在同一份事务缓存、同一套收发上（L1～L3 已经换掉了），所以结果、报错天然和原来一样，C++ 里不用再写一遍。
 4. **能分层验证**。每一层都是现有某个 Python 接口的直接替换（§3），换上之后跑现有的测试就能验收，不用等全部做完。
 5. **不改 Redis 上做的事**。命令的种类、条数、发给哪个节点都和现在一样（AGENTS.md：master 的 CPU 是瓶颈）。
 6. **结果未知的提交不重发**。提交脚本整条发出去之后断线、超时，抛出去；没发完就断了的肯定没执行，可以换条连接再发。
@@ -45,7 +45,8 @@ L1～L3 换完，大头已经省下来了；L4 再把它们在 C++ 里串起来�
 | 文件 | 内容 | 负责 |
 |---|---|---|
 | `native/src/common.hpp`、`module.cpp`、`hetu/native.py`、`setup.py` | 公共设施、加载 | 主会话 |
-| `native/src/schema.hpp`、`schema.cpp`、`records.cpp`、`codec.*`，`hetu/data/rows.py` | L0 | 主会话 |
+| `native/src/schema.hpp`、`schema.cpp`、`records.cpp`、`codec.cpp`，`hetu/data/rows.py` | L0 | 主会话 |
+| `native/src/query.*` | L4 用的查询条件规范化 | 主会话 |
 | `native/src/aio.*`、`net.*`，`hetu/data/backend/redis/native.py`，`redis/client.py` 里的接线 | L3 | 收发 |
 | `native/src/session.*`、`commit.*` | L1、L2 | 事务缓存 |
 | `native/src/repo.*`，`hetu/data/backend/native_repo.py`，`session.py` 里的接线 | L4 | repo |
@@ -149,8 +150,10 @@ protected:
 `core.Repo` 是基类，`hetu.data.backend.native_repo.NativeRepository(core.Repo, SessionRepository)` 是实际用的类，`isinstance(repo,
 SessionRepository)` 仍成立，没搬的方法继承现成的。
 
-- 热路径收：一个关键字、有索引的字段、标量值；`range` 的 `字段=(下界, 上界)`，加 `limit` / `desc` / `phantom_check`；复合索引给全分组列的。
-- 其余写法（位置参数、`_group`、不合法的参数）交给 Python：由现有代码规范化、报错，再调 C++ 的同一个核心。
+- 热路径收：一个关键字、有索引的字段、类型对得上的标量值；`range` 的 `字段=(下界, 上界)`，加 `limit` / `desc` / `phantom_check`；复合索引给全
+  分组列的。值怎么换算成索引区间在 `query.hpp`，它也负责判断收不收。
+- 其余写法（位置参数、`_group`、要转换类型的值、不合法的参数）拒收，整个调用交给 `SessionRepository` 的原方法。拒收要在动手之前：还没碰缓存、
+  没发命令。
 - 一次 `range` 从查索引、合并本事务的改动、取行到登记观察，只叫醒 Task 一次。
 - 选节点的规则照 `Backend.master_or_servant`；`only_master`、`master_weight` 照旧。查索引和取行用同一个节点。
 
@@ -183,7 +186,7 @@ SessionRepository)` 仍成立，没搬的方法继承现成的。
 ## 10. 进度
 
 - [x] 骨架：可选扩展的构建、加载、开关
-- [ ] L0 行与编码
+- [x] L0 行与编码；查询条件规范化
 - [ ] L3 收发
 - [ ] L1、L2 事务缓存、提交组装
 - [ ] L4 repo 热路径

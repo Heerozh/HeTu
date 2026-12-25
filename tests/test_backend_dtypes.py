@@ -364,6 +364,7 @@ def test_redis_rows_decode_roundtrip(new_component_env):
     原行逐字节一致。单行解码（row_decode_ 的 STRUCT）是它的特例，0 行得到空 recarray"""
     from hetu.data.backend.idmap import _row_to_db
     from hetu.data.backend.redis import RedisBackendClient
+    from hetu.data.rows import RowArray
 
     for comp, rows in _tricky_rows().items():
         raw = [
@@ -374,7 +375,7 @@ def test_redis_rows_decode_roundtrip(new_component_env):
             for row in rows
         ]
         decoded = RedisBackendClient.rows_decode_(comp, raw)
-        assert type(decoded) is np.recarray and decoded.dtype == comp.dtypes
+        assert type(decoded) is RowArray and decoded.dtype == comp.dtypes
         assert decoded.tobytes() == rows.tobytes()
         single = RedisBackendClient.row_decode_(comp, raw[1], RowFormat.STRUCT)
         assert single.tobytes() == rows[1].tobytes()

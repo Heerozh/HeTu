@@ -39,6 +39,7 @@ int exec_module(PyObject* m) {
     return guarded_int([&] {
         check(PyModule_AddIntConstant(m, "API_VERSION", kApiVersion));
         init_schema(m);
+        init_query(m);
         init_net(m);
         init_session(m);
         init_repo(m);

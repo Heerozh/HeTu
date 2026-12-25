@@ -3,6 +3,7 @@ C++ 内核的行对象与编码：和 Python 实现逐项比对（差分测试�
 """
 
 import copy
+import itertools
 import math
 import pickle
 import random
@@ -128,7 +129,7 @@ def test_text_matches_python():
     rng = random.Random(1)
     schema = schema_of(NativeKinds)
     rows = [_random_row(rng) for _ in range(3000)]
-    for row, other in zip(rows, rows[1:], strict=False):
+    for row, other in itertools.pairwise(rows):
         assert schema.row_to_db(row) == _row_to_db(row, NativeKinds.bytes_fields_)
         # 混一些没变的字段进去
         new = row.copy()
