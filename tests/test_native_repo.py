@@ -78,10 +78,20 @@ class Entry(BaseComponent):
 
 @define_component(namespace="pytest", force=True)
 class Pair(BaseComponent):
-    """两个复合索引用的列一样：给出 a 和 b 分不清是查哪个，upsert 也一样"""
+    """两个复合索引用的列一样：给出 a 和 b 分不清是查哪个，upsert 也一样。b 的值会超出 int64"""
 
     a: np.int32 = property_field(0, groupby="b", unique=True)
-    b: np.int32 = property_field(0, groupby="a", unique=True)
+    b: np.uint64 = property_field(0, groupby="a", unique=True)
+    note: np.int32 = property_field(0)
+
+
+@define_component(namespace="pytest", force=True)
+class Rare(BaseComponent):
+    """有一列是少见的类型，内核不自己转换"""
+
+    owner: np.int32 = property_field(0, index=True)
+    heat: np.float16 = property_field(0, index=True)
+    uid: np.int64 = property_field(0, unique=True)
     note: np.int32 = property_field(0)
 
 
@@ -94,6 +104,7 @@ UNIQUE: dict[Comp, tuple[str, ...]] = {
     Unit: ("key", "name", "slot"),
     Entry: ("uid",),
     Pair: ("a", "b"),
+    Rare: ("uid",),
 }
 IDS = (*range(1, 21), 0, -3, 2**63 - 1, -(2**63))
 # 不唯一的列取值范围故意很小，好让不同的操作经常撞上同一个值；唯一的列要比行数多得多，不然插什么都冲突
@@ -108,7 +119,8 @@ POOL: dict[str, tuple] = {
     "seq": (0, 1, 2, 3, 4),
     "note": (0, 1, 2),
     "a": (0, 1, 2),
-    "b": tuple(range(24)),
+    "b": (*range(24), 2**63 - 1, 2**63, 2**64 - 1),
+    "heat": (0.0, 1.5, -2.25, math.nan),
     "key": tuple(range(120)),
     "uid": tuple(range(-60, 60)),
     "slot": tuple(range(24)),
@@ -546,7 +558,7 @@ def _odd_values(value: Any) -> list[Any]:
     others = [str(value), float(value), value + 0.5, np.float64(value), True, None]
     others += [np.float32(0.1), 2**70, -(2**70), math.nan, math.inf, "x", ""]
     others += [f" {value}", f"{value}.0", str(value).encode()]
-    return others + ([np.int64(value)] * 3 if isinstance(value, int) else [])
+    return others + ([np.array(value)[()]] * 3 if isinstance(value, int) else [])
 
 
 def _every_question(comp: Comp, row: Values) -> Iterator[Op]:
@@ -693,7 +705,7 @@ class Script:
         self.ordered = True
         self.queue.clear()
         self.gone.clear()
-        (self.main,) = rng.choices(list(UNIQUE), (65, 28, 7))
+        (self.main,) = rng.choices(list(UNIQUE), (62, 26, 7, 5))
         for comp, rows in self.rows.items():
             self.cast[comp] = rng.sample(rows, min(len(rows), rng.randint(1, 4)))
         self.favorites = {
@@ -1472,7 +1484,7 @@ async def test_same_questions(comp, whose, start_fuzz):
     values = script.new_values(comp, clash=False)
     if comp is Unit:
         values["score"] = math.nan
-    group = {Unit: "zone", Entry: "owner", Pair: "a"}[comp]
+    group = {Unit: "zone", Pair: "a"}.get(comp, "owner")
     moves = {group: (moved[group] + 1) % 3, "note": 77}
     if comp is Unit:
         moves["owner"] = moved["owner"] + 1
