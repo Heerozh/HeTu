@@ -4,7 +4,7 @@
 
 import asyncio
 import socket
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable
 from types import TracebackType
 from typing import Any
 
@@ -92,7 +92,6 @@ class SessionCore:
     def get_clean_rows(self) -> _ReadVersions: ...
     def get_commit_rows(self) -> tuple[_DirtyRows, _ReadVersions]: ...
     def first_reference(self) -> TableReference | None: ...
-    def is_same_txn_group(self, ref: TableReference, /) -> bool: ...
 
     # 行
     def add_clean(
@@ -107,16 +106,6 @@ class SessionCore:
     def db_row(self, ref: TableReference, row_id: int, /) -> np.record | None:
         """读到时的原样，本事务 insert 的没有"""
     def row_state(self, ref: TableReference, row_id: int, /) -> RowState | None: ...
-    def is_deleted(self, ref: TableReference, row_id: int, /) -> bool: ...
-    def has_rows(self, ref: TableReference, /) -> bool: ...
-    def has_any(self, ref: TableReference, row_ids: Iterable[int], /) -> bool: ...
-    def lookup(
-        self, ref: TableReference, row_ids: Iterable[int], /
-    ) -> tuple[np.recarray | None, dict[int, int], list[int]]:
-        """(缓存里有的行, {id: 在里面的下标}, 缓存里没有的 id)"""
-    def match(
-        self, ref: TableReference, index_name: str, value: Any, group: Sequence = ..., /
-    ) -> np.recarray | None: ...
     def filter(self, ref: TableReference, /, **conditions: Any) -> np.recarray: ...
     def unique_conflict(
         self, ref: TableReference, row: np.record, old: np.record | None, /
@@ -153,7 +142,6 @@ class SessionCore:
     def range_observations_to_check(
         self,
     ) -> dict[TableReference, list[RangeObservation]]: ...
-    def inconsistent_range(self) -> tuple[str, str, int] | None: ...
 
 # ---------------- ctx.repo（repo.cpp） ----------------
 

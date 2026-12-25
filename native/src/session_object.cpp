@@ -327,12 +327,6 @@ Ref mark_deleted(SessionCore& core, PyObject* const* a) {
     return none();
 }
 
-Ref is_deleted(SessionCore& core, PyObject* const* a) {
-    const Table* t = core.find(a[0]);
-    const int e = find_row(t, a[1]);
-    return boolean(e >= 0 && t->entry(e).state == RowState::Delete);
-}
-
 Ref row_state(SessionCore& core, PyObject* const* a) {
     const Table* t = core.find(a[0]);
     const int e = find_row(t, a[1]);
@@ -344,37 +338,6 @@ Ref db_row(SessionCore& core, PyObject* const* a) {
     const int e = find_row(t, a[1]);
     const char* row = e < 0 ? nullptr : t->clean(e);
     return row ? t->schema.make_record(row) : none();
-}
-
-Ref has_rows(SessionCore& core, PyObject* const* a) {
-    const Table* t = core.find(a[0]);
-    return boolean(t && t->has_rows());
-}
-
-Ref has_any(SessionCore& core, PyObject* const* a) {
-    const Table* t = core.find(a[0]);
-    bool found = false;
-    each_item(a[1], [&](PyObject* id) { found = found || find_row(t, id) >= 0; });
-    return boolean(found);
-}
-
-Ref lookup(SessionCore& core, PyObject* const* a) {
-    const Table* t = core.find(a[0]);
-    std::vector<int> rows;
-    Ref index_of = new_dict(), misses = new_list();
-    each_item(a[1], [&](PyObject* id) {
-        const int e = find_row(t, id);
-        if (e < 0) {
-            append(misses, Ref::borrow(id));
-        } else if (t->entry(e).state != RowState::Delete) {
-            t->each_row_of(e, [&](int r) { rows.push_back(r); });
-        }
-    });
-    if (rows.empty()) return tuple(none(), index_of, misses);
-    std::ranges::sort(rows);  // 按缓存里的先后
-    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
-    for (std::size_t i = 0; i < rows.size(); i++) put(index_of, integer(t->entry(t->entry_of(rows[i])).id), integer(static_cast<std::int64_t>(i)));
-    return tuple(rows_object(*t, rows), index_of, misses);
 }
 
 // ---------------- 按值找行 ----------------
@@ -445,22 +408,6 @@ int find_field(const Table& t, PyObject* name) {
     const int field = t.schema.find_field(name);
     if (field < 0) raise(PyExc_ValueError, "no field of name %S", name);
     return field;
-}
-
-Ref match(SessionCore& core, PyObject* const* a) {
-    Table* t = core.find(a[0]);
-    if (!t || !t->has_rows()) return none();
-    std::vector<Condition> conditions = {{find_field(*t, a[1]), a[2]}};
-    Ref group;  // 下面借用它里面的值
-    if (a[3] && truth(a[3])) {
-        group = Ref::checked(PySequence_Tuple(a[3]));
-        const std::vector<int>& columns = t->schema.indexes[z(find_index(*t, a[1]))].groups;
-        // 多给的不管
-        const std::size_t n = std::min(columns.size(), static_cast<std::size_t>(PyTuple_GET_SIZE(group.get())));
-        for (std::size_t i = 0; i < n; i++) conditions.push_back({columns[i], PyTuple_GET_ITEM(group.get(), static_cast<Py_ssize_t>(i))});
-    }
-    const std::vector<int> rows = select(*t, conditions);
-    return rows.empty() ? none() : rows_object(*t, rows);
 }
 
 // filter(表, 字段=值, …)
@@ -567,15 +514,6 @@ Ref range_observations_to_check(SessionCore& core, PyObject* const*) {
     return out;
 }
 
-Ref inconsistent_range(SessionCore& core, PyObject* const*) {
-    for (const Table* t : core.observed()) {
-        for (const Observation& o : t->observations()) {
-            if (!o.missing.empty()) return tuple(to_str(t->schema.comp_name), t->schema.indexes[z(o.index)].name, integer(o.missing[0]));
-        }
-    }
-    return none();
-}
-
 // ---------------- 提交 ----------------
 
 // 整行、改动的字段转成文本，提交时写进库里的样子。给 Python 看的少见，借 core.Schema 的方法
@@ -620,22 +558,9 @@ Ref unique_conflict(SessionCore& core, PyObject* const* a) {
     return index < 0 ? none() : t.schema.indexes[z(index)].name;
 }
 
-// copy_observation(表, RangeObservation) -> 当成 C++ 里登记的，再造一个 RangeObservation 出来
-Ref copy_observation(SessionCore& core, PyObject* const* a) {
-    const Table& t = core.table(a[0]);
-    Observation seen = observation_from(t, a[1]);
-    seen.py.reset();
-    return observation_object(t, seen);
-}
-
 // ---------------- 其他 ----------------
 
 Ref first_reference(SessionCore& core, PyObject* const*) { return core.first() ? core.first()->ref : none(); }
-
-Ref is_same_txn_group(SessionCore& core, PyObject* const* a) {
-    if (!core.first()) return boolean(true);
-    return Ref::checked(PyObject_CallMethod(core.first()->ref.get(), "is_same_txn_group", "O", a[0]));
-}
 
 PyObject* is_dirty(PyObject* self, void*) { return PyBool_FromLong(core_of(self).dirty()); }
 
@@ -816,19 +741,13 @@ PyMethodDef method(const char* name) {
 
 PyMethodDef core_methods[] = {
     method<first_reference, 0>("first_reference"),
-    method<is_same_txn_group, 1>("is_same_txn_group"),
     method<add_clean, 2>("add_clean"),
     method<get, 2>("get"),
     method<add_insert, 2>("add_insert"),
     method<update, 2>("update"),
     method<mark_deleted, 2>("mark_deleted"),
-    method<is_deleted, 2>("is_deleted"),
     method<row_state, 2>("row_state"),
     method<db_row, 2>("db_row"),
-    method<has_rows, 1>("has_rows"),
-    method<has_any, 2>("has_any"),
-    method<lookup, 2>("lookup"),
-    method<match, 3, 4>("match"),
     {"filter", as_function(filter), METH_FASTCALL | METH_KEYWORDS, nullptr},
     {"local_index", as_function(local_index), METH_FASTCALL, nullptr},
     method<mark_absent, 3, 4>("mark_absent"),
@@ -840,13 +759,11 @@ PyMethodDef core_methods[] = {
     method<add_range_observation, 2>("add_range_observation"),
     method<range_observations, 0>("range_observations"),
     method<range_observations_to_check, 0>("range_observations_to_check"),
-    method<inconsistent_range, 0>("inconsistent_range"),
     method<get_commit_rows, 0>("get_commit_rows"),
     method<get_dirty_rows, 0>("get_dirty_rows"),
     method<get_clean_rows, 0>("get_clean_rows"),
     method<commit, 0>("build_commit"),
     method<unique_conflict, 3>("unique_conflict"),
-    method<copy_observation, 2>("copy_observation"),
     {nullptr, nullptr, 0, nullptr},
 };
 
