@@ -3,18 +3,13 @@ repo 有两种实现：纯 Python 的 `SessionRepository`，和 C++ 内核的。
 这里是要指定其中一种时用的。
 """
 
-import importlib.util
-
 import pytest
 
 from hetu.data.backend import Session, SessionRepository
 from hetu.data.backend.idmap import IdentityMap
 from hetu.native import core
 
-NATIVE = (
-    core is not None
-    and importlib.util.find_spec("hetu.data.backend.native_repo") is not None
-)
+NATIVE = core is not None
 """这个进程里 `Session.using()` 给的应该是内核版的 repo"""
 
 

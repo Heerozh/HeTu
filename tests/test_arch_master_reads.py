@@ -33,6 +33,7 @@ READ_METHODS = (
     "seq_head",
     "seq_head_many",
     "seq_read",
+    "read_pool_",  # C++ 内核里的 ctx.repo 读之前取连接池
 )
 # `xxx.master.get(`、`self._master.range(`、`backend.master.get_many(`……；后面跟 `,` 或 `)` 的
 # 也算：`Table` 的属性写成 `bind_first_arg_with_typehint(self.backend.master.get, self)`
@@ -125,17 +126,16 @@ def test_audit_plugin_wraps_every_backend_read_method(monkeypatch):
         cls = pending.pop()
         tree.append(cls)
         pending.extend(cls.__subclasses__())
-    saved = [
-        (cls, name, vars(cls).get(name)) for cls in tree for name in audit.READ_METHODS
-    ]
+    names = (*audit.READ_METHODS, audit.POOL_METHOD)
+    saved = [(cls, name, vars(cls).get(name)) for cls in tree for name in names]
 
     try:
         audit.pytest_configure(None)
         missed = [
             f"{cls.__name__}.{name}"
             for cls in (RedisBackendClient, SQLiteBackendClient)
-            for name in audit.READ_METHODS
-            if not getattr(getattr(cls, name), "_audited", False)
+            for name in names
+            if hasattr(cls, name) and not getattr(getattr(cls, name), "_audited", False)
         ]
     finally:
         for cls, name, orig in saved:
