@@ -1859,6 +1859,38 @@ async def test_values_taken_from_a_row_in_every_spelling(item_ref, mod_auto_back
                 pass
 
 
+@pytest.mark.parametrize("options", [{}, {"_group": None}], ids=["common", "rare"])
+@pytest.mark.parametrize("method", ["range", "count"])
+async def test_interval_holding_only_the_default_is_not_a_point(
+    item_ref, mod_auto_backend, method, options
+):
+    """
+    (0, 0.5) 里只有一个整数，又正好是列的默认值，仍然是区间，不是点查：读空不登记读空记录，之后插入这个值撞上别的事务是
+    UniqueViolation。常见的写法由 C++ 收，少见的（这里是带上 _group）经 Python 换算，判定要一样
+    """
+    async with mod_auto_backend().session("pytest", 1) as session:
+        read = getattr(session.using(item_ref.comp_cls), method)
+        for bounds, is_point in (((0, 0.5), False), ((0, 0), True)):
+            got = await read(time=bounds, phantom_check=False, **options)
+            assert (got if method == "count" else len(got)) == 0
+            assert session.idmap.observed_absent(item_ref, "time", 0) == is_point
+
+
+async def test_argument_errors_name_the_public_method(item_ref, mod_auto_backend):
+    """参数给多了、给重了，报错里是用户调的那个方法，不是背后接手的内部方法"""
+    async with mod_auto_backend().session("pytest", 1) as session:
+        repo = session.using(item_ref.comp_cls)
+        for method, args in (
+            ("get", ("time", 1, None, 5)),
+            ("range", ("time", 1, 2, 10, False, True, None, 8)),
+            ("count", ("time", 1, 2, 10)),
+        ):
+            with pytest.raises(TypeError, match=rf"SessionRepository\.{method}\(\) "):
+                await getattr(repo, method)(*args)
+            with pytest.raises(TypeError, match=rf"SessionRepository\.{method}\(\) "):
+                await getattr(repo, method)("time", 1, index_name="time")
+
+
 # ============ is_unique_conflicts：可选的提前 unique 检查 ============
 
 

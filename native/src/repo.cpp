@@ -1215,23 +1215,23 @@ PyObject* only_argument(const char* method, PyObject* name, Args args, Py_ssize_
     return args[0];
 }
 
-// *_at_ 的前四个参数：索引名、lo、hi、填好分组值和点查的值的一行，见 set_keys
+bool flag(PyObject* o) {
+    const int yes = PyObject_IsTrue(o);
+    check(yes);
+    return yes == 1;
+}
+
+// *_at_ 的前五个参数：索引名、lo、hi、填好分组值和点查的值的一行、是不是点查，见 set_keys
 Query query_of(const Schema& schema, Args args) {
     const int index = PyUnicode_Check(args[0]) ? schema.find_index(args[0]) : -1;
-    if (index < 0 || !PyBytes_Check(args[1]) || !PyBytes_Check(args[2])) raise(PyExc_TypeError, "expected (index_name, lo, hi, row)");
+    if (index < 0 || !PyBytes_Check(args[1]) || !PyBytes_Check(args[2])) raise(PyExc_TypeError, "expected (index_name, lo, hi, row, is_point)");
     Query q;
-    set_keys(schema, index, bytes_view(args[1]), bytes_view(args[2]), schema.record_data(args[3]), q);
+    set_keys(schema, index, bytes_view(args[1]), bytes_view(args[2]), schema.record_data(args[3]), flag(args[4]), q);
     return q;
 }
 
 void expect_arguments(const char* method, Py_ssize_t expected, Py_ssize_t nargs) {
     if (nargs != expected) raise(PyExc_TypeError, "%s() takes %zd arguments, got %zd", method, expected, nargs);
-}
-
-bool flag(PyObject* o) {
-    const int yes = PyObject_IsTrue(o);
-    check(yes);
-    return yes == 1;
 }
 
 // ============ core.Repo 的方法 ============
@@ -1332,45 +1332,45 @@ PyObject* repo_delete(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwn
 
 // ---- repo.py 换算好条件之后调的 ----
 
-// get_at_(索引名, lo, hi, 行)
+// get_at_(索引名, lo, hi, 行, 是不是点查)
 PyObject* repo_get_at(PyObject* self, Args args, Py_ssize_t nargs) noexcept {
     return guarded([&] {
-        expect_arguments("get_at_", 4, nargs);
+        expect_arguments("get_at_", 5, nargs);
         RepoObject* repo = repo_of(self);
         return make_awaitable(std::make_unique<GetByIndexOp>(repo, query_of(schema_of_repo(repo), args)), q_get);
     });
 }
 
-// range_at_(索引名, lo, hi, 行, limit, desc, phantom_check)
+// range_at_(索引名, lo, hi, 行, 是不是点查, limit, desc, phantom_check)
 PyObject* repo_range_at(PyObject* self, Args args, Py_ssize_t nargs) noexcept {
     return guarded([&] {
-        expect_arguments("range_at_", 7, nargs);
+        expect_arguments("range_at_", 8, nargs);
         RepoObject* repo = repo_of(self);
-        RangeArgs range{query_of(schema_of_repo(repo), args), 0, flag(args[5]), flag(args[6])};
-        if (!plain_int(args[4], range.limit) || range.limit == 0) raise(PyExc_ValueError, "the limit must be a non-zero int64");
+        RangeArgs range{query_of(schema_of_repo(repo), args), 0, flag(args[6]), flag(args[7])};
+        if (!plain_int(args[5], range.limit) || range.limit == 0) raise(PyExc_ValueError, "the limit must be a non-zero int64");
         return make_awaitable(std::make_unique<RangeOp>(repo, std::move(range)), q_range);
     });
 }
 
-// count_at_(索引名, lo, hi, 行, phantom_check)
+// count_at_(索引名, lo, hi, 行, 是不是点查, phantom_check)
 PyObject* repo_count_at(PyObject* self, Args args, Py_ssize_t nargs) noexcept {
     return guarded([&] {
-        expect_arguments("count_at_", 5, nargs);
+        expect_arguments("count_at_", 6, nargs);
         RepoObject* repo = repo_of(self);
         RangeArgs range;
         range.q = query_of(schema_of_repo(repo), args);
-        range.phantom_check = flag(args[4]);
+        range.phantom_check = flag(args[5]);
         return make_awaitable(std::make_unique<CountOp>(repo, std::move(range)), q_count);
     });
 }
 
-// upsert_at_(索引名, lo, hi, 行, 用户给的锚定值)
+// upsert_at_(索引名, lo, hi, 行, 是不是点查, 用户给的锚定值)
 PyObject* repo_upsert_at(PyObject* self, Args args, Py_ssize_t nargs) noexcept {
     return guarded([&] {
-        expect_arguments("upsert_at_", 5, nargs);
+        expect_arguments("upsert_at_", 6, nargs);
         Point point;
         point.q = query_of(schema_of_repo(repo_of(self)), args);
-        return new_upsert(self, std::move(point), args[4]);
+        return new_upsert(self, std::move(point), args[5]);
     });
 }
 

@@ -305,7 +305,7 @@ bool set_point(const Schema& schema, PyObject* value, Query& q) { return set_int
 
 bool set_range(const Schema& schema, PyObject* left, PyObject* right, Query& q) { return set_interval(schema, left, right, false, q); }
 
-void set_keys(const Schema& schema, int index, std::string_view lo, std::string_view hi, const char* row, Query& q) {
+void set_keys(const Schema& schema, int index, std::string_view lo, std::string_view hi, const char* row, bool point, Query& q) {
     using namespace std::string_view_literals;
     q.index = index;
     q.probe.assign(row, schema.row_size);
@@ -313,8 +313,9 @@ void set_keys(const Schema& schema, int index, std::string_view lo, std::string_
     q.hi = hi;
     q.empty = hi <= lo;
     q.key.clear();
-    schema.append_index_value(index, row, q.key);
-    q.point = lo == q.key + std::string("\x00"sv) && hi == q.key + std::string("\x00\xff"sv);
+    // 不能只看区间和 row 对不对得上：区间里只剩列的默认值时，没填值的 row 也对得上
+    if (point) schema.append_index_value(index, row, q.key);
+    q.point = point && lo == q.key + std::string("\x00"sv) && hi == q.key + std::string("\x00\xff"sv);
     if (!q.point) q.key.clear();
 }
 

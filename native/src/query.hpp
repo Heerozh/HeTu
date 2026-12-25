@@ -30,8 +30,8 @@ bool set_point(const Schema& schema, PyObject* value, Query& q);
 // 区间：字符串开头的 ( / [ 是开、闭区间标记，规则同 range_normalize_。right 为 nullptr 或 None 时等于 left
 bool set_range(const Schema& schema, PyObject* left, PyObject* right, Query& q);
 
-// 换算好的：lo、hi 是排序键的闭区间，row 里填好了分组值，点查的话还有要查的值。区间正好是 row 自己的那个值，才算点查：
-// 要查的值放不进列里的（被截断了），按区间读，读到的是空的
-void set_keys(const Schema& schema, int index, std::string_view lo, std::string_view hi, const char* row, Query& q);
+// 换算好的：lo、hi 是排序键的闭区间，row 里填好了分组值，point（点查）的话还有要查的值。要查的值放不进列里的（被截断了），
+// 区间和 row 的值对不上，不算点查：按区间读，读到的是空的
+void set_keys(const Schema& schema, int index, std::string_view lo, std::string_view hi, const char* row, bool point, Query& q);
 
 }  // namespace hetu

@@ -161,7 +161,13 @@ class Repo:
 
     # 条件已经由 SessionRepository._keys 换算好的
     def get_at_(
-        self, index_name: str, lo: bytes, hi: bytes, probe: np.record, /
+        self,
+        index_name: str,
+        lo: bytes,
+        hi: bytes,
+        probe: np.record,
+        is_point: bool,
+        /,
     ) -> Awaitable[np.record | None]: ...
     def range_at_(
         self,
@@ -169,6 +175,7 @@ class Repo:
         lo: bytes,
         hi: bytes,
         probe: np.record,
+        is_point: bool,
         limit: int,
         desc: bool,
         phantom_check: bool,
@@ -180,11 +187,19 @@ class Repo:
         lo: bytes,
         hi: bytes,
         probe: np.record,
+        is_point: bool,
         phantom_check: bool,
         /,
     ) -> Awaitable[int]: ...
     def upsert_at_(
-        self, index_name: str, lo: bytes, hi: bytes, probe: np.record, anchor: Any, /
+        self,
+        index_name: str,
+        lo: bytes,
+        hi: bytes,
+        probe: np.record,
+        is_point: bool,
+        anchor: Any,
+        /,
     ) -> Upsert: ...
 
 class Upsert:

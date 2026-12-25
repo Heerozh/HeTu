@@ -60,6 +60,13 @@ def in_core[F: Callable[..., Any]](stub: F) -> F:
     return cast(F, getattr(core.Repo, stub.__name__))
 
 
+def _slow_path[F: Callable[..., Any]](method: F) -> F:
+    """`*_slow_` 方法：参数给多了之类的报错里写用户调的那个方法，不写它自己的名字"""
+    public = method.__name__.removesuffix("_slow_")
+    method.__qualname__ = f"SessionRepository.{public}"
+    return method
+
+
 def _to_py(value: IndexScalar) -> PyScalar:
     """np 标量转成 python 原生值"""
     return value.item() if isinstance(value, np.generic) else value
@@ -664,10 +671,11 @@ class SessionRepository(core.Repo):
         left: PyScalar,
         right: PyScalar | None,
         group: Mapping[str, Any] | None,
-    ) -> tuple[str, bytes, bytes, np.record]:
+    ) -> tuple[str, bytes, bytes, np.record, bool]:
         """
         查询条件换算成内核收的样子：索引名、匹配的排序键闭区间、一行填好了分组值（和点查的值）的
-        数据，`core.Repo` 的 `*_at_` 方法要的就是它们。索引不存在，边界、分组值不合法抛 ValueError
+        数据、是不是点查，`core.Repo` 的 `*_at_` 方法要的就是它们。索引不存在，边界、分组值不合法抛
+        ValueError
         """
         comp_cls = self.ref.comp_cls
         if index_name not in comp_cls.indexes_:
@@ -696,8 +704,9 @@ class SessionRepository(core.Repo):
         )
         if point is not None:
             probe[index_name] = point
-        return index_name, lo, hi, probe
+        return index_name, lo, hi, probe, point is not None
 
+    @_slow_path
     async def get_by_id_slow_(self, row_id: Any) -> np.record | None:
         """内部方法：`get_by_id` 的少见写法"""
         row_id = int(row_id)
@@ -705,6 +714,7 @@ class SessionRepository(core.Repo):
             return None  # 存不下的 id，不会有这一行
         return await self.get_by_id(row_id)
 
+    @_slow_path
     async def get_slow_(
         self,
         index_name: str | None = None,
@@ -743,6 +753,7 @@ class SessionRepository(core.Repo):
         literal = literal_bound_(_to_py(query_value))
         return await self.get_at_(*self._keys(index_name, literal, None, _group))
 
+    @_slow_path
     async def range_slow_(
         self,
         index_name: str | None = None,
@@ -768,6 +779,7 @@ class SessionRepository(core.Repo):
             limit = -1  # 用很大的数表示不限
         return await self.range_at_(*keys, limit, desc, phantom_check)
 
+    @_slow_path
     async def count_slow_(
         self,
         index_name: str | None = None,
@@ -784,6 +796,7 @@ class SessionRepository(core.Repo):
         )
         return await self.count_at_(*keys, phantom_check)
 
+    @_slow_path
     def upsert_slow_(self, **kwargs: IndexScalar) -> core.Upsert:
         """内部方法：`upsert` 的少见写法"""
         comp_cls = self.ref.comp_cls
