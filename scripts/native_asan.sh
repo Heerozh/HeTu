@@ -101,8 +101,11 @@ EOF
 )
 
 # 测试用宿主机的 Docker 起 Redis，所以要把 Docker 的接口给进去。
-# TINI_KILL_PROCESS_GROUP：按 Ctrl+C 时信号要传到 pytest，默认只传给最外层的 bash
+# TINI_KILL_PROCESS_GROUP：按 Ctrl+C 时信号要传到 pytest，默认只传给最外层的 bash。
+# ip_local_port_range：本容器里的临时端口避开 Docker 给 Redis 随机分配的（32768 以上），不然 docker_test_ports.py
+# 要开同样的端口时会撞上
 exec docker run --rm --init --env TINI_KILL_PROCESS_GROUP=1 \
+    --sysctl "net.ipv4.ip_local_port_range=10000 32000" \
     --volume "$root:/src:ro" --volume /var/run/docker.sock:/var/run/docker.sock \
     --env HETU_TEST_BACKENDS --env HETU_TEST_NO_PULL=1 --env CPPFLAGS \
     "$image" bash /src/scripts/native_asan.sh --in-container "$@"

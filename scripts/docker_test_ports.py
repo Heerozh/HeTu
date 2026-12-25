@@ -56,10 +56,14 @@ async def main() -> None:
                 if "PublicPort" not in port:
                     continue
                 found.add(key := (container["Id"], port["PublicPort"]))
-                if key not in servers:
+                if key in servers:
+                    continue
+                try:
                     servers[key] = await asyncio.start_server(
                         partial(serve, ip, port["PrivatePort"]), "127.0.0.1", key[1]
                     )
+                except OSError:
+                    pass  # 端口正好被本容器里的什么临时占着，下一轮再试
         # 容器没了就把端口让出来，后面起的容器可能分到同一个
         for key in servers.keys() - found:
             servers.pop(key).close()
