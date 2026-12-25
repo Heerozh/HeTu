@@ -39,7 +39,9 @@ dependencies = [
     "msgspec>=0.20.0",
     "numpy>=2.3.2,<3",
     "pyyaml>=6.0.3,<7",
-    "redis[hiredis]>=7,<9",
+    # 8.1.0 在默认的 RESP3 下查不出池里的空闲连接已经断了：Redis 重启、主从切换之后，每条断掉的连接
+    # 都会让一次调用报错（8.2.0 已修）
+    "redis[hiredis]>=7,!=8.1.0,<9",
     "tabulate>=0.9.0",
     "tqdm>=4.67.3",
     "uvloop>=0.22 ; sys_platform != 'win32'",
