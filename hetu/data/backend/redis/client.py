@@ -10,6 +10,7 @@ import itertools
 import logging
 import random
 from collections.abc import Awaitable, Iterable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, final, overload, override
 
@@ -27,6 +28,7 @@ from ....common.helper import mask_url_password
 from ....i18n import _
 from ..base import BackendClient, RowFormat
 from ..redis_model import RedisModelClient
+from .cluster_commit import ClusterCommitRunner
 from .pool import HeTuConnectionPool
 
 if TYPE_CHECKING:
@@ -148,6 +150,8 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         """重置异步连接池，用于协程切换后，解决aio不能跨协程传递的问题"""
         self.loop_id = 0
         await self._close_hub()
+        if self._cluster_commits is not None:
+            self._cluster_commits.reset()
         for aio in self._async_ios:
             if isinstance(aio, redis.asyncio.cluster.RedisCluster):
                 await aio.aclose()  # 未测试
@@ -178,9 +182,11 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
             （见 PubSubHub），池里只有短命的读写命令，所以不需要很大。redis-py 8 起默认
             只有 100，这里显式给出。standalone 模式下池满会排队（见 HeTuConnectionPool，
             没满时取/还连接不付排队的代价）；原生集群模式下 redis-py 每个节点的池只能设
-            上限、满了直接抛 MaxConnectionsError，需要时请调大。
+            上限、满了直接抛 MaxConnectionsError，需要时请调大。原生集群模式下提交事务另有
+            自己的池，每个主节点一个，上限同样是它，满了排队（见 ClusterCommitRunner）。
         pool_timeout
-            standalone 模式下池满时排队等待的秒数，None 为一直等，超时抛 ConnectionError。
+            会排队的池（standalone 模式的、原生集群模式下提交事务的）池满时排队等待的秒数，None 为
+            一直等，超时抛 ConnectionError。
         """
         super().__init__(endpoint, is_servant)
         self.raw_clustering = raw_clustering
@@ -253,6 +259,13 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
             self.dbi = io.connection_pool.connection_kwargs["db"]
 
         self.lua_commit = None
+        # 原生集群模式下提交脚本由它执行（自己的连接，结果未知的不重发），见 ClusterCommitRunner
+        self._cluster_commits: ClusterCommitRunner | None = None
+        if raw_clustering and not is_servant:
+            self._cluster_commits = ClusterCommitRunner(
+                cast(redis.asyncio.cluster.RedisCluster, self._async_ios[0]),
+                pool_timeout,
+            )
         # direct_set 回退用的 Lua，服务端不支持 HSETEX 时由 configure_master 载入；None 即用 HSETEX
         self.direct_set_script = None
         # 本进程共享的 pubsub 分发器，首次 get_mq_client 时在事件循环里懒建
@@ -293,8 +306,14 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
             assert redis_ver >= (7, 0), "Redis/Valkey 版本过低，至少需要7.0版本"
 
         # 加载lua脚本，注意redis-py的pipeline里不能用lua，会反复检测script exists性能极低
-        self.lua_commit = self.load_commit_scripts(
+        commit_script = self.load_commit_scripts(
             Path(__file__).parent.resolve() / "commit_v2.lua"
+        )
+        # 集群客户端遇到连接错误会自动重发，已经执行、只是回复丢了的提交就会再来一遍，不能让它发
+        self.lua_commit = (
+            commit_script
+            if self._cluster_commits is None
+            else partial(self._cluster_commits.run, commit_script)
         )
         # direct_set 优先用原生的 HSETEX FXX（和 HSET 差不多快），不支持的（Redis 7、Valkey 8、
         # 部分代理层）回退到同样语义的 Lua
@@ -432,6 +451,8 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         self._ios = []
 
         await self._close_hub()
+        if self._cluster_commits is not None:
+            await self._cluster_commits.aclose()
         for aio in self._async_ios:
             await aio.aclose()
         self._async_ios = []
@@ -592,6 +613,8 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         """
         执行 commit_v2.lua（`configure_master` 里加载），见基类。不包一层 async：直接交出
         lua_commit 的 awaitable，commit 路径上少一层协程
+
+        断线、超时时脚本可能已经执行了，不重发，原样抛出（原生集群模式见 `ClusterCommitRunner`）
         """
         # 这里不需要判断redis.exceptions.NoScriptError，因为里面会处理
         assert self.lua_commit is not None, _(

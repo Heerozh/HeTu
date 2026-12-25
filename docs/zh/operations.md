@@ -134,7 +134,8 @@ backends:
 - 每个工作进程对每台副本（集群模式下每个 Redis 节点）只保持**一条** pub/sub 连接，由它把通知分发给该进程的
   全部 WebSocket 连接；另加一个有上限的短命读写连接池（`max_connections`，默认 64，满了排队）。
   所以每台副本的连接数 ≈ `workers × (1 + max_connections)`，与在线用户数无关。
-- 主节点连接数同样 ≈ `workers × (1 + max_connections)`，池由该 worker 的所有并发 System 调用共享。
+- 主节点连接数同样 ≈ `workers × (1 + max_connections)`，池由该 worker 的所有并发 System 调用共享。原生集群模式
+  （`raw_clustering`）下提交事务另有自己的连接池，每个主节点最多再多 `workers × max_connections` 条。
 - Redis 单实例连接数上限约为 10K，按默认值算一个实例可挂 ~150 个 worker。要扩展的是订阅**吞吐量**而不是
   连接数：增加 `servants`，每个 worker 的 pub/sub 连接和读取会随机分摊到各副本上。
 
