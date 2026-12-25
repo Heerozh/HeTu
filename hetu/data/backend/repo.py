@@ -676,6 +676,13 @@ class SessionRepository(core.Repo):
                     comp_name=comp_cls.name_, index_name=index_name
                 )
             )
+        if left is None:
+            # 不拦的话，浮点列会当成查 NaN
+            raise ValueError(
+                _("{comp_name} 的查询：{index_name} 的值不能是 None").format(
+                    comp_name=comp_cls.name_, index_name=index_name
+                )
+            )
         # 复合索引要正好给出全部分组列，单列索引不能给
         group_values = resolve_group_(comp_cls, index_name, group)
         lo, hi = self._session.master_or_servant.index_query_keys_(

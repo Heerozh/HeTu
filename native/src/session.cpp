@@ -138,7 +138,7 @@ bool LocalIndex::gone(std::int64_t id) const {
     const int i = ids_.find(static_cast<std::uint64_t>(id));
     if (i < 0) return false;
     const Item& item = items_[static_cast<std::size_t>(i)];
-    return item.placed.in || item.moved.in;
+    return item.placed.in || item.moved.in || item.inserted;
 }
 
 void LocalIndex::add(Group& group, Mark Item::* mark, int item) {
@@ -185,13 +185,15 @@ void LocalIndex::sync() {
     written.erase(std::unique(written.begin(), written.end()), written.end());
     remove(placed_, &Item::placed, written);
     remove(moved_, &Item::moved, written);
+    for (const int i : written) inserted_ -= std::exchange(items_[static_cast<std::size_t>(i)].inserted, false);
 
     const Schema& schema = table_.schema;
     const Index& ix = schema.indexes[static_cast<std::size_t>(index_)];
-    // 复合索引按值段比，单列索引按值比：两者只在 NaN 上不同
+    // 和提交时写不写这个索引是同一个判定：列改了，而且值段变了。直接比值的话，没动过的 NaN 会当成挪了地方
     std::string old_value, new_value;
     const auto has_moved = [&](const char* clean, const char* current) {
-        if (ix.groups.empty()) return differs(schema, ix.field, clean, current);
+        const auto changed = [&](int field) { return schema.field_changed(field, current, clean); };
+        if (!changed(ix.field) && std::ranges::none_of(ix.groups, changed)) return false;
         old_value.clear();
         new_value.clear();
         schema.append_index_value(index_, clean, old_value);
@@ -206,7 +208,9 @@ void LocalIndex::sync() {
         if (table_.entry(e).state == RowState::Delete) {
             add(moved_, &Item::moved, i);
         } else if (!clean) {
-            // 本事务 insert 的行在提交序号列上还没有号（是 0），它的位置要到提交时才定，不放进结果
+            items_[static_cast<std::size_t>(i)].inserted = true;
+            inserted_++;
+            // 在提交序号列上还没有号（是 0），它的位置要到提交时才定，不放进结果
             if (!ix.commit_seq) add(placed_, &Item::placed, i);
         } else {
             // 改了这一列的，两边都放；没改的两边都不放：它在数据库结果里的位置不变，取行时拿到的就是缓存里的当前值
@@ -579,7 +583,7 @@ void Table::add_observation(Observation seen) {
     for (int i = observation_hashes_.find(hash); i >= 0; i = observation_hashes_.next(i)) {
         const Observation& o = observations_[static_cast<std::size_t>(i)];
         if (o.index == seen.index && o.lo == seen.lo && o.hi == seen.hi && o.ids == seen.ids && o.members == seen.members && o.missing == seen.missing &&
-            o.rows_only == seen.rows_only && o.count == seen.count) {
+            o.replaced == seen.replaced && o.rows_only == seen.rows_only && o.count == seen.count) {
             return;
         }
     }

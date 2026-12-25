@@ -84,21 +84,18 @@ def _run_checks(
             seen_uniq.add(dup)
             res = store.zrange_bylex(idx_key.decode(), start_val, end_val, False, 0, 1)
             if res:
-                # member 是 值段\x00id 段，id 段定宽（ROW_ID_TOKEN_LEN），deleted 的键也是 id 段
-                row_token = res[0][-ROW_ID_TOKEN_LEN:]
-                # 唯一索引指向的行在本次事务中被删除了，则不算冲突
-                if not deleted.get(row_token):
-                    # 本次提交会把这个 member 移走（同一事务里把值挪到了别的行）也不算：被移走的
-                    # 行都有 VER 钉住，库里它的 member 就是本次要 ZREM 的那个
-                    if removed is None:
-                        removed = {
-                            cmd[1] + b"\x00" + member
-                            for cmd in pushes
-                            if cmd[0] == b"ZREM"
-                            for member in cmd[2:]
-                        }
-                    if idx_key + b"\x00" + res[0] not in removed:
-                        return code + b": Unique violation " + label
+                # 本次提交会把占着它的 member 移走的（那一行删掉了，或者把值挪走了）不算冲突：被移走的
+                # 行都有 VER 钉住，库里它的 member 就是本次要 ZREM 的那个。只能按 (索引, member) 认，
+                # 不能只看行 id：别的表里可能删了 id 相同的行
+                if removed is None:
+                    removed = {
+                        cmd[1] + b"\x00" + member
+                        for cmd in pushes
+                        if cmd[0] == b"ZREM"
+                        for member in cmd[2:]
+                    }
+                if idx_key + b"\x00" + res[0] not in removed:
+                    return code + b": Unique violation " + label
         elif op == b"CNT":
             # 检查区间行数 (range 读的防幻读校验) ["CNT", index_key, min, max, count, label]
             if store.zlexcount(check[1].decode(), check[2], check[3]) != check[4]:

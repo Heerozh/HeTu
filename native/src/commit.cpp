@@ -4,6 +4,8 @@
 //   两类同时存在时先报竞态：upsert 锚定的列和别的 unique 列一起撞车时，才能重试、转成更新；按过时的区间做的决定撞上 unique，也
 //   该重试
 // - CNT 排在别的竞态检查后面，同时冲突时报出来的仍是具体的那一行
+// - 读到过和本事务 insert 的同 id 的行的区间（Observation::replaced），CNT 数的是没有那些行时的行数，所以前面先确认它们不在了。还在就是
+//   确定性的主键冲突，按 UNIQUE 报：先数区间的话会判成竞态，一直重试
 //
 // 主动 PUBLISH 的通知只有两种，都只给声明了的组件、索引发（PUBLISH 很贵，见 benchmark/redis_publish_cost_result.md，
 // tests/test_arch_publish.py 守着，别往这里加新通知，也别往消息里塞内容）：
@@ -252,7 +254,10 @@ private:
 
     // 读空之后靠它确认行还是不存在，或者 insert 的主键没被占
     void add_absent_check(const Table& t, std::string_view row_prefix, bool race, std::string_view id, std::string_view why) {
-        Packer& p = checks(race).next();
+        add_absent_check(checks(race), t, row_prefix, race, id, why);
+    }
+    static void add_absent_check(Section& to, const Table& t, std::string_view row_prefix, bool race, std::string_view id, std::string_view why) {
+        Packer& p = to.next();
         p.array(4);
         p.raw("NX");
         p.raw({row_prefix, id});
@@ -285,7 +290,7 @@ private:
             }
         }
         std::unordered_set<std::string> sent;  // 内容相同的只发一条
-        for (const Table* t : core_.observed()) {
+        for (Table* t : core_.observed()) {
             for (const Observation* o : drop_covered(t->observations_to_check())) {
                 if (o->key.empty()) raise(PyExc_AssertionError, "a range observation without its key");
                 Packer p;
@@ -298,7 +303,8 @@ private:
                 if (!sent.insert(p.out).second) continue;
                 // get 靠读空记录返回的 None 被推翻了，和区间读的冲突分开
                 p.raw({t->schema.comp_name, ".", t->schema.indexes[z(o->index)].name8, o->absent ? " observed absent" : ""});
-                range_.next().out += p.out;
+                for (const std::int64_t id : o->replaced) add_absent_check(replaced_, *t, t->key_prefix() + ":id:", false, Decimal(id), " insert");
+                (o->replaced.empty() ? range_ : replaced_).next().out += p.out;
             }
         }
     }
@@ -579,7 +585,7 @@ private:
     Ref assemble() {
         Packer head;
         head.array(seq_allocs_.empty() ? 5 : 6);
-        head.array(race_.count + range_.count + strict_.count);
+        head.array(race_.count + range_.count + replaced_.count + strict_.count);
         Packer pushes, deleted, pubs, chans, allocs;
         pushes.array(pushes_.count);
         deleted.map(deleted_.count);
@@ -595,9 +601,9 @@ private:
             }
         }
         const std::string* parts[] = {
-            &head.out,   &race_.packer.out,    &range_.packer.out, &strict_.packer.out,     &pushes.out, &pushes_.packer.out,
-            &deleted.out, &deleted_.packer.out, &pubs.out,          &table_pubs_.packer.out, &chans.out,  &value_chans_.packer.out,
-            &allocs.out,
+            &head.out,    &race_.packer.out,    &range_.packer.out, &replaced_.packer.out,   &strict_.packer.out,
+            &pushes.out,  &pushes_.packer.out,  &deleted.out,       &deleted_.packer.out,    &pubs.out,
+            &table_pubs_.packer.out,            &chans.out,         &value_chans_.packer.out, &allocs.out,
         };
         std::size_t size = 0;
         for (const std::string* part : parts) size += part->size();
@@ -621,7 +627,7 @@ private:
     }
 
     const SessionCore& core_;
-    Section race_, range_, strict_, pushes_, deleted_, table_pubs_, value_chans_;
+    Section race_, range_, replaced_, strict_, pushes_, deleted_, table_pubs_, value_chans_;
     KeyChain deleted_ids_;
     std::unordered_set<std::string> channels_;
     std::vector<SeqAlloc> seq_allocs_;

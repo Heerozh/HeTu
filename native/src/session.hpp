@@ -80,6 +80,9 @@ struct Observation {
     std::int64_t count = -1;            // count 读数到的行数（没算本事务的改动）；range 读是 -1，行数看 ids
     bool point = false;                 // 等值点查，value 是查的值段
     std::string value;
+    // 读到了、但本事务 insert 了同一个 id 的行，不在 ids 里。在本事务眼里库里那行已经被顶替了，能提交的话它一定已经不在库里：提交时
+    // 先确认它们不在（还在就是主键冲突），再核对区间里正好是 ids 这么多行
+    std::vector<std::int64_t> replaced;
     bool rows_only = false;  // 只保护返回的行、不校验区间：get 命中了，约定是"返回一行匹配的"，那一行由版本管
     bool absent = false;     // 读空记录里存的。get 靠它返回的 None 被推翻时，报错里带上，和区间读的冲突分开
     Ref py;                  // 从 Python 登记来的原对象，要原样还回去
@@ -90,6 +93,7 @@ struct Observation {
 // 本事务在一个索引上的改动，range、count、get 用它修正从库里读到的：
 // - placed：要按当前值放进结果的，即 insert 的行、update 改了这个索引的行
 // - moved：库的索引里还在原值上、本事务眼里已经不在那儿的，即删掉的行、update 改了这个索引的行。读库会读到它们，要拿掉
+// - inserted：insert 的行。一般都在 placed 里；提交序号列上还没有号，位置要到提交时才定，不在。库里要是有同 id 的行，也要拿掉
 //
 // 用到这个索引时才建，之后只处理上次之后写过的行；排序键也是用到时才算：get 只要知道哪些行要拿掉、多读几行，用不上
 class LocalIndex {
@@ -107,6 +111,7 @@ public:
     struct Item {
         std::int64_t id;
         Mark placed, moved;
+        bool inserted = false;
     };
     struct Group {
         std::size_t count = 0;
@@ -118,6 +123,7 @@ public:
 
     std::size_t placed() const { return placed_.count; }  // 要按当前值放进结果的有几行
     std::size_t moved() const { return moved_.count; }    // 库里还在原值上、本事务眼里已经不在那儿的有几行
+    std::size_t inserted() const { return inserted_; }
     // 数据库读到的这一行要从结果里拿掉
     bool gone(std::int64_t id) const;
 
@@ -147,6 +153,7 @@ private:
     KeyChain ids_;
     std::vector<Item> items_;
     Group placed_, moved_;
+    std::size_t inserted_ = 0;
     std::vector<SortKey> keys_;
 };
 

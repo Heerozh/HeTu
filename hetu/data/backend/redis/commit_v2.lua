@@ -74,28 +74,23 @@ if checks then
             -- ZRANGE key [val\x00 [val\x00\xff BYLEX LIMIT 0 1
             local res = redis_call("ZRANGE", idx_key, start_val, end_val, "BYLEX", "LIMIT", 0, 1)
             if #res > 0 then
-                -- member 是 值段\x00id 段，id 段是定宽的 hex、不含 0x00，故最后一个 0x00 即终止符；
-                -- deleted 的键也是 id 段（见 redis_model.py 的 ROW_ID_TOKEN_LEN）
-                local row_id = string_match(res[1], ".*%z(.*)$")
-                -- 唯一索引指向的行在本次事务中被删除了，则不算冲突
-                if not deleted[row_id] then
-                    -- 本次提交会把这个 member 移走（同一事务里把值挪到了别的行，比如换槽位）也不算：
-                    -- 被移走的行都有 VER 钉住，库里它的 member 就是本次要 ZREM 的那个
-                    if removed == nil then
-                        removed = {}
-                        if pushes then
-                            for _, cmd in ipairs(pushes) do
-                                if cmd[1] == "ZREM" then
-                                    for i = 3, #cmd do
-                                        removed[cmd[2] .. "\0" .. cmd[i]] = true
-                                    end
+                -- 占着它的 member 本次提交会移走的不算冲突：那一行在本事务里删掉了，或者把值挪到了别的行（比如
+                -- 换槽位）。被移走的行都有 VER 钉住，库里它的 member 就是本次要 ZREM 的那个。
+                -- 只能按 (索引, member) 认，不能只看行 id：别的表里可能删了 id 相同的行
+                if removed == nil then
+                    removed = {}
+                    if pushes then
+                        for _, cmd in ipairs(pushes) do
+                            if cmd[1] == "ZREM" then
+                                for i = 3, #cmd do
+                                    removed[cmd[2] .. "\0" .. cmd[i]] = true
                                 end
                             end
                         end
                     end
-                    if not removed[idx_key .. "\0" .. res[1]] then
-                        return code .. ": Unique violation " .. label
-                    end
+                end
+                if not removed[idx_key .. "\0" .. res[1]] then
+                    return code .. ": Unique violation " .. label
                 end
             end
 
