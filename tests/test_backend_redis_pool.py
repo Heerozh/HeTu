@@ -13,6 +13,7 @@ from fixtures.backends import (
     REDIS_FORK_BACKENDS,
     use_redis_family_backend_only,
 )
+from fixtures.contexts import wait_until
 from redis.asyncio import Redis
 from redis.event import EventDispatcher
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -218,6 +219,27 @@ async def test_pool_bookkeeping_survives_connect_failure(mod_auto_backend):
         assert len(pool._in_use_connections) == 0
         async with asyncio.timeout(1):
             assert await r.ping()
+    finally:
+        await r.aclose()
+
+
+@use_standalone_redis_only
+async def test_pool_reconnects_idle_connection_closed_by_server(mod_auto_backend):
+    """
+    空闲连接被服务端关掉（Redis 重启、主从切换）之后，取出来时先重连，下一条命令照常成功。
+
+    这一步靠 redis-py 的 ensure_connection。8.1.0 在默认的 RESP3 下漏查，断掉的连接直接拿来用，每条都会
+    让一次调用报错，pyproject 因此排除了它；以后升级再漏，会先挂在这
+    """
+    backend: Backend = mod_auto_backend()
+    pool, r = _make_pool(backend, max_connections=1)
+    try:
+        client_id = await r.client_id()
+        (conn,) = pool._available_connections
+        cast(RedisBackendClient, backend.master).io.client_kill_filter(_id=client_id)
+        # 等事件循环收到 EOF：在那之前就发命令，和"发出去之后才断线"分不开
+        await wait_until(lambda: conn._reader.at_eof())  # type: ignore[union-attr]
+        assert await r.client_id() != client_id
     finally:
         await r.aclose()
 

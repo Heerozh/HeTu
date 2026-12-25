@@ -171,8 +171,9 @@ BACKENDS:
     # Redis: url格式：redis://[[username]:[password]]@localhost:6379/0
     #        要求Redis >= 7.0（推荐>=8.8有通知快速路径）。
     #        但广泛兼容Forks: Valkey(推荐>=9.2有通知快速路径), Tair等；支持redis代理层。
-    #        代理层多数不支持RESP3协议，启动时会报 ResponseError: unknown command，
-    #        此时在url后追加 ?protocol=2 降级。河图没有用到RESP3独有特性。
+    #        代理层多数不支持RESP3协议，要在url后追加 ?protocol=2 降级。不加的话，redis-py 8.2
+    #        起会打警告、自动降级，但每条新连接都要白试一次；更早的版本启动时会报
+    #        ResponseError: unknown command。河图没有用到RESP3独有特性。
     # SQLite url格式：sqlite:///./data/hetu.sqlite3（相对路径按本配置文件所在目录解析）
     #        仅限开发环境：在本地库文件上模拟 Redis 的行为，免装服务、方便调试，不考虑性能；
     #        servants 留空。
