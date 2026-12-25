@@ -34,7 +34,7 @@ PyObject *s_read_pool, *s_zrange_bylex, *s_hgetall_many, *s_zlexcount;
 PyObject *s_limit, *s_desc, *s_phantom_check, *s_row, *s_row_id;
 // 方法自己的其余参数名，用了就拒收
 PyObject* reserved_names[5];
-// 忘了 await 时报的名字，同 Python 版
+// 忘了 await 时报的名字，是用户调的方法：SessionRepository.get 这样
 PyObject *q_get, *q_get_by_id, *q_range, *q_count, *q_insert, *q_update, *q_enter, *q_exit;
 
 Ref attr(PyObject* o, PyObject* name) { return Ref::checked(PyObject_GetAttr(o, name)); }

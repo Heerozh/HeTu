@@ -82,8 +82,6 @@ public:
     bool same_layout(PyArray_Descr* descr) const;
     // np.record（或长度为 1 的结构化标量）的数据。dtype 对不上抛 AssertionError
     const char* record_data(PyObject* record) const;
-    // 同上，但 dtype 对不上、不是行对象时返回 nullptr。副本组件的行类型和主组件不同，dtype 等价，照收
-    const char* record_data_if_match(PyObject* record) const;
     // 两行之间这个字段的值变没变。先按字节比，相同就算没变，所以没动过的 NaN 不算改动（按值比 NaN != NaN，没改的行也会发一次
     // 更新）；字节不同再比值，0.0 与 -0.0 也算没变
     bool field_changed(int field, const char* a, const char* b) const;

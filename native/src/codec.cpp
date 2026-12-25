@@ -2,7 +2,7 @@
 // row_group_prefix_ 等（redis_model.py、base.py），两边必须一致，tests/test_native_codec.py 比对。
 //
 // 库里正常写入的都是规范的文本，这里只认规范的写法；别的（手工改过的值、越界、少见的类型）交给 hetu/data/rows.py 里的
-// slow_* 用 numpy 转，结果和报错自然和 Python 版一样。
+// slow_* 用 numpy 转，结果和报错自然和那一份一样。
 #include "schema.hpp"
 
 #include <algorithm>

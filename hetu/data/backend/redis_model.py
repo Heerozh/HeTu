@@ -31,8 +31,8 @@ from ...i18n import _
 from ...native import core
 from ..rows import RowArray, schema_of
 from .base import (
-    BackendClient,
     COMMIT_SEQ_LIMIT,
+    BackendClient,
     CommitSeqDiverged,
     RaceCondition,
     RowFormat,
@@ -979,8 +979,8 @@ class RedisModelClient(BackendClient):
         )
         readable = next((i for i, raw in enumerate(raw_rows) if not raw), len(raw_rows))
         decoded = self.rows_decode_(comp_cls, raw_rows[:readable])
-        # 行在索引上的值段（带组前缀）要和 member 的对上，同 `_range_checks`：只比号会放过被挪进
-        # 本组同一号的别组的行
+        # 行在索引上的值段（带组前缀）要和 member 的对上，同事务里的区间读（commit.cpp 的
+        # add_range_checks）：只比号会放过被挪进本组同一号的别组的行
         values = index_value_bytes_list_(comp_cls, field, decoded)
         for i, (value, (_seq, _row_id, member)) in enumerate(
             zip(values, rest, strict=False)

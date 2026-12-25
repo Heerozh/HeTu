@@ -177,13 +177,6 @@ bool Schema::same_layout(PyArray_Descr* descr) const {
     return descr == dtype_ || PyDataType_FIELDS(descr) == PyDataType_FIELDS(dtype_) || PyArray_EquivTypes(descr, dtype_);
 }
 
-const char* Schema::record_data_if_match(PyObject* record) const {
-    if (!PyObject_TypeCheck(record, &PyVoidArrType_Type)) return nullptr;
-    const auto* scalar = reinterpret_cast<PyVoidScalarObject*>(record);
-    if (!same_layout(reinterpret_cast<PyArray_Descr*>(scalar->descr))) return nullptr;
-    return static_cast<const char*>(static_cast<const void*>(scalar->obval));
-}
-
 const char* Schema::record_data(PyObject* record) const {
     PyArray_Descr* descr = nullptr;
     const char* data = nullptr;

@@ -39,13 +39,6 @@ class TableReference:
     cluster_id: int
     """该表所属的`System`簇ID"""
 
-    def is_same_txn_group(self, other: TableReference) -> bool:
-        """内部方法，判断和另一个`TableReference`是否可以在同一事务中执行"""
-        return (
-            self.instance_name == other.instance_name
-            and self.cluster_id == other.cluster_id
-        )
-
     @property
     def comp_name(self) -> str:
         """获得组件名称"""
