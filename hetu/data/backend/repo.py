@@ -740,7 +740,7 @@ class SessionRepository(core.Repo):
             return await self.get_by_id_slow_(query_value)
         # 查询值按字面比较：字符串开头的 ( / [ 不是区间标记（range 才是）。否则 "(cool)" 永远读空，插入时撞上已有的
         # 那行会判竞态，一直重试
-        literal = literal_bound_(query_value)
+        literal = literal_bound_(_to_py(query_value))
         return await self.get_at_(*self._keys(index_name, literal, None, _group))
 
     async def range_slow_(
@@ -802,7 +802,8 @@ class SessionRepository(core.Repo):
             )
         if index_name == "id":
             return self.upsert(id=self._stored_id(query_value))
-        keys = self._keys(index_name, literal_bound_(query_value), None, group)
+        literal = literal_bound_(_to_py(query_value))
+        keys = self._keys(index_name, literal, None, group)
         return self.upsert_at_(*keys, query_value)
 
     def _stored_id(self, value: Any) -> int:

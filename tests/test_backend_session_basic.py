@@ -1827,6 +1827,38 @@ async def test_session_insert_then_upsert(item_ref, mod_auto_backend):
             assert context.insert is False
 
 
+async def test_values_taken_from_a_row_in_every_spelling(item_ref, mod_auto_backend):
+    """查询值直接用行里取出来的 numpy 标量，哪种写法都认：常见的由 C++ 收，少见的经 Python 换算"""
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    async with backend.session("pytest", 1) as session:
+        row = comp.new_row(id_=1)
+        row.name, row.time = "[GM]a", 7
+        await session.using(comp).insert(row)
+    await backend.wait_for_synced()
+    async with backend.session("pytest", 1) as session:
+        repo = session.using(comp)
+        row = await repo.get(id=1)
+        assert row is not None
+        for column in ("id", "name", "time"):
+            value = row[column]
+            assert isinstance(value, np.generic)
+            for got in (
+                await repo.get(**{column: value}),
+                await repo.get(column, value),
+                await repo.get(column, value, None),
+                await repo.get(column, value, {}),
+                await repo.get(index_name=column, query_value=value),
+            ):
+                assert got is not None and got.id == 1, column
+        # 超过列宽的 numpy 字符串也一样：查不到，不是报错；要新建行时才报错
+        long = np.str_("x" * 50)
+        assert await repo.get(name=long) is None
+        with pytest.raises(ValueError, match="列宽"):
+            async with repo.upsert(name=long):
+                pass
+
+
 # ============ is_unique_conflicts：可选的提前 unique 检查 ============
 
 
