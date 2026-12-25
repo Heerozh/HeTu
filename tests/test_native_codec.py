@@ -5,6 +5,7 @@ C++ 内核的行对象与编码：和 Python 实现逐项比对（差分测试�
 import copy
 import itertools
 import math
+import operator
 import pickle
 import random
 import struct
@@ -55,6 +56,7 @@ class NativeKinds(BaseComponent):
 
 
 FIELDS = [name for name, _prop in NativeKinds.properties_]
+DESCR = np.dtype(NativeKinds.dtypes.descr)  # 布局一样，行类型是普通的 np.void
 CHARS = "aZ0 ([\x00\x01\x7f\x80éß中\uffff\U0001f600"
 
 
@@ -171,6 +173,21 @@ def test_index_values_match_python():
     for index in NativeKinds.indexes_:
         expected = index_value_bytes_list_(NativeKinds, index, rows)
         assert schema.index_values(index, rows) == expected, index
+
+
+def test_big_endian_string_groups(new_component_env):
+    """分组列是大端字符串：内核不直接编码这种列，但后面的组终止符不能漏。漏了写进索引的位置就不对，按分组查不到"""
+
+    @define_component(namespace="pytest", force=True)
+    class BigEndian(BaseComponent):
+        zone: str = property_field("", dtype=">U3")
+        slot: np.int32 = property_field(0, groupby="zone")
+
+    row = BigEndian.new_row(id_=5)
+    row.zone, row.slot = "ab", 7
+    rows = np.array([row], dtype=BigEndian.dtypes)
+    want = index_value_bytes_list_(BigEndian, "slot", rows)
+    assert schema_of(BigEndian).index_values("slot", rows) == want
 
 
 def test_python_object_columns_are_refused():
@@ -297,6 +314,57 @@ def test_record_writes_like_numpy():
                 assert got == want, (name, value, by_item)
 
 
+def test_read_only_rows():
+    """只读的行（设成只读的配置表、bytes 上的视图）写不进去，报错同 numpy。直接按地址写的话，会改掉别人以为不变的数据，
+    只读映射的文件则是当场崩溃"""
+    row = _random_row(random.Random(8))
+    rows = np.array([row, row], dtype=NativeKinds.dtypes).view(RowArray)
+    rows.flags.writeable = False
+    plain = np.frombuffer(rows.tobytes(), dtype=np.dtype((np.record, DESCR)))
+    shared = np.frombuffer(rows.tobytes(), dtype=NativeKinds.dtypes)
+    for frozen in (rows[1], shared[1], rows[["i8", "text"]][1]):
+        before = frozen.tobytes()
+        for name in frozen.dtype.names:
+            for assign in (setattr, operator.setitem):
+                got = _outcome(assign, frozen, name, row[name])
+                assert got == _outcome(assign, plain[1], name, row[name])
+                assert got[0] is ValueError and "read-only" in got[1]
+        assert frozen.tobytes() == before
+    thawed = rows[1].copy()
+    thawed.i8 = 7
+    assert thawed.i8 == 7 and rows[1].i8 == row.i8
+
+
+def test_derived_rows_are_records():
+    """从行、行数组派生出来的（取几列、改了列的类型或名字、换成普通 dtype），取出来的行照样能按属性读，同 np.recarray"""
+    rng = random.Random(10)
+    rows = np.array([_random_row(rng) for _ in range(3)], dtype=NativeKinds.dtypes)
+    rows = rows.view(RowArray)
+    plain = _plain_rows(rows)
+    wide = [(name, "i8" if name == "i4" else DESCR[name]) for name in DESCR.names]
+    for derive in (
+        lambda a: a[1][["i8", "text"]],
+        lambda a: a[1].copy()[["i8", "text"]],
+        lambda a: a[["i8", "text"]][1],
+        lambda a: a.astype(wide)[1],
+        lambda a: list(a.astype(wide))[1],
+        lambda a: a.astype(wide)[1:][0],
+        lambda a: a.view(DESCR)[1],
+        lambda a: rfn.rename_fields(a, {"i8": "renamed"})[1],
+        lambda a: rfn.repack_fields(a[["i8", "text"]])[1],
+    ):
+        got, want = derive(rows), derive(plain)
+        assert isinstance(got, np.record) and got.dtype == want.dtype
+        for name in want.dtype.names:
+            assert _same_scalar(getattr(got, name), getattr(want, name)), name
+    # 组件自己的行类型不受影响
+    assert type(rows[1:][0]) is type(next(iter(rows))) is NativeKinds.dtypes.type
+
+
+def _same_scalar(a, b) -> bool:
+    return type(a) is type(b) and a.tobytes() == b.tobytes()
+
+
 def test_record_rejects_unknown_fields():
     """写错字段名要报错，不能悄悄存成实例属性"""
     row = NativeKinds.default_row_[0].copy()
@@ -397,6 +465,9 @@ def test_rows_of_other_layouts_are_refused(layout):
             call()
     with pytest.raises((AssertionError, TypeError, ValueError)):
         schema.index_values("i8", bad)
+    # struct_to_dict 不挑布局，有什么列给什么列
+    want = dict(zip(bad.dtype.names, bad[0].item(), strict=True))
+    assert str(NativeKinds.struct_to_dict(bad[0])) == str(want)
     # dtype 等价就收，不管是不是同一个对象、是不是组件的行类型：副本组件、反序列化回来的行都是这样
     plain = np.array([row.item()], dtype=NativeKinds.dtypes.descr)
     for good in (rows[:1][0], _plain(row), plain[0]):

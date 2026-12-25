@@ -31,24 +31,25 @@ copyreg.pickle(RowMeta, lambda _cls: (pkgutil.resolve_name, ("numpy:record",)))
 
 
 if core is None:
-    RowArray = np.recarray
+    RowArray = np.recarray  # type: ignore[assignment]
 else:
 
     class RowArray(np.recarray):  # type: ignore[no-redef]
         """
         多行数据，用起来和 `np.recarray` 一样。换掉的几个方法：
 
-        - 不在 `view` 时把元素类型改回 `np.record`，遍历、下标取出来的行才是组件自己的行类型；
+        - 造视图时不把元素类型改成 `np.record`，遍历、下标取出来的行才是组件自己的行类型；
         - 取一列、切片少造几层视图：`rows.owner` 从约 1 µs 降到 0.3 µs
         """
 
-        __array_finalize__ = np.ndarray.__array_finalize__  # type: ignore[assignment]
+        __array_finalize__ = core.finalize_rows  # type: ignore[assignment]
         # np.recarray 的是 Python 写的，每次读 rows.dtype、rows.size 都要经过它。它也是先找普通属性、找不到
         # 才当成列名，正是 __getattr__ 的时机
         __getattribute__ = np.ndarray.__getattribute__  # type: ignore[assignment]
 
         def __getattr__(self, name: str) -> np.ndarray:
-            field = (self.dtype.fields or {}).get(name)
+            fields: Any = self.dtype.fields or {}
+            field = fields.get(name)
             if field is None:
                 raise AttributeError(f"recarray has no attribute {name}")
             return self.getfield(*field[:2]).view(np.ndarray)

@@ -344,6 +344,8 @@ void init_schema(PyObject* module) {
     schema_type = reinterpret_cast<PyTypeObject*>(Ref::checked(PyType_FromSpec(&schema_spec)).release());
     check(PyModule_AddObjectRef(module, "Schema", reinterpret_cast<PyObject*>(schema_type)));
     check(PyModule_AddFunctions(module, functions));
+    // numpy 认得放在胶囊里的 C 函数（PyArray_FinalizeFunc），比调一个 Python 对象快得多
+    check(PyModule_Add(module, "finalize_rows", PyCapsule_New(reinterpret_cast<void*>(&finalize_rows), nullptr, nullptr)));
 }
 
 }  // namespace hetu

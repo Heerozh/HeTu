@@ -466,9 +466,9 @@ void Schema::append_sortable(int field, const char* row, std::string& out) const
 void Schema::append_group_prefix(int index, const char* row, std::string& out) const {
     for (const int g : indexes[static_cast<std::size_t>(index)].groups) {
         append_sortable(g, row, out);
-        const Kind kind = fields[static_cast<std::size_t>(g)].kind;
-        // 变长的分组列后面跟终止符（GROUP_TERMINATOR）
-        if (kind == Kind::Str || kind == Kind::Bytes) out.append("\x00\x01", 2);
+        // 变长的分组列后面跟终止符（GROUP_TERMINATOR）。看 dtype：大端的字符串列是 Kind::Other
+        const char kind = fields[static_cast<std::size_t>(g)].descr->kind;
+        if (kind == 'U' || kind == 'S') out.append("\x00\x01", 2);
     }
 }
 

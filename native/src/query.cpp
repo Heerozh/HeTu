@@ -161,9 +161,13 @@ void close_interval(Query& q, const std::string& prefix, bool lower_inclusive, b
     q.empty = q.hi <= q.lo;
 }
 
+// 子类（enum.StrEnum）Python 版不收
+bool is_plain_str(PyObject* o) { return PyUnicode_CheckExact(o) || Py_IS_TYPE(o, &PyUnicodeArrType_Type); }
+bool is_plain_bytes(PyObject* o) { return PyBytes_CheckExact(o) || Py_IS_TYPE(o, &PyStringArrType_Type); }
+
 bool parse_bound(const Field& f, PyObject* value, bool literal, Bound& b) {
     if (f.kind == Kind::Str || f.kind == Kind::Bytes) {
-        if (f.kind == Kind::Str ? !PyUnicode_Check(value) : !PyBytes_Check(value)) return false;
+        if (f.kind == Kind::Str ? !is_plain_str(value) : !is_plain_bytes(value)) return false;
         if (f.kind == Kind::Bytes) b.text = bytes_view(value);
         else if (!str_view(value, b.text)) return false;
         if (!literal) b.inclusive = peel(b.text);
@@ -172,7 +176,7 @@ bool parse_bound(const Field& f, PyObject* value, bool literal, Bound& b) {
     if (!PyUnicode_Check(value)) return plain_number(value, b.number);
     // 数字写成字符串，多半是为了带开区间标记：f"({score}"。点查时 "10" 也当 10 查
     std::string_view s;
-    if (!str_view(value, s)) return false;
+    if (!is_plain_str(value) || !str_view(value, s)) return false;
     if (!literal) b.inclusive = peel(s);
     std::int64_t i;
     if (parse_int64(s, i)) {

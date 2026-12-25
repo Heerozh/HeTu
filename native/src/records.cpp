@@ -44,6 +44,12 @@ bool same_layout(PyObject* self, const Slot& slot) { return fields_of(self) == s
 
 PyMappingMethods* void_mapping() { return PyVoidArrType_Type.tp_as_mapping; }
 
+PyObject* numpy_record() {
+    static PyObject* type = nullptr;
+    if (!type) type = import_attr("numpy", "record").release();
+    return type;
+}
+
 // np.void 对没有的字段报 KeyError 或 ValueError，访问属性要报 AttributeError
 void as_attribute_error(PyObject* name) {
     if (!PyErr_ExceptionMatches(PyExc_KeyError) && !PyErr_ExceptionMatches(PyExc_ValueError)) return;
@@ -97,10 +103,13 @@ int set_any(PyObject* self, PyObject* value, void* closure) {
     return done ? 0 : -1;
 }
 
-// 各种写法开头都要过的：删除字段、布局对不上。返回 true 就是处理完了，result 是结果
-bool set_unusual(PyObject* self, PyObject* value, const Slot& slot, int& result) {
-    if (value && same_layout(self, slot)) return false;
-    if (value) {
+// 各种写法开头都要过的：删除字段、布局对不上、只读的行。返回 true 就是处理完了，result 是结果
+bool set_unusual(PyObject* self, PyObject* value, void* closure, int& result) {
+    const Slot& slot = slot_of(closure);
+    if (value && same_layout(self, slot)) {
+        if (reinterpret_cast<PyVoidScalarObject*>(self)->flags & NPY_ARRAY_WRITEABLE) return false;
+        result = set_any(self, value, closure);  // 由 numpy 报错
+    } else if (value) {
         result = set_by_name(self, slot.name, value);
     } else {
         PyErr_Format(PyExc_AttributeError, "cannot delete a field of '%s'", Py_TYPE(self)->tp_name);
@@ -112,7 +121,7 @@ bool set_unusual(PyObject* self, PyObject* value, const Slot& slot, int& result)
 template <class T>
 int set_number(PyObject* self, PyObject* value, void* closure) {
     const Slot& slot = slot_of(closure);
-    if (int result; set_unusual(self, value, slot, result)) return result;
+    if (int result; set_unusual(self, value, closure, result)) return result;
     char* dst = field_data(self, slot);
     // 同类型的标量：row.a = row.b、row.gold += 1 的结果
     if (Py_IS_TYPE(value, slot.scalar)) {
@@ -153,7 +162,7 @@ int set_number(PyObject* self, PyObject* value, void* closure) {
 
 int set_str(PyObject* self, PyObject* value, void* closure) {
     const Slot& slot = slot_of(closure);
-    if (int result; set_unusual(self, value, slot, result)) return result;
+    if (int result; set_unusual(self, value, closure, result)) return result;
     if (!PyUnicode_Check(value)) return set_any(self, value, closure);
     char* dst = field_data(self, slot);
     const Py_ssize_t width = slot.size / 4, length = PyUnicode_GET_LENGTH(value);
@@ -170,7 +179,7 @@ int set_str(PyObject* self, PyObject* value, void* closure) {
 
 int set_bytes(PyObject* self, PyObject* value, void* closure) {
     const Slot& slot = slot_of(closure);
-    if (int result; set_unusual(self, value, slot, result)) return result;
+    if (int result; set_unusual(self, value, closure, result)) return result;
     if (!PyBytes_Check(value)) return set_any(self, value, closure);
     char* dst = field_data(self, slot);
     const Py_ssize_t length = PyBytes_GET_SIZE(value);
@@ -181,7 +190,7 @@ int set_bytes(PyObject* self, PyObject* value, void* closure) {
 }
 
 int set_other(PyObject* self, PyObject* value, void* closure) {
-    if (int result; set_unusual(self, value, slot_of(closure), result)) return result;
+    if (int result; set_unusual(self, value, closure, result)) return result;
     return set_any(self, value, closure);
 }
 
@@ -250,7 +259,7 @@ int record_setattro(PyObject* self, PyObject* name, PyObject* value) {
     // 直接叫 np.record 的那个函数。经它的 tp_setattro 会按 type(self) 再查一遍 __setattr__，又回到这里
     static PyObject* base_setattr = nullptr;
     return guarded_int([&] {
-        if (!base_setattr) base_setattr = Ref::checked(PyObject_GetAttrString(import_attr("numpy", "record").get(), "__setattr__")).release();
+        if (!base_setattr) base_setattr = Ref::checked(PyObject_GetAttrString(numpy_record(), "__setattr__")).release();
         PyObject* args[] = {self, name, value};
         Ref::checked(PyObject_Vectorcall(base_setattr, args, 3, nullptr));
         return 0;
@@ -261,7 +270,15 @@ PyObject* record_subscript(PyObject* self, PyObject* key) {
     if (PyUnicode_CheckExact(key)) {
         if (Ref d = own_field(self, key)) return Py_TYPE(d.get())->tp_descr_get(d.get(), self, reinterpret_cast<PyObject*>(Py_TYPE(self)));
     }
-    return void_mapping()->mp_subscript(self, key);
+    PyObject* got = void_mapping()->mp_subscript(self, key);
+    if (!got || !PyObject_TypeCheck(got, &PyVoidArrType_Type) || !fields_of(got)) return got;
+    // 取几列，numpy 给的是 np.void。换成 np.record，还能按属性读
+    Ref part = Ref::steal(got);
+    return guarded([&]() -> Ref {
+        PyObject* dtype = reinterpret_cast<PyObject*>(reinterpret_cast<PyVoidScalarObject*>(got)->descr);
+        Ref as = Ref::checked(PyTuple_Pack(2, numpy_record(), dtype));
+        return Ref::checked(PyObject_CallMethod(got, "view", "(O)", as.get()));
+    });
 }
 
 int record_ass_subscript(PyObject* self, PyObject* key, PyObject* value) {
@@ -301,6 +318,19 @@ Ref new_record(PyArray_Descr* dtype, const char* data) {
     scalar->flags = NPY_ARRAY_CARRAY | NPY_ARRAY_F_CONTIGUOUS;
     scalar->base = memory.release();
     return record;
+}
+
+// RowArray.__array_finalize__：numpy 每造一个数组都调它。元素是普通结构化类型的（astype、改过列名）换成 np.record，取出来的
+// 行才能按属性读，同 np.recarray；np.recarray 自己的会把组件的行类型也换掉。写成 C 是因为取一列、切片都要经过这里
+int finalize_rows(PyArrayObject* array, PyObject*) noexcept {
+    PyArray_Descr* dtype = PyArray_DESCR(array);
+    if (dtype->typeobj != &PyVoidArrType_Type || !PyDataType_HASFIELDS(dtype)) return 0;
+    static PyObject* original = nullptr;
+    return guarded_int([&] {
+        if (!original) original = Ref::checked(PyObject_GetAttrString(import_attr("numpy", "recarray").get(), "__array_finalize__")).release();
+        Ref::checked(PyObject_CallFunctionObjArgs(original, reinterpret_cast<PyObject*>(array), Py_None, nullptr));
+        return 0;
+    });
 }
 
 PyObject* record_type(PyObject*, PyObject* args) noexcept {

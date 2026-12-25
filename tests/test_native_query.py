@@ -3,6 +3,7 @@ C++ 内核对查询条件的规范化：和 Python 实现比对。内核可以�
 Python 版一模一样；Python 版会报错的必须拒收。
 """
 
+import enum
 import math
 import random
 
@@ -121,6 +122,23 @@ def test_matches_python(seed):
             probe = np.frombuffer(got[4], dtype=QueryKinds.dtypes)
             assert schema.index_values(index, probe) == [got[3]], args
     assert taken > 5000
+
+
+def test_string_subclasses_are_left_to_python():
+    """str、bytes 的子类（StrEnum）作查询值，Python 版要查库时会报错，内核不能悄悄收下。numpy 的字符串标量照收"""
+
+    class Kind(enum.StrEnum):
+        A = "a"
+
+    class Raw(bytes):
+        pass
+
+    schema = schema_of(QueryKinds)
+    for index, value in (("text", Kind.A), ("raw", Raw(b"a")), ("i4", Kind.A)):
+        for right in (None, value):
+            assert core.normalize_query(schema, index, (), value, right, False) is None
+    for index, value in (("text", np.str_("a")), ("raw", np.bytes_(b"a"))):
+        assert core.normalize_query(schema, index, (), value, None, True)
 
 
 def test_common_forms_are_taken():

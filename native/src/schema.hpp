@@ -117,5 +117,7 @@ void refuse_objects(PyArray_Descr* dtype);
 
 // core.record_type(name, dtype, metaclass)：给一个组件造它自己的 np.record 子类（records.cpp）
 PyObject* record_type(PyObject* module, PyObject* args) noexcept;
+// core.finalize_rows，RowArray 的 __array_finalize__（records.cpp）
+int finalize_rows(PyArrayObject* array, PyObject* from) noexcept;
 
 }  // namespace hetu
