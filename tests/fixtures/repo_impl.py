@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 import pytest
 
-from hetu.data.backend import Backend, Session, SessionRepository
+from hetu.data.backend import Backend, Session
 from hetu.data.backend.redis import RedisBackendClient
 from hetu.data.backend.redis_model import RedisModelClient
 
@@ -28,10 +28,6 @@ def use_client_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     """从现在起，`ctx.repo` 的读都经过客户端的三个方法，见模块说明"""
     for name in ("native_pool_", "read_pool_"):
         monkeypatch.setattr(RedisBackendClient, name, lambda self: None)
-    # 后端按事件循环记住了用哪种 repo，可能是只会找连接池读的那种
-    monkeypatch.setattr(
-        Session, "using", lambda self, comp_cls: SessionRepository(self, comp_cls)
-    )
 
 
 @pytest.fixture
