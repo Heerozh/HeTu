@@ -422,7 +422,7 @@ async def test_redis_commit_payload(mod_item_model, mod_rls_test_model):
             prefix, row_id = push[1].rsplit(b":id:", 1)
             touched.setdefault(prefix + b":table", set()).add(row_id)
     assert touched  # 本测试有insert/update/delete，必然有变动
-    table_pubs = {pub[0]: set(msgpack.unpackb(pub[1], raw=True)) for pub in json[3]}
+    table_pubs = {pub[0]: set(msgpack.unpackb(pub[1], raw=True)) for pub in json[2]}
     assert table_pubs == touched
     # 值频道：只给声明了 point_sub 的索引，只发"进入"——从 ZADD 的 push 反推 (索引, 值)，
     # ZREM（离开）不发；一个事务每个 (索引, 值) 一条，不带内容
@@ -437,8 +437,8 @@ async def test_redis_commit_payload(mod_item_model, mod_rls_test_model):
             sortable, _row_id = push[-1].rsplit(b"\x00", 1)
             expected_values.add(push[1] + b":" + sortable_token(sortable).encode())
     assert expected_values
-    assert len(json[4]) == len(set(json[4]))
-    assert set(json[4]) == expected_values
+    assert len(json[3]) == len(set(json[3]))
+    assert set(json[3]) == expected_values
 
 
 async def test_redis_commit_check_codes(mod_item_model):
@@ -740,7 +740,7 @@ async def test_commit_script_check_codes(item_ref, mod_auto_backend):
     keys = [client.row_key(item_ref, 1)]
 
     async def run(checks):
-        return await client.commit_script_(keys, [pack_payload([checks, [], {}, []])])
+        return await client.commit_script_(keys, [pack_payload([checks, [], []])])
 
     uniq = ["UNIQ", idx_key, b"[dup\x00", b"[dup\x00\xff"]
     assert await run([uniq + ["RACE", "Item.name id=7 insert"]]) == (
@@ -788,7 +788,7 @@ async def test_commit_script_range_count_check(item_ref, mod_auto_backend):
     lo, hi = client.range_normalize_(comp.dtype_map_["owner"], 5, 5, False)
 
     async def run(checks):
-        payload = pack_payload([checks, [], {}, [], []])
+        payload = pack_payload([checks, [], [], []])
         return await client.commit_script_(keys, [payload])
 
     assert await run([["CNT", idx_key, lo, hi, 2, "Item.owner"]]) == b"committed"

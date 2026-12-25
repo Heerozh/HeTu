@@ -111,7 +111,6 @@ commit
     CNT Entry.uid [3 .. 3] = 0 'Entry.uid observed absent'
     ZREM Entry 9: id 9, owner 2, seq[2] 5, uid 48
     DEL Entry 9
-    deleted 9
     RaceCondition: RACE: Range changed Entry.uid observed absent
 —— 第 6 个事务
 Unit.count(name=('44', '93'))  ZLEXCOUNT 之后插进：drop Unit 2
@@ -146,7 +145,6 @@ commit
     ZADD Unit 1: name 'abc', rank['a', 0] -1.0, slot[0] 0
     ZREM Unit 2: code b'ab', grade 2, id 2, key 111, name '44', owner -1, rank['', 0] 1.0, score 1.5, slot[0] 12
     DEL Unit 2
-    deleted 2
     PUBLISH Unit 1 2
     RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:2 exp:1 got:2
 —— 第 7 个事务
@@ -587,7 +585,6 @@ commit
     ZADD Entry 3: uid 41
     ZREM Entry 7: id 7, owner 0, seq[0] 1, uid 7
     DEL Entry 7
-    deleted 7
 —— 第 10 个事务
 Unit.count(grade=(2, '(2'))
 Unit.range(name=('(85', '(85'), desc=True)
@@ -899,7 +896,6 @@ commit
     CNT Entry.id [5 .. 5] = 0 'Entry.id'
     ZREM Entry 5: id 5, owner 3, seq[3] 3, uid -1
     DEL Entry 5
-    deleted 5
     RaceCondition: RACE: Version mismatch Entry:{CLU1}:id:5 exp:2147483647 got:false
 —— 第 8 个事务，只读 master
 Entry.count('uid', '[-6', -6, phantom_check=0)
@@ -975,7 +971,6 @@ commit
     DEL Pair 15
     ZREM Pair 3: a[6] 2, b[2] 6, id 3
     DEL Pair 3
-    deleted 15 3
 
 ======== 种子 399 ========
 —— 第 1 个事务，只读 master
@@ -1075,7 +1070,6 @@ commit
     DEL Unit 9
     ZREM Rare 0: heat -2.25, id 0, owner 0, uid -29
     DEL Rare 0
-    deleted 9 0
     PUBLISH Unit 9
     RaceCondition: RACE: Version mismatch Rare:{CLU1}:id:0 exp:4 got:false
 Unit.get(grade=1)
@@ -1163,7 +1157,6 @@ commit
     ZADD Entry 1000001: id 1000001, owner -1, uid -34
     ZREM Entry 6: id 6, owner 2, seq[2] 3, uid 52
     DEL Entry 6
-    deleted 6
     INCRBY Entry.seq[-1] 1
 
 ======== 种子 606 ========
@@ -1307,7 +1300,6 @@ commit
     DEL Unit 14
     ZREM Unit 8: code b'', grade 0, id 8, key 31, name '106', owner 0, rank['é', 1] -1.0, score 1.5, slot[1] 13
     DEL Unit 8
-    deleted 14 8
     PUBLISH Unit 13 14 8
     PUBLISH Unit.owner 2
     RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:14 exp:1 got:false
@@ -1361,7 +1353,6 @@ commit
     ZADD Rare 1000001: heat 1.5, id 1000001, owner 1, uid 42
     ZREM Rare 2: heat nan, id 2, owner 2, uid 49
     DEL Rare 2
-    deleted 2
     RaceCondition: RACE: Version mismatch Rare:{CLU1}:id:4 exp:4 got:5
 —— 第 10 个事务，只读 master
 Unit.count(key=(41, 41), phantom_check=True)
@@ -1431,7 +1422,6 @@ commit
     DEL Pair 13
     ZREM Pair 3: a[1] 0, b[0] 1, id 3
     DEL Pair 3
-    deleted 13 3
     RaceCondition: RACE: Version mismatch Pair:{CLU1}:id:13 exp:3 got:false
 Unit.range(grade=(0, '[127'), limit=1)
     AssertionError: Session must be used in `async with` block
@@ -1648,7 +1638,6 @@ commit
     ZADD Unit 0: code b'ab', grade 1, id 0, key 116, name '101', owner 3, rank['', 0] -inf, score 0.5, slot[0] 6
     ZREM Unit 7: code b'', grade 0, id 7, key 70, name '90', owner 0, rank['é', 1] 1.0, score 1.5, slot[1] 23
     DEL Unit 7
-    deleted 7
     PUBLISH Unit 0 7
     PUBLISH Unit.owner 3
     RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:7 exp:1 got:false
@@ -1678,7 +1667,6 @@ commit
     HSET Entry -9223372036854775808 _version=3 note=84
     ZREM Entry 19: id 19, owner -1, seq[-1] 2, uid 45
     DEL Entry 19
-    deleted 19
     RaceCondition: RACE: Range changed Entry.owner
 —— 第 4 个事务
 Entry.range('uid', 5, 1, limit=1)
@@ -1733,7 +1721,6 @@ commit
     CNT Entry.owner [0 .. 0] = 0 'Entry.owner'
     ZREM Entry 3: id 3, owner 3, seq[3] -3, uid 5
     DEL Entry 3
-    deleted 3
 —— 第 7 个事务，只读 master
 Unit.range(name=('19', '73'), limit=1, desc=True)
     master: ZRANGE Unit.name ['19' .. '73'] desc limit 1
@@ -1875,7 +1862,6 @@ commit
     ZADD Unit 16: score 0.0
     ZREM Unit 13: code b'a\x00b', grade 2, id 13, key 21, name '44', owner 0, rank['é', 0] -1.0, score 0.5, slot[0] 16
     DEL Unit 13
-    deleted 13
     PUBLISH Unit 16 13
     RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:16 exp:1 got:2
 —— 第 2 个事务
@@ -2052,7 +2038,6 @@ commit
     VER Entry 2=2
     ZREM Entry 2: id 2, owner 3, seq[3] 3, uid -13
     DEL Entry 2
-    deleted 2
 —— 第 10 个事务
 edit Unit 11：key=38
     HGETALL Unit 11
@@ -2172,7 +2157,6 @@ commit
     VER Entry 18=1
     ZREM Entry 18: id 18, owner -1, seq[-1] 1, uid 28
     DEL Entry 18
-    deleted 18
 —— 第 5 个事务
 Entry.range(seq=('(1', 1), owner=3)
 Entry.get(id=11)
@@ -2423,7 +2407,6 @@ commit
     ZADD Unit 0: slot[1] 14
     ZREM Unit 1: code b'(a', grade 127, id 1, key 32, name '90', owner -1, rank['', 1] -1.0, score nan, slot[1] 14
     DEL Unit 1
-    deleted 1
     PUBLISH Unit 0 1
 —— 第 7 个事务，只读 master
 Unit.count(kind='', zone=2, rank=('(-inf', 0.0))
@@ -2450,7 +2433,6 @@ commit
     DEL Unit 0
     ZREM Unit 4: code b'', grade 0, id 4, key 72, name '', owner 0, rank['', 0] 0.0, score 0.0, slot[0] 0
     DEL Unit 4
-    deleted 0 4
     PUBLISH Unit 0 4
 —— 第 8 个事务
 Pair.range(id=(19, 19), phantom_check=False, limit=1, desc=False)
@@ -2479,7 +2461,6 @@ commit
     CNT Pair.b[2] [6#1 .. 18446744073709551615] = 3 'Pair.b'
     ZREM Pair 14: a[9223372036854775808] 1, b[1] 9223372036854775808, id 14
     DEL Pair 14
-    deleted 14
     RaceCondition: RACE: Version mismatch Entry:{CLU1}:id:-3 exp:2 got:3
 —— 第 10 个事务，只读 master
 Unit.get(code=b'')
@@ -2508,7 +2489,6 @@ commit
     DEL Unit 8
     ZREM Unit 9223372036854775807: code b'', grade 1, id 9223372036854775807, key 98, name '91', owner 3, rank['a', 1] -1.0, score 0.5, slot[1] 13
     DEL Unit 9223372036854775807
-    deleted 8 9223372036854775807
     PUBLISH Unit 8 9223372036854775807
     RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:8 exp:2 got:3
 
@@ -2570,7 +2550,6 @@ commit
     CNT Rare.id [12 .. 12] = 1 'Rare.id'
     ZREM Rare 12: heat 0.0, id 12, owner 1, uid 7
     DEL Rare 12
-    deleted 12
 —— 第 3 个事务
 Rare.count(owner=(-inf, inf))
     ZLEXCOUNT Rare.owner [-2147483648 .. 2147483647]
@@ -2614,7 +2593,6 @@ commit
     DEL Unit 55
     ZREM Unit 69: code b'a\x00b', grade 1, id 69, key 17, name '19', owner -1, rank['a', 0] -inf, score 1.5, slot[0] 7
     DEL Unit 69
-    deleted 54 55 69
     PUBLISH Unit 54 55 69
     RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:55 exp:2147483647 got:false
 —— 第 5 个事务，只读 master
@@ -2661,7 +2639,6 @@ commit
     CNT Rare.uid [49 .. 49] = 0 'Rare.uid'
     ZREM Rare 59: heat nan, id 59, owner -1, uid 49
     DEL Rare 59
-    deleted 59
     RaceCondition: RACE: Version mismatch Rare:{CLU1}:id:59 exp:2 got:3
 —— 第 8 个事务
 Unit.range(name=('[106', '21'), _group={}, limit=-7)
@@ -2999,7 +2976,6 @@ commit
     DEL Unit 0
     ZREM Unit 8: code b'a\x00b', grade 2, id 8, key 19, name '56', owner 1, rank['a', 1] 1.0, score -2.5, slot[1] 9
     DEL Unit 8
-    deleted 0 8
     PUBLISH Unit 13 0 8
     RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:5 exp:2147483647 got:1
 —— 第 10 个事务
@@ -3014,7 +2990,6 @@ commit
     VER Entry 9=1
     ZREM Entry 9: id 9, owner -1, seq[-1] 2, uid 35
     DEL Entry 9
-    deleted 9
     RaceCondition: RACE: Version mismatch Entry:{CLU1}:id:9 exp:1 got:2
 
 ======== 种子 1438 ========
@@ -3033,7 +3008,6 @@ commit
     VER Unit 15=1 1=1
     ZREM Unit 15: code b'a\x00b', grade 1, id 15, key 31, name '85', owner -1, rank['', 1] 2.5, score 1.5, slot[1] 1
     DEL Unit 15
-    deleted 15
     PUBLISH Unit 15
 —— 第 2 个事务，id 都要自己给
 Pair.get_by_id(14)
@@ -3229,7 +3203,6 @@ commit
     DEL Unit 4
     ZREM Unit -9223372036854775808: code b'a', grade 2, id -9223372036854775808, key 42, name '49', owner 2, rank['', 1] 1.0, score 0.0, slot[1] 17
     DEL Unit -9223372036854775808
-    deleted 4 -9223372036854775808
     PUBLISH Unit 4 -9223372036854775808
     RaceCondition: RACE: Version mismatch Unit:{CLU1}:id:8 exp:1 got:2
 —— 第 10 个事务
@@ -3350,7 +3323,6 @@ commit
     CNT Unit.key [87 .. 87] = 1 'Unit.key'
     ZREM Unit 17: code b'\xff', grade 2, id 17, key 118, name '82', owner 1, rank['é', 1] 2.5, score nan, slot[1] 9
     DEL Unit 17
-    deleted 17
     PUBLISH Unit 17
 —— 第 5 个事务
 delete Entry 12
@@ -3394,7 +3366,6 @@ commit
     ZADD Entry -3: uid 46
     ZREM Entry 6: id 6, owner 3, seq[3] 4, uid -45
     DEL Entry 6
-    deleted 6
     INCRBY Entry.seq[-1] 2
     UniqueViolation: UNIQUE: Key already exists Entry.id id=1000002 insert
 —— 第 6 个事务

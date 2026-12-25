@@ -1010,7 +1010,7 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
         uniq_keys = [check[1] for check in payloads[-1][0] if check[0] == "UNIQ"]
         assert group_key("name", {"server": "", "zone": 1}) in uniq_keys
         assert group_key("slot", {"owner": 0}) in uniq_keys
-        assert payloads[-1][4] == []  # 不登记频道
+        assert payloads[-1][3] == []  # 不登记频道
         for change, expect in (
             ({"level": 2}, [("ZREM", zone1), ("ZADD", zone1)]),
             ({"zone": 2}, [("ZREM", zone1), ("ZADD", zone2)]),
@@ -1023,7 +1023,7 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
                     row[key] = value
                 await repo.update(row)
             assert level_writes() == expect, change
-            assert payloads[-1][4] == [], change
+            assert payloads[-1][3] == [], change
         assert raw_index_zset_keys(backend, slot_ref, "level") == [zone2]
         async with backend.session("pytest", 1) as session:
             repo = session.using(comp)

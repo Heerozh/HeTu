@@ -25,7 +25,7 @@ import msgpack
 import numpy as np
 
 from ....i18n import _
-from ..base import COMMIT_SEQ_LIMIT, ROW_ID_TOKEN_LEN, to_sortable_bytes
+from ..base import COMMIT_SEQ_LIMIT, to_sortable_bytes
 from .store import KEYSPACE_PREFIX, SQLiteStore
 
 
@@ -38,12 +38,10 @@ def _lua_str(value: Any) -> bytes:
     return str(value).encode()
 
 
-def _run_checks(
-    store: SQLiteStore, checks: list, deleted: dict, pushes: list
-) -> bytes | None:
+def _run_checks(store: SQLiteStore, checks: list, pushes: list) -> bytes | None:
     """
-    Phase 1: Checks。顺序即优先级：Python 把竞态类（VER、带 RACE 标记的 NX/UNIQ、区间的 CNT）排在
-    确定性类前面，这里首个失败即返回，所以同时存在两类冲突时先报 RACE。
+    Phase 1: Checks。顺序即优先级：组装时（native/src/commit.cpp）把竞态类（VER、带 RACE 标记的 NX/UNIQ、
+    区间的 CNT）排在确定性类前面，这里首个失败即返回，所以同时存在两类冲突时先报 RACE。
     """
     # 同一 payload 内两条 UNIQ 指向同一 (索引, 值) 的兜底（正常由本事务的缓存拦住）
     seen_uniq: set[bytes] = set()
@@ -188,24 +186,23 @@ def run_commit(
 ) -> bytes | list:
     """
     执行一次提交。packed 是 msgpack 打包的 payload（由 native/src/commit.cpp 组装，格式见 commit_v2.lua），
-    结构: [ [checks...], [pushes...], {deleted...}, [table_pubs...], [value_chans...],
-    [seq_allocs...] ]；按 `raw=True` 解开，和 Lua 里一样全是字节串，末尾缺的元素按空处理（同 Lua
-    的 nil）。cleanup_before 不为 None 时，顺手清掉这之前的通知（和提交同一个事务；校验不过时照样清）。
+    结构: [ [checks...], [pushes...], [table_pubs...], [value_chans...], [seq_allocs...] ]；按
+    `raw=True` 解开，和 Lua 里一样全是字节串，末尾缺的元素按空处理（同 Lua 的 nil）。
+    cleanup_before 不为 None 时，顺手清掉这之前的通知（和提交同一个事务；校验不过时照样清）。
 
     返回值同 Lua：成功时没有号要发是 ``b"committed"``，有号要发是 ``[b"committed", 各计数器发完
     之后的值, ...]``（顺序同 seq_allocs）；失败时是失败串。
     """
     payload: list = list(msgpack.unpackb(packed, raw=True))
-    payload += [None] * (6 - len(payload))
+    payload += [None] * (5 - len(payload))
     checks: list = payload[0] or []
     pushes: list = payload[1] or []
-    deleted: dict = payload[2] or {}
-    table_pubs: list = payload[3] or []
-    value_chans: list = payload[4] or []
-    seq_allocs: list = payload[5] or []
+    table_pubs: list = payload[2] or []
+    value_chans: list = payload[3] or []
+    seq_allocs: list = payload[4] or []
     with store.write_txn():
         # 校验只读：没通过时什么都还没写，不用回滚
-        failure = _run_checks(store, checks, deleted, pushes)
+        failure = _run_checks(store, checks, pushes)
         seq_next: dict[int, int] = {}  # seq_allocs 的下标（从 1 起）→ 下一个要发的号
         seq_lasts: list[int] = []
         if failure is None and seq_allocs:

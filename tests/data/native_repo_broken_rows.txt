@@ -328,7 +328,6 @@ commit
     HSET Unit 4 _version=9 note=18
     ZREM Unit 13: code b'\xff', grade 1, id 13, key 115, name '17', owner 3, rank['', 2] 2.5, score -2.5, slot[2] 9
     DEL Unit 13
-    deleted 13
     PUBLISH Unit 4 13
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4, 13}}]
 
@@ -681,7 +680,6 @@ commit
     HSET Unit 4 _version=10 note=18
     ZREM Unit 13: code b'\xff', grade 1, id 13, key 115, name '17', owner -1, rank['', 2] 2.5, score -2.5, slot[2] 9
     DEL Unit 13
-    deleted 13
     PUBLISH Unit 4 13
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4, 13}}]
 
@@ -918,7 +916,6 @@ commit
     HSET Unit 4 _version=10 note=18
     ZREM Unit 13: code b'\xff', grade 1, id 13, key 115, name '17', owner -1, rank['', 2] 2.5, score -2.5, slot[2] 9
     DEL Unit 13
-    deleted 13
     PUBLISH Unit 4 13
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4, 13}}]
 

@@ -492,8 +492,8 @@ def test_zset_lex_semantics(tmp_path):
 # ============ 提交与通知 ============
 
 
-def _commit(store, *, checks=(), pushes=(), deleted=None, table_pubs=(), chans=()):
-    payload = [list(checks), list(pushes), deleted or {}, list(table_pubs), list(chans)]
+def _commit(store, *, checks=(), pushes=(), table_pubs=(), chans=()):
+    payload = [list(checks), list(pushes), list(table_pubs), list(chans)]
     return run_commit(store, pack_payload(payload))
 
 
@@ -596,7 +596,7 @@ async def test_notify_cleanup_survives_failed_commit(tmp_path, monkeypatch):
     校验不过时本来就什么都没写，清理照做；出错时下一次提交接着清
     """
     client = SQLiteBackendClient(_dsn(tmp_path / "n.db"), False)
-    racing = pack_payload([[["VER", "t:C:{CLU1}:id:1", "7"]], [], {}, [], []])
+    racing = pack_payload([[["VER", "t:C:{CLU1}:id:1", "7"]], [], [], []])
 
     def seed_old_notify() -> None:
         old = time.time() - client.NOTIFY_TTL_SECONDS - 60

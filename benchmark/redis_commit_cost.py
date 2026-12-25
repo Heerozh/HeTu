@@ -17,8 +17,8 @@
           另有几种区间校验真正会付费的形状（只跑 rows=1），各自带 / 不带一条 CNT：
             ins / ins_cnt      : range 读空 → insert（NX + 2 条 UNIQ + 写整行 + 3 个索引）
             scan20 / scan20_cnt: range 读 20 行 → update 其中一行（20 条 VER）
-          payload 按 perf/publish-opt-in 之后的格式 [checks, pushes, deleted, table_pubs,
-          value_chans]；old/main/head 的通知放在 table_pubs 里，与 Lua 的表频道调用点同一格式。
+          payload 按现在的格式 [checks, pushes, table_pubs, value_chans]；old/main/head 的通知放在
+          table_pubs 里，与 Lua 的表频道调用点同一格式。
           测试 key 前缀为 hetu_probe:，结束后删除；notify-keyspace-events 结束后恢复原值。
           请对一个没有业务流量的 Redis 跑（会把主线程压满几十秒）。
 
@@ -161,7 +161,7 @@ def payload(variant: str, rows: int, i: int) -> bytes:
         value_chans = []
     if variant == "optin_cnt":
         checks += cnt_checks
-    return pack([checks, pushes, {}, pubs, value_chans])
+    return pack([checks, pushes, pubs, value_chans])
 
 
 def shape_payload(variant: str, i: int) -> list:
@@ -199,7 +199,7 @@ def shape_payload(variant: str, i: int) -> list:
         count = 20
     if variant.endswith("_cnt"):
         checks.append(["CNT", idx, lo, hi, count, "IntTable.owner"])
-    return [checks, pushes, {}, [], []]
+    return [checks, pushes, [], []]
 
 
 def replay_worker(args) -> int:

@@ -499,7 +499,7 @@ async def test_hsetseq_number_wins_over_stray_zero(log_ref, mod_auto_backend):
     assert b"seq" not in cmd[6:-2:2]  # 组装时已经把行里的 0 去掉了
     cmd[6:6] = [b"seq", b"0"]  # 模拟漏删
     counter = raw_seq_counter_key(backend, log_ref, owner=7)
-    assert payload[5] == [[counter.encode(), 1]]
+    assert payload[4] == [[counter.encode(), 1]]
     assert seq_rows == [(comp, [int(row.id)])]
     resp = await master.commit_script_(keys, [pack_payload(payload)])
     # 有号要发时提交脚本返回各计数器发完之后的值
@@ -511,7 +511,7 @@ async def test_hsetseq_number_wins_over_stray_zero(log_ref, mod_auto_backend):
 async def test_payload_without_commit_seq_unchanged(
     new_component_env, mod_auto_backend
 ):
-    """没有提交序号列的组件，payload 照旧是普通的 HSET，第 6 段为空"""
+    """没有提交序号列的组件，提交内容照旧是普通的 HSET，不带发号的那一段"""
     from hetu.data import BaseComponent, define_component, property_field
 
     @define_component(namespace="pytest", force=True)
@@ -524,8 +524,8 @@ async def test_payload_without_commit_seq_unchanged(
         await session.using(Plain).insert(Plain.new_row())
         _keys, payload, seq_rows = build_commit(session.idmap)
         session.discard()
-    # 没有号要发时不带第 6 段：提交脚本读到 nil，不建发号用的表
-    assert len(payload) == 5
+    # 没有号要发时不带最后一段：提交脚本读到 nil，不建发号用的表
+    assert len(payload) == 4
     assert seq_rows == []
     assert [cmd[0] for cmd in payload[1]] == [b"HSET", b"ZADD", b"ZADD"]
 

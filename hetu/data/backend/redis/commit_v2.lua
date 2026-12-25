@@ -1,27 +1,25 @@
 local cmsgpack = cmsgpack
 local unpack = unpack
 local redis_call = redis.call
-local string_match = string.match
 local ipairs = ipairs
 
 -- ARGV[1] 是 msgpack 序列化的 payload
--- 结构: [ [checks...], [pushes...], {deleted...}, [table_pubs...], [value_chans...], [seq_allocs...] ]
+-- 结构: [ [checks...], [pushes...], [table_pubs...], [value_chans...], [seq_allocs...] ]
 local payload = cmsgpack.unpack(ARGV[1])
 local checks = payload[1]
 local pushes = payload[2]
-local deleted = payload[3]
-local table_pubs = payload[4]
-local value_chans = payload[5]
+local table_pubs = payload[3]
+local value_chans = payload[4]
 -- 提交序号列（commit_seq）这次要发的号：[[计数器 key, 个数], ...]。没有号要发时不带这一段，
 -- 下面相关的表、循环都不建：所有提交都走这个脚本，不能让不用提交序号列的也多付开销
-local seq_allocs = payload[6]
+local seq_allocs = payload[5]
 -- 提交成功的返回值：没有号要发时是 "committed"；有号要发时是 {"committed", 各计数器发完之后的
 -- 值, ...}（顺序同 seq_allocs），Python 侧按 HSETSEQ 的顺序算出每一行拿到的号
 local committed = "committed"
 
 -- ============================================================================
 -- Phase 1: Checks
--- 顺序即优先级：Python 把竞态类（VER、带 RACE 标记的 NX/UNIQ、区间的 CNT）排在
+-- 顺序即优先级：组装时（native/src/commit.cpp）把竞态类（VER、带 RACE 标记的 NX/UNIQ、区间的 CNT）排在
 -- 确定性类前面，这里首个失败即返回，所以同时存在两类冲突时先报 RACE。
 -- ============================================================================
 if checks then

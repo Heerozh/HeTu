@@ -107,7 +107,6 @@ add_range_observation Fuzz47 观察20{Fuzz47.seq [3#9223372036854775807 .. 3]，
     ZADD Fuzz47 18: f0[b'a'] 2
     ZREM Fuzz47 5: f0[b'a'] 1, id 5, seq 2
     DEL Fuzz47 5
-    deleted 5
     PUBLISH Fuzz47 18 5
 
 ======== 种子 37 ========
@@ -717,7 +716,6 @@ local_index Fuzz32 id
     ZADD Fuzz32 15: id 15
     ZREM Fuzz32 -3: id -3, seq[1] 0
     DEL Fuzz32 -3
-    deleted -3
     PUBLISH Fuzz32 18 15 -3
     INCRBY Fuzz32.seq[255] 1
     INCRBY Fuzz32.seq[3] 1
@@ -821,7 +819,6 @@ add_clean Fuzz7 行9{_version=2147483646 f0=3 f1='é长é长é长' f2=2 f3=3 id=
     DEL Fuzz58 0
     ZREM Fuzz18 13: f1[0] 0, f2[0] -2.5, id 13, seq 3
     DEL Fuzz18 13
-    deleted 0 13
     PUBLISH Fuzz18 13
 
 ======== 种子 597 ========
@@ -882,7 +879,6 @@ row_state Fuzz9 3
     CNT Fuzz9.f3 [2 .. 2#3] = 1 'Fuzz9.f3'
     ZREM Fuzz9 18: f0 'b', f3 3, id 18, seq['b', 0, 2] 3
     DEL Fuzz9 18
-    deleted 18
 
 ======== 种子 612 ========
 absent_observation Fuzz13 'id' 16
@@ -1092,7 +1088,6 @@ filter Fuzz43
     VER Fuzz43 3=7 20=2147483647
     ZREM Fuzz43 3: f0 0.0, f1 0, id 3
     DEL Fuzz43 3
-    deleted 3
 
 ======== 种子 725 ========
 add_insert Fuzz31 行1{_version=0 f0=2 f1=2 id=5 note=3}
@@ -1750,7 +1745,6 @@ add_clean Fuzz55 []
     DEL Fuzz55 11
     ZREM Fuzz55 6: f0 4294967295, id 6
     DEL Fuzz55 6
-    deleted 11 6
     PUBLISH Fuzz55 12 2 11 6
     PUBLISH Fuzz55.f0 3
 
@@ -1842,7 +1836,6 @@ get Fuzz2 np.int64(14)
     HSET Fuzz10 12 _version=1 f1=abcd f2=1
     ZREM Fuzz10 12: f1 b'\x00b', f4[b'\x00b', 1] 0
     ZADD Fuzz10 12: f1 b'abcd', f4[b'abcd', 1] 0
-    deleted 14
     PUBLISH Fuzz10 6 12
     PUBLISH Fuzz10.f1 b'abcd'
 
@@ -2041,7 +2034,6 @@ mark_deleted Fuzz26 16
     ZADD Fuzz26 17: f1[b'a', 0, 3] 3, f2[3, 3] b'a', f3 3, f4[b'a', 3, 3] 1, id 17
     ZREM Fuzz26 16: f1[b'\x00b', 0, 3] 3, f2[3, 3] b'\x00b', f3 3, f4[b'\x00b', 1, 3] 3, id 16, seq[3, 3] 1
     DEL Fuzz26 16
-    deleted 16
     PUBLISH Fuzz26 17 16
     INCRBY Fuzz26.seq[3, 1] 1
     要发号的行 (Fuzz26, [17])
@@ -2157,7 +2149,6 @@ local_index Fuzz41 f1
     VER Fuzz41 8=7
     ZREM Fuzz41 8: f0['中'] inf, f1[65535, '中'] 3, id 8
     DEL Fuzz41 8
-    deleted 8
 
 ======== 一批里同一行读到三次 ========
 改成 3

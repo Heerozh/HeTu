@@ -31,7 +31,6 @@ from hetu.data.backend.base import (
     index_value_bytes_,
     member_row_id_,
     member_value_,
-    row_id_token_,
     to_sortable_bytes,
 )
 from hetu.data.backend.redis_model import RedisModelClient
@@ -176,16 +175,11 @@ class WireText:
         """提交的内容，一项一行"""
         parts = unpack_payload(packed)
         assert pack_payload(parts) == packed  # 长度、整数各有几种写法，都该用最短的那种
-        checks, pushes, deleted, tables, channels, *numbers = parts
+        checks, pushes, tables, channels, *numbers = parts
         assert numbers != [[]]  # 没有号要发时没有最后一段
         lines = _join(map(self.check, checks), " ")
         # 同一行连着加进、移出几个索引的，写在一行里
         lines += _join(map(self.push, pushes), ", ")
-        if deleted:
-            assert set(deleted.values()) == {True}
-            ids = [member_row_id_(token) for token in deleted]
-            assert [row_id_token_(row_id) for row_id in ids] == [*deleted]
-            lines.append(f"deleted {' '.join(map(str, ids))}")
         for channel, message in tables:
             comp, rest = self.table(channel)
             assert rest == RedisModelClient.TABLE_CHANNEL_SUFFIX
@@ -198,7 +192,7 @@ class WireText:
 
     def notices(self, packed: bytes) -> dict[str, set[int]]:
         """提交的内容里主动发的通知：{频道: 变动的行}。按值订阅的频道只叫醒，不带内容"""
-        _checks, _pushes, _deleted, tables, channels, *_numbers = unpack_payload(packed)
+        _checks, _pushes, tables, channels, *_numbers = unpack_payload(packed)
         found: dict[str, set[int]] = {channel.decode(): set() for channel in channels}
         for channel, ids in tables:
             found[channel.decode()] = set(map(int, unpack_payload(ids)))

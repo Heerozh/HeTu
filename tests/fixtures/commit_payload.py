@@ -1,5 +1,5 @@
 """
-提交脚本的输入 payload：`[checks, pushes, deleted, table_pubs, value_chans, seq_allocs]`，没有号要发时没有最后一段，
+提交脚本的输入 payload：`[checks, pushes, table_pubs, value_chans, seq_allocs]`，没有号要发时没有最后一段，
 格式见 redis/commit_v2.lua。看一个事务会发什么，从它的缓存组装出来；测提交脚本本身，自己拼一份
 """
 

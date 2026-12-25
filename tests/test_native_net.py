@@ -1722,7 +1722,7 @@ async def test_same_commands_as_redis_py(clients):
     fast, slow, ref = clients
     ids = [1, 2, 3]
     counters = [f"n:{i}" for i in range(3)]
-    keys, payload = [fast.row_key(ref, 1)], [pack_payload([[], [], {}, [], []])]
+    keys, payload = [fast.row_key(ref, 1)], [pack_payload([[], [], [], []])]
     calls = {
         "get": (ref, 1),
         "get_many": (ref, ids),

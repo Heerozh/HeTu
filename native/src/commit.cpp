@@ -56,7 +56,6 @@ public:
     std::string out;
 
     void array(std::size_t n) { sized(n, 16, 0x90, 0xdc); }
-    void map(std::size_t n) { sized(n, 16, 0x80, 0xde); }
     void raw(std::string_view s) {
         raw_header(s.size());
         out += s;
@@ -90,7 +89,6 @@ public:
         else if (v < 0x100000000) tagged(0xce, v, 4);
         else tagged(0xcf, v, 8);
     }
-    void yes() { out += '\xc3'; }
 
 private:
     void tagged(int tag, std::uint64_t v, int bytes) {
@@ -544,13 +542,6 @@ private:
         const char* old = t.clean(cached);
         const std::int64_t row_id = t.entry(cached).id;
         const Decimal id(row_id);
-        // 不分表：两张表里删了同一个 id，也只有一项
-        if (deleted_ids_.find(static_cast<std::uint64_t>(row_id)) < 0) {
-            deleted_ids_.add(static_cast<std::uint64_t>(row_id));
-            Packer& p = deleted_.next();
-            p.raw_from([&](std::string& out) { append_row_id_token(row_id, out); });
-            p.yes();
-        }
         add_version_check(row_prefix_, id, t.schema.row_version(old));
         for (int i = 0; i < static_cast<int>(t.schema.indexes.size()); i++) {
             locate(t, i, old, entry(0));
@@ -593,11 +584,10 @@ private:
 
     Ref assemble() {
         Packer head;
-        head.array(seq_allocs_.empty() ? 5 : 6);
+        head.array(seq_allocs_.empty() ? 4 : 5);
         head.array(race_.count + range_.count + replaced_.count + strict_.count);
-        Packer pushes, deleted, pubs, chans, allocs;
+        Packer pushes, pubs, chans, allocs;
         pushes.array(pushes_.count);
-        deleted.map(deleted_.count);
         pubs.array(table_pubs_.count);
         chans.array(value_chans_.count);
         // 没有号要发时不带这一段，提交脚本读到的是 nil
@@ -610,9 +600,9 @@ private:
             }
         }
         const std::string* parts[] = {
-            &head.out,    &race_.packer.out,    &range_.packer.out, &replaced_.packer.out,   &strict_.packer.out,
-            &pushes.out,  &pushes_.packer.out,  &deleted.out,       &deleted_.packer.out,    &pubs.out,
-            &table_pubs_.packer.out,            &chans.out,         &value_chans_.packer.out, &allocs.out,
+            &head.out,   &race_.packer.out,   &range_.packer.out, &replaced_.packer.out,  &strict_.packer.out,
+            &pushes.out, &pushes_.packer.out, &pubs.out,          &table_pubs_.packer.out,
+            &chans.out,  &value_chans_.packer.out,                &allocs.out,
         };
         std::size_t size = 0;
         for (const std::string* part : parts) size += part->size();
@@ -636,8 +626,7 @@ private:
     }
 
     const SessionCore& core_;
-    Section race_, range_, replaced_, strict_, pushes_, deleted_, table_pubs_, value_chans_;
-    KeyChain deleted_ids_;
+    Section race_, range_, replaced_, strict_, pushes_, table_pubs_, value_chans_;
     std::unordered_set<std::string> channels_;
     std::vector<SeqAlloc> seq_allocs_;
     std::unordered_map<std::string, std::size_t> seq_slots_;
