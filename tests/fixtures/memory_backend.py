@@ -1,6 +1,6 @@
 """
 内存里的后端：和 SQLite 后端一样模拟 Redis 的数据模型、跑同一份提交脚本（`sqlite/commit.py`），
-但没有 I/O、没有线程。给差分测试用：一个事务几毫秒，同一串操作做两遍时，读到的数据、协程的交错
+但没有 I/O、没有线程。给随机测试用：一个事务几毫秒，同一串操作做两遍时，读到的数据、协程的交错
 都一样。
 """
 
@@ -10,7 +10,7 @@ from bisect import bisect_left, bisect_right, insort
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, override
 
-from hetu.data.backend import RowFormat, Session, SessionRepository, TableReference
+from hetu.data.backend import Backend, BackendClient, RowFormat, TableReference
 from hetu.data.backend.base import parse_redis_int_
 from hetu.data.backend.redis_model import RedisModelClient
 from hetu.data.backend.sqlite.commit import run_commit
@@ -142,14 +142,14 @@ class MemoryClient(RedisModelClient):
         return run_commit(self.store, args[0])  # type: ignore[arg-type]
 
 
-class MemoryBackend:
-    """`Session` 用到的那部分 `Backend`"""
+class MemoryBackend(Backend):
+    """只有一个 `MemoryClient` 的后端，读写都在它上面"""
 
     def __init__(self, store: MemoryStore) -> None:
-        self.master = self.master_or_servant = MemoryClient(store)
+        # 不调 Backend.__init__：它按配置去连数据库
+        self._master = MemoryClient(store)
+        self._servants, self._all_clients = [], [self._master]
 
-    def repository_cls_(self) -> type[SessionRepository]:
-        return SessionRepository
-
-    def session(self, instance: str, cluster_id: int) -> Session:
-        return Session(self, instance, cluster_id)  # type: ignore[arg-type]
+    @property
+    def master_or_servant(self) -> BackendClient:
+        return self._master  # 不随机选，免得占用用例播了种的随机数

@@ -1,5 +1,5 @@
 """
-看得见发了哪些读库命令的后端：不管 repo 是哪种实现、连的是哪种数据库，都能数出一次操作读了几次索引、取了几行、用了几次往返
+看得见发了哪些读库命令的后端：不管连的是哪种数据库，都能数出一次操作读了几次索引、取了几行、用了几次往返
 """
 
 import itertools
@@ -50,8 +50,8 @@ async def watched_backend(
     """
     (后端, 它发出去的读库命令)。连的库和 `mod_auto_backend` 的是同一个。
 
-    Redis、Valkey 从网络上看，repo 是哪种实现都一样。SQLite 没有网络，原生集群的客户端会绕开代理自己去连各个节点，但这两种
-    后端只走 Python 版的 repo，包住客户端的方法就数得到
+    Redis、Valkey 从网络上看，ctx.repo 在内核里直接收发，不经过客户端的方法。SQLite 没有网络，原生集群的客户端会绕开代理
+    自己去连各个节点，但这两种后端的读都经过客户端的方法，包住就数得到
     """
     if backend_name in ("redis", "valkey"):
         tap = RedisTap()

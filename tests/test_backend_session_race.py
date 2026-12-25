@@ -1116,7 +1116,8 @@ async def test_unique_absent_then_delete_same_value_is_race(item_ref, mod_auto_b
 # ---------------------------------------------------------------------------
 # 同一事务里并发读同一行（asyncio.gather）：两个读都没命中缓存、都去读库，读回来时以缓存为准，
 # 和顺序执行时后一个命中缓存一样。别的协程在读的期间写这张表时，按 id 读仍是这样；range、非 id
-# 的 get 遇到改了查询列、截断读时删了行不保证（见 _range_read 的注释），这里只测改非查询列和删行。
+# 的 get 遇到改了查询列、截断读时删了行不保证（见 native/src/repo.cpp 的 IndexRead），这里只测改
+# 非查询列和删行。
 # 见 docs/superpowers/specs/2026-11-09-untracked-reads-design.md §5.1
 # ---------------------------------------------------------------------------
 

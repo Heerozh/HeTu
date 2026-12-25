@@ -11,14 +11,14 @@ import numpy as np
 import hetu
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import Backend, RaceCondition
-from hetu.data.backend.idmap import IdentityMap
 from hetu.data.backend.table import TableReference
+from hetu.native import core
 
 # Configuration
 # 可以通过环境变量配置Redis连接
 REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
-REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
-REDIS_DB = int(os.getenv("REDIS_DB", 0))
+REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
+REDIS_DB = int(os.getenv("REDIS_DB", "0"))
 REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", None)
 
 # Data Scale
@@ -83,7 +83,7 @@ async def benchmark_redis_upsert(redis_backend: Backend):
     client = redis_backend.master
     count = 0
     while True:
-        id_map = IdentityMap()
+        id_map = core.SessionCore()
 
         rand_number = random.randint(0, ACC_ID_RANGE)
         rows = await client.range(item_ref, "number", rand_number, limit=1)

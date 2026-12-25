@@ -990,7 +990,7 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
     original = master.commit_script_
 
     def capture(keys, args):
-        # 在提交脚本的入口看 payload：Python、C++ 两种组装都经过这里。索引 member 不是合法的 UTF-8
+        # 在提交脚本的入口看真正发出去的 payload。索引 member 不是合法的 UTF-8
         payloads.append(msgpack.unpackb(args[0], unicode_errors="surrogateescape"))
         return original(keys, args)
 

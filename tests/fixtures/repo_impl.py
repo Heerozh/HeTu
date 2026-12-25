@@ -20,7 +20,6 @@ from unittest.mock import patch
 import pytest
 
 from hetu.data.backend import Backend, Session, SessionRepository
-from hetu.data.backend.idmap import IdentityMap
 from hetu.data.backend.redis import RedisBackendClient
 from hetu.data.backend.redis_model import RedisModelClient
 from hetu.native import core
@@ -119,6 +118,8 @@ class PythonSession(Session):
         self.clean()
 
     def clean(self):
+        from hetu.data.backend.idmap import IdentityMap
+
         super().clean()
         self._idmap = IdentityMap()
 
@@ -132,16 +133,3 @@ def python_url(url: str) -> str:
     对 redis-py 没有影响
     """
     return url + "?health_check_interval=0"
-
-
-def use_python_repo(monkeypatch: pytest.MonkeyPatch) -> None:
-    """从现在起 `Session.using()` 给的都是 Python 版的 repo"""
-    monkeypatch.setattr(
-        Session, "using", lambda self, comp_cls: SessionRepository(self, comp_cls)
-    )
-
-
-@pytest.fixture
-def python_repo(monkeypatch):
-    """整个用例都用 Python 版的 repo"""
-    use_python_repo(monkeypatch)
