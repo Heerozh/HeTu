@@ -88,6 +88,12 @@ The environment variable `HETU_NATIVE` picks the implementation:
 A failed build is not reported by default when installing from source. Install
 with `HETU_NATIVE_BUILD=1` to see the compiler's errors.
 
+Even with the core installed, these still run on pure Python: the SQLite
+backend; native Redis Cluster (`raw_clustering`); `rediss://` and `unix://`
+URLs; URLs with an option the core does not know, such as
+`?retry_on_timeout=true`. The first time a worker reads or writes a Redis
+address it logs whether that address uses the core and, if not, why.
+
 ## Redis topology
 
 ### Master + read replicas (baseline)
@@ -254,6 +260,10 @@ population while staying consistent.
   shared by all concurrent System calls of a worker. In native cluster mode
   (`raw_clustering`) commits use a pool of their own, so each master node can
   see up to another `workers × max_connections`.
+- With the [C++ core](#c-core-optional), row and index reads and commits use the
+  core's own pool, also capped at `max_connections`. The remaining commands
+  still use the original pool, which normally holds only a few connections; in
+  the worst case each node sees up to another `workers × max_connections`.
 - Redis caps at ~10K connections per instance; with the defaults that is
   ~150 workers per instance. Scale subscription *throughput* (not connections)
   by adding `servants`: each worker's pub/sub connection and reads are spread

@@ -81,8 +81,8 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
     _lag_free: bool | None = None
     # 每个地址一个 C++ 连接池，见 native_pool_。None 是还没建，空的是用不了内核
     _native_pools: list[Any] | None = None
-    # 用不了内核的原因提示过了
-    _native_refused = False
+    # 用没用上内核，打过日志了
+    _native_reported = False
 
     def load_commit_scripts(self, file: str | Path):
         # read file to text
@@ -184,20 +184,23 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
 
     def _open_native_pools(self) -> list[Any]:
         reason = native.why_unsupported(self.urls, self.raw_clustering)
-        if not reason:
-            return [
-                native.open_pool(cast(redis.asyncio.Redis, aio))
-                for aio in self._async_ios
-            ]
-        if not self._native_refused:
-            self._native_refused = True
-            logger.info(
-                _(
-                    "ℹ️ [💾Redis] {url} 的读写不走 C++ 内核，改用纯 Python 实现"
-                    "（结果一样，只是慢一些）：{reason}"
-                ).format(url=mask_url_password(self.urls[0]), reason=reason)
-            )
-        return []
+        if not self._native_reported:
+            self._native_reported = True
+            url = mask_url_password(self.urls[0])
+            if reason:
+                logger.info(
+                    _(
+                        "ℹ️ [💾Redis] {url} 的读写不走 C++ 内核，改用纯 Python 实现"
+                        "（结果一样，只是慢一些）：{reason}"
+                    ).format(url=url, reason=reason)
+                )
+            else:
+                logger.info(_("✅ [💾Redis] {url} 的读写走 C++ 内核").format(url=url))
+        if reason:
+            return []
+        return [
+            native.open_pool(cast(redis.asyncio.Redis, aio)) for aio in self._async_ios
+        ]
 
     def _close_native_pools(self) -> None:
         for pool in self._native_pools or ():

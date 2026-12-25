@@ -43,6 +43,11 @@ A few invariants that surprise new users:
   does not fit. Check the length of strings that come from clients (names,
   order ids and the like) with `MyComp.str_max_len("name")` before storing or
   querying them, and reject the ones that are too long.
+- **Columns hold numbers, strings or bytes only.** A column annotated as `list`,
+  `dict` or any other Python class is rejected when the component is defined.
+  Give an enum a numeric type:
+  `kind: ItemKind = hetu.property_field(ItemKind.SWORD, dtype=np.int8)`. You
+  read back an integer, which compares directly to the members of an `IntEnum`.
 - **Bytes columns are fixed-width too, and drop trailing `\x00`.**
   `dtype="S16"` is a 16-byte column: longer values are truncated as well (UTF-8
   text may be cut in the middle of a character and then fail to decode, so

@@ -1958,8 +1958,9 @@ async def test_real_handshake(redis_url, open_pool):
 
 
 @use_standalone_redis
-async def test_client_close_and_reset(request, backend_name):
-    """关闭后端时内核的连接也关掉；换事件循环时丢掉、下次重建"""
+async def test_client_close_and_reset(request, backend_name, caplog):
+    """关闭后端时内核的连接也关掉；换事件循环时丢掉、下次重建。日志里说一次走的是内核"""
+    caplog.set_level(logging.INFO, logger="HeTu.root")
     backend = Backend(backend_config_by_name(backend_name, request))
     client = cast(RedisBackendClient, backend.master)
     ref = TableReference(NetRow, "native_net", 1)
@@ -1971,6 +1972,8 @@ async def test_client_close_and_reset(request, backend_name):
     assert await client.get(ref, 1) is None
     second = client.native_pool_()
     assert second is not first
+    told = [r.getMessage() for r in caplog.records if "C++ 内核" in r.getMessage()]
+    assert len(told) == 1 and client.urls[0] in told[0]
     await backend.close()
     assert counts(second)
     with pytest.raises(ConnectionError):

@@ -68,6 +68,8 @@ python -c "from hetu.native import core, why_not; print(core or why_not)"
 
 从源码安装时，编译失败默认不报错；设 `HETU_NATIVE_BUILD=1` 再装，就能看到编译器的报错。
 
+装上了内核，下面这些情况仍走纯 Python：SQLite 后端；Redis 原生集群（`raw_clustering`）；`rediss://`、`unix://` 地址；地址里带了内核不认识的选项（比如 `?retry_on_timeout=true`）。worker 启动后第一次读写某个 Redis 时会打一行日志，说明这个地址走没走内核、不走的原因。
+
 ## Redis 拓扑
 
 ### 主节点 + 只读副本（基准方案）
@@ -154,6 +156,8 @@ backends:
   所以每台副本的连接数 ≈ `workers × (1 + max_connections)`，与在线用户数无关。
 - 主节点连接数同样 ≈ `workers × (1 + max_connections)`，池由该 worker 的所有并发 System 调用共享。原生集群模式
   （`raw_clustering`）下提交事务另有自己的连接池，每个主节点最多再多 `workers × max_connections` 条。
+- 用上 [C++ 内核](#c-内核可选)时，行、索引的读和提交走内核自己的连接池，上限同样是 `max_connections`；其余命令仍走
+  原来的池，平时只占几条，极端情况下每台再多 `workers × max_connections` 条。
 - Redis 单实例连接数上限约为 10K，按默认值算一个实例可挂 ~150 个 worker。要扩展的是订阅**吞吐量**而不是
   连接数：增加 `servants`，每个 worker 的 pub/sub 连接和读取会随机分摊到各副本上。
 
