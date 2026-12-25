@@ -1,6 +1,11 @@
 [build-system]
-# babel：setup.py 打 wheel 时把 hetu/i18n 的 .po 编译成 .mo
-requires = ["setuptools>=80", "setuptools-scm[simple]>=8", "babel>=2.18.0"]
+# babel：setup.py 打 wheel 时把 hetu/i18n 的 .po 编译成 .mo；numpy：编译 C++ 内核要它的头文件
+requires = [
+    "setuptools>=80",
+    "setuptools-scm[simple]>=8",
+    "babel>=2.18.0",
+    "numpy>=2.3.2,<3",
+]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -127,6 +132,14 @@ line-length = 88
 # PYI041：int | float 比单写 float 直观，不依赖类型检查器的数字提升隐式规则
 # TRY401：日志消息里带 {type(e).__name__}:{e} 是有意的，首行摘要 / replay 日志要用
 ignore = ["PYI041", "TRY401"]
+
+[tool.uv]
+# C++ 内核的源码改了，uv run / uv sync 会自动重新编译
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.py" },
+    { file = "native/src/*" },
+]
 
 [tool.uv.workspace]
 members = ["benchmark", "ClientSDK/python"]

@@ -1,13 +1,19 @@
 """
 只为构建钩子存在，包的元数据都在 pyproject.toml。
 
+C++ 内核（native/src，编译成 hetu._native）是可选的：没有编译器、编译失败时照常装，运行时退回纯 Python
+实现（见 hetu/native.py）。环境变量 HETU_NATIVE_BUILD：0 不编译；1 编译失败就算安装失败（发版、CI 用）；
+HETU_NATIVE_SANITIZE=address 编带 ASan 的（只支持 GCC / Clang）。
+
 .mo 不进 git（.gitignore），打 wheel 时由这里把 hetu/i18n 下各语言的 messages.po
 编译进包；没有 .mo 时 hetu.i18n 的 gettext 静默回落成原文（中文），译文等于没发出去。
 """
 
+import os
+import sys
 from pathlib import Path
 
-from setuptools import setup
+from setuptools import Extension, setup
 from setuptools.command.build_py import build_py
 
 
@@ -47,4 +53,39 @@ class BuildPyWithCatalogs(build_py):
             yield po, dst / po.relative_to(src).with_suffix(".mo")
 
 
-setup(cmdclass={"build_py": BuildPyWithCatalogs})
+def native_extensions() -> list[Extension]:
+    mode = os.environ.get("HETU_NATIVE_BUILD", "").strip()
+    if mode == "0":
+        return []
+    import numpy
+
+    src = Path("native", "src")
+    if sys.platform == "win32":
+        compile_args = ["/std:c++20", "/O2", "/utf-8", "/EHsc", "/W3", "/permissive-"]
+        link_args, libraries = [], ["ws2_32"]
+    else:
+        compile_args = ["-std=c++20", "-O2", "-fvisibility=hidden", "-Wall", "-Wextra"]
+        # CPython 的结构体、方法表就是这么写的
+        compile_args += ["-Wno-missing-field-initializers", "-Wno-cast-function-type"]
+        link_args, libraries = [], []
+        if sanitize := os.environ.get("HETU_NATIVE_SANITIZE", "").strip():
+            flags = [f"-fsanitize={sanitize}", "-fno-omit-frame-pointer", "-g", "-O1"]
+            compile_args += flags
+            link_args += flags
+    return [
+        Extension(
+            "hetu._native",
+            # 用相对路径、正斜杠：setuptools 不收绝对路径
+            sources=sorted(p.as_posix() for p in src.glob("*.cpp")),
+            depends=sorted(p.as_posix() for p in src.glob("*.hpp")),
+            include_dirs=[src.as_posix(), numpy.get_include()],
+            extra_compile_args=compile_args,
+            extra_link_args=link_args,
+            libraries=libraries,
+            language="c++",
+            optional=mode != "1",
+        )
+    ]
+
+
+setup(cmdclass={"build_py": BuildPyWithCatalogs}, ext_modules=native_extensions())
