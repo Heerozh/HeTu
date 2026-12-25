@@ -18,7 +18,8 @@ System、asyncio、WebSocket、订阅、命令行都留在 Python，worker 仍�
 ## 2. 原则
 
 1. **Python 版是标准答案**。C++ 版的行为以它为准，包括报什么异常、按什么顺序写。对不上就是 C++ 版的 bug；觉得 Python 版不对的，记下来，不
-   顺手改。
+   顺手改。审查时找到两处例外，单独提交、两边一起改了：`range` 取行期间，同事务的别的协程改了已在缓存里的行，交回的是旧内容（接着
+   `update` 会盖掉别人的修改）；字段类型写成 Python 对象（枚举、`list`）的，定义组件时就报错（§6.1）。
 2. **内核是可选的**。没编译、被关掉、连接方式不支持（§6.5）时走纯 Python，行为一样，只是慢。SQLite 后端一直走 Python。
 3. **热路径 C++，冷路径 Python**。常见写法全程在 C++ 里跑完；碰到少见的写法、会报错的参数，C++ 在动手之前就「拒收」，整个调用交给原来的
    Python 方法。它跑在同一份事务缓存、同一套收发上（L1～L3 已经换掉了），所以结果、报错天然和原来一样，C++ 里不用再写一遍。
@@ -79,6 +80,9 @@ L1～L3 换完，大头已经省下来了；L4 再把它们在 C++ 里串起来�
 多行是 `hetu.data.rows.RowArray`，`np.recarray` 的子类。要它是因为 `view(np.recarray)` 会把元素类型改回 `np.record`；顺带把取列、切片这两样
 原来用 Python 写的换掉了，快 3～7 倍。
 
+**不收 Python 对象的列**。类型写成枚举、`list` 又没给 dtype 的，numpy 当成 object 列：存进库里是文本，读回来是字符串，本来就没真正能用；内核按
+字节拷行，还会乱了它们的引用计数。现在定义组件时就报错。旧库里已经有的，迁移时照样能加载旧 schema，走 Python 版的解码。
+
 编码规则（可排序字节、member、组前缀、频道 token）照 `base.py`、`redis_model.py`。少见的类型（float16、复数、时间）和不规范的文本退回 Python
 转换，不在 C++ 里模仿 numpy。
 
@@ -93,6 +97,7 @@ class Op {                       // 一次异步操作
 public:
     virtual ~Op() = default;
     virtual bool start() = 0;    // 第一次被 await 时调。返回 true：已经有结果；false：要等，之后由 wake() 叫醒
+    virtual bool resume();       // 叫醒之后在 Task 里调。返回 false：还要再等一趟。默认 true
     virtual Ref result() = 0;    // 返回结果或抛 PyError。在等它的 Task 里执行，可以调 Python 代码
     virtual void cancel() {}     // 等的人不等了（取消、close）。之后不再调 result()
 protected:
@@ -104,7 +109,7 @@ Ref make_awaitable(std::unique_ptr<Op> op, PyObject* qualname);
 等待用 `loop.create_future()` 加 `_asyncio_future_blocking`，所以 `asyncio.timeout`、取消、上下文变量都照旧。
 
 **一次操作占一条连接**（`net.hpp`），发完收齐就还，不和别的操作共用（不合批）。一次操作可以接着发几轮命令（先 ZRANGE、再 HGETALL），中间不用
-叫醒 Task。
+叫醒 Task；要先回到 Task 里看看再决定发什么的，覆盖 `more()`，再上网一趟。
 
 ```cpp
 struct Elem {                    // 回复按先序摊平成一串，指针只在 on_reply 期间有效
@@ -116,9 +121,12 @@ struct Reply { const Elem* elems; std::size_t size; };
 
 class NetOp : public Op {
 protected:
-    explicit NetOp(Pool& pool);
+    virtual bool prepare();                                           // 第一次被 await 时：要上网就 use(pool)、返回 true
     virtual int send(CommandWriter& out) = 0;                         // 拿到连接：写命令，返回要收几条回复
     virtual int on_reply(const Reply& reply, CommandWriter& out) = 0; // 处理一条回复。还要接着发就写进 out、返回多收几条，否则 0
+    virtual int on_error(const Elem& error, CommandWriter& out);      // 回的是错误。默认抛 redis-py 对应的异常
+    virtual bool more();                                              // 收齐了、回到 Task 里：返回 true 就再上网一趟
+    virtual Ref value() = 0;                                          // 做完了，在 Task 里造结果
 };
 ```
 
@@ -128,15 +136,23 @@ protected:
 `ConnectionError("No connection available.")`，排队时间记进 `STATS.pool_wait`。
 
 - **建连接、握手留在 Python**（`async def connect()`，返回握完手的非阻塞 socket）：地址解析、口令、选库都是冷路径。一律用 RESP2，不发 HELLO。
-- **空闲连接被对端关掉**：读事件一到就从池里拿掉，不会被取出来用。
-- **超时**：整个池一个定时器，每隔一段时间扫一遍，不给每条命令挂定时器。
+  没有别的命令要发时发一条 PING，至少来回一次才算连上：前面有代理、端口转发时，后面的 Redis 没起来 TCP 也连得通。
+- **没建成的连接算谁的**：由它开始建之前就在排队的里面最靠前的承担，报错。都是那之后才来的就谁也不算，另建。
+- **空闲连接**：读事件一到（断开、来了不请自来的数据）就从池里拿掉；取出来用之前再看一眼，事件循环可能还没来得及通知。
+- **什么时候能还**：回复收齐、接收缓冲空了、命令也发完了。命令没发完回复就齐了的（服务端嫌它太大）关掉，不然下一条命令会接在半条旧命令后面。
+- **超时**：整个池一个定时器，定在最早到期的那个时刻，不给每条命令挂定时器。
 - **取消**：回复还没到就取消的，连接等那条迟到的回复收完再还，不能串给下一个操作。
-- **断线、超时时的在途操作**：抛 redis-py 的 `ConnectionError` / `TimeoutError`，连接关掉。
+- **断线、超时时的在途操作**：抛 redis-py 的 `ConnectionError` / `TimeoutError`，连接关掉。命令没发完就断的肯定没执行，换一条连接从头再来，最多三
+  次；只在用过的连接上这么做，新建的也发不出去就直接报错。
 - 异常类型一律用 redis-py 的，错误回复用它的 `parse_error` 转，外面按原来的类型接。
 
 **提交**：EVALSHA，回 NOSCRIPT 就载入再发。整条命令交给内核之后断线、超时就抛；没发完就断的可以换条连接重发。
 
-**接线**：`RedisBackendClient` 的读写方法里，有 `Pool` 就用它，否则照旧走 redis-py。`Pool` 在第一次用到时按当前事件循环建。
+**重入**。内核调 Python（增减监听、定时、叫醒 Task、`str(id)`、解码的退路）时，Python 可能转回来取消操作、开始新操作、关掉整个池、丢掉最后一个引
+用。所以调之前先拿着要接着用的对象，调完重新看一遍状态。
+
+**接线**：`RedisBackendClient` 的读写方法里，有 `Pool` 就用它，否则照旧走 redis-py。`Pool` 在第一次用到时按当前事件循环建。两个池并存，上限都是
+`max_connections`；redis-py 的那个只剩少量命令在用，平时只占几条。
 
 ### 6.3 L1、L2：事务缓存、提交组装
 
@@ -160,24 +176,30 @@ SessionRepository)` 仍成立，没搬的方法继承现成的。
 - 其余写法（`_group`、要转换类型的值、不合法的参数）拒收，整个调用交给 `SessionRepository` 的原方法。读在调用的当时就拒收；写要到 await 时才知道会
   不会报错，那时缓存还没动，再把原方法跑一遍。
 - 和协程一样，第一次被 await 时才开始做事，事务的状态以那一刻为准。
-- 一次 `range` 从查索引、合并本事务的改动、取行到登记观察，只叫醒 Task 一次，全在一条连接上。
+- 一次 `range` 从查索引、取行到登记观察，只叫醒 Task 一次，全在一条连接上。本事务改过这个索引的叫醒两次：收到索引先回到 Task，合并了本事务的改动、截
+  到 `limit`，再去取行。在回调里合并的话，要是同一事务的别的协程（`gather`）先跑、又改了这张表，结果就和 Python 版不一样了。
+- 各行的内容都到最后交回去时才从缓存里拿，交回的总是那一刻的样子。交回旧的，调用方改完 `update` 回去就把别人的修改盖掉了。
 - 选节点的规则照 `Session.master_or_servant`；`only_master`、`master_weight` 照旧。
 - 用哪个类由 `Session.using` 定：后端的每个节点都用得了内核的连接池才用 `NativeRepository`，结论按事件循环记着。
+- `ctx.repo` 不拿着事务缓存，只记着是哪一份：每个连接都留着最近一次调用的 ctx，拿着的话，空闲的连接各占一份读过的行。
+- `upsert()` 返回的对象只管 `async with`：留了 `insert`、`row_data`、`clean_data`、`repo`，只能读；`UpsertContext` 别的属性（`index_name`、
+  `query_value` 等）没有，它们没写进文档，仓库里也没人用。
 - 内核不经过 `BackendClient.range_read_`、`get_many_array_`、`get`、`range_count_`。要在读索引和取行之间插入并发、数读了几次库的测试，用
   `tests/fixtures/redis_tap.py` 在网络层做，两种实现都能测。
 
 ### 6.5 什么时候退回 Python
 
-`raw_clustering`；`rediss://`；事件循环不支持 `add_reader`（Windows 上 `asyncio.run` 默认的 Proactor）；URL 里有内核不认识的选项。按客户端判定，
-退回时打一条日志说明原因，之后不再提示。
+`raw_clustering`；`rediss://`、`unix://`；事件循环不支持 `add_reader`（Windows 上 `asyncio.run` 默认的 Proactor）；URL 里有内核不认识的选项。按客户端
+判定，第一次用到时打一条日志，说明走没走内核、不走的原因。
 
 ## 7. 测试
 
 - **两种实现都跑现有测试**：`HETU_NATIVE=1` 和 `HETU_NATIVE=0` 各跑一遍全量，CI 上也是。
 - **差分测试**：随机生成输入或操作序列，两边都做，比结果、比异常类型、比 payload。随机种子固定，失败时能照种子重放。每个模块都要有。
-- **内存错误**：Linux 上用 `HETU_NATIVE_SANITIZE=address` 编一份，跑 C++ 相关的测试，不能有报告。
+- **内存错误**：`bash scripts/native_asan.sh [pytest 参数]`，在 Linux 容器里带 ASan、UBSan、标准库断言编一份，跑 C++ 相关的测试，不能有报告。
 - **泄漏**：循环跑几万次，看引用计数和内存不涨。
-- **测内部实现的用例**：拦截了 Python 方法、在内核里不会经过的，改成只在纯 Python 下跑，要在用例上写明原因；不能只为了通过就跳过。
+- **测内部实现的用例**：内核版的 repo 不经过客户端的读方法，拦它们模拟副本落后、数读了几次库，拦了也白拦，断言「没读过」的还会空过。优先改成从网
+  络上拦（`tests/fixtures/redis_tap.py`），两种实现都测；实在是测 Python 版内部步骤的，用例带 `python_repo` 固定用它。
 
 ## 8. 打包
 
