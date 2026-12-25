@@ -883,7 +883,16 @@ NetOp::NetOp(Pool& pool) : pool_(Ref::borrow(pool.object())) {}
 
 Pool& NetOp::pool() const { return pool_of(pool_.get()); }
 
+void NetOp::use(Pool& pool) { pool_ = Ref::borrow(pool.object()); }
+
 bool NetOp::start() {
+    if (!prepare()) return true;
+    pool().submit(*this);
+    return false;
+}
+
+bool NetOp::resume() {
+    if (error_ || !more()) return true;
     pool().submit(*this);
     return false;
 }
@@ -893,7 +902,9 @@ Ref NetOp::result() {
     return value();
 }
 
-void NetOp::cancel() noexcept { pool().withdraw(*this); }
+void NetOp::cancel() noexcept {
+    if (pool_) pool().withdraw(*this);
+}
 
 int NetOp::traverse(visitproc visit, void* arg) {
     if (int r = visit_ref(pool_, visit, arg)) return r;

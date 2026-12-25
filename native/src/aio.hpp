@@ -22,6 +22,8 @@ public:
 
     // 第一次被 await 时调。返回 true：已经有结果；false：要等，之后由 wake() 叫醒。抛异常就是这次操作失败
     virtual bool start() = 0;
+    // 被 wake() 叫醒之后，在等它的 Task 里调。返回 true：可以取结果了；false：还要再等，之后再 wake() 一次
+    virtual bool resume() { return true; }
     // 返回结果，或者抛 PyError。在等它的 Task 里执行，可以调 Python 代码
     virtual Ref result() = 0;
     // 等的人不等了（取消、close）。之后不再调 result()。操作可能已经做完、只是结果还没取

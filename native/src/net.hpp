@@ -40,6 +40,7 @@ struct Waiter {
 class NetOp : public Op {
 public:
     bool start() final;
+    bool resume() final;
     Ref result() final;
     void cancel() noexcept final;
     // 子类持有 Python 对象的要覆盖它，先调这里的
@@ -47,6 +48,13 @@ public:
 
 protected:
     explicit NetOp(Pool& pool);
+    // 到真正开始时才知道用哪个连接池、用不用上网的：不给连接池，覆盖 prepare()
+    NetOp() = default;
+    // 第一次被 await 时先调它。要上网就用 use() 定下连接池、返回 true；不用上网，已经有结果了，返回 false
+    virtual bool prepare() { return true; }
+    void use(Pool& pool);
+    // 收齐一趟的回复、回到等它的 Task 里之后调，可以调 Python 代码。返回 true：再上网一趟，从 send() 开始
+    virtual bool more() { return false; }
 
     // 拿到连接了：写第一轮命令，返回要收几条回复（至少 1）。抛异常就是这次操作失败，连接不受影响。
     // 哪一轮的命令没发完连接就断了，会换一条连接从头再来，这时会再调一次 send，前几轮攒下的东西要清掉。所以会改数据的

@@ -10,7 +10,7 @@ namespace {
 
 enum class State : std::uint8_t {
     Created,   // 还没有人 await
-    Starting,  // 正在 Op::start() 里
+    Running,   // 正在 Op 的 start()、resume() 里
     Waiting,   // 在等 fut
     Ready,     // 做完了，等 Task 回来取结果
     Done,      // 结果已经取走，或者被取消、关闭
@@ -47,18 +47,13 @@ PySendResult resume(PyObject* self, PyObject* value, PyObject** out) noexcept {
     AwaitableObject* a = cast(self);
     *out = nullptr;
     try {
+        bool first = false;
         switch (a->state) {
-            case State::Created: {
+            case State::Created:
                 if (value != Py_None) raise(PyExc_TypeError, "can't send non-None value to a just-started coroutine");
-                a->state = State::Starting;
-                if (a->op->start()) break;
-                if (a->state != State::Ready) a->fut = new_future().release();
-                if (a->state == State::Ready) break;  // 还没开始等就做完了
-                a->state = State::Waiting;
-                *out = Py_NewRef(a->fut);
-                return PYGEN_NEXT;
-            }
-            case State::Starting:
+                first = true;
+                break;
+            case State::Running:
                 raise(PyExc_ValueError, "coroutine already executing");
             case State::Waiting:
                 // Task 只会在 fut 完成后才回来，提前来的是别的人
@@ -68,13 +63,22 @@ PySendResult resume(PyObject* self, PyObject* value, PyObject** out) noexcept {
             case State::Done:
                 raise(PyExc_RuntimeError, "cannot reuse already awaited coroutine");
         }
+        for (;;) {
+            a->state = State::Running;
+            if (std::exchange(first, false) ? a->op->start() : a->op->resume()) break;
+            if (a->state != State::Ready) Ref::steal(std::exchange(a->fut, new_future().release()));
+            if (a->state == State::Ready) continue;  // 还没开始等就做完了
+            a->state = State::Waiting;
+            *out = Py_NewRef(a->fut);
+            return PYGEN_NEXT;
+        }
         a->state = State::Done;
         *out = a->op->result().release();
         return PYGEN_RETURN;
     } catch (...) {
         translate_exception();
-        if (a->state == State::Starting) {
-            // start() 失败，或者开始等了却没造出 Future
+        if (a->state == State::Running) {
+            // start()、resume() 失败，或者开始等了却没造出 Future
             a->state = State::Done;
             PyObject* error = PyErr_GetRaisedException();
             a->op->cancel();
@@ -114,9 +118,9 @@ PyObject* awaitable_send(PyObject* self, PyObject* value) {
     return nullptr;
 }
 
-// 等的人不等了。正在 start() 里时不行，和协程一样报错
+// 等的人不等了。正在执行时不行，和协程一样报错
 bool abandon(AwaitableObject* a) {
-    if (a->state == State::Starting) {
+    if (a->state == State::Running) {
         PyErr_SetString(PyExc_ValueError, "coroutine already executing");
         return false;
     }
@@ -231,9 +235,9 @@ PyType_Spec awaitable_spec = {
 
 void Op::wake() noexcept {
     const State old = self_->state;
-    if (old != State::Starting && old != State::Waiting) return;
+    if (old != State::Running && old != State::Waiting) return;
     self_->state = State::Ready;
-    if (old == State::Starting) return;  // 还在 start() 里，没有人在等
+    if (old == State::Running) return;  // 还在 start()、resume() 里，没有人在等
     if (Ref r = Ref::steal(PyObject_CallMethodOneArg(self_->fut, s_set_result, Py_None)); !r) {
         // Task 刚被取消时 fut 也已经取消了，CancelledError 马上会从 throw() 进来，不用再叫
         if (PyErr_ExceptionMatches(invalid_state_error)) PyErr_Clear();
