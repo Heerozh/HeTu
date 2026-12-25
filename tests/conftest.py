@@ -7,6 +7,9 @@ import pytest
 os.environ["LANGUAGE"] = "zh_CN"
 os.environ["LANG"] = "zh_CN.UTF-8"
 os.environ["LC_ALL"] = "zh_CN.UTF-8"
+# 断言、录下来的答案（tests/data）认的都是中文原文。装的是 wheel 时（发版前各平台的自检）包里有编译好的译文，中文的也会把
+# 原文换掉：给个不存在的名字，找不到译文就用原文
+os.environ["DEFAULT_DOMAIN"] = "untranslated"
 
 from fixtures.backends import *
 from fixtures.contexts import *
