@@ -16,7 +16,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 各平台的包并行编，全部成功才发布
+  packages:
+    name: Build packages on Tag
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/wheels.yml
+
   publish-pypi-on-tag:
+    needs: packages
     timeout-minutes: 10
     name: Publish to PyPI on Tag
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags')
@@ -27,30 +36,19 @@ jobs:
     permissions:
       id-token: write  # IMPORTANT: this permission is mandatory for trusted publishing
     steps:
-      - name: Check out the repo
-        uses: actions/checkout@v5
+      - name: Collect the packages
+        uses: actions/download-artifact@v8
         with:
-          fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.14'
-
-      - name: Install build tools
-        run: |
-          python -m pip install --upgrade pip
-          pip install build twine
-
-      - name: Build the package
-        run: python -m build
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
 
       - name: Upload to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
 
 
   publish-docker-on-tag:
-    timeout-minutes: 10
+    timeout-minutes: 30  # arm64 的在模拟器里编 C++ 内核，要好几分钟
     name: Publish Docker and GitHub Release on Tag
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags')
     runs-on: ubuntu-latest
@@ -127,7 +125,7 @@ jobs:
 #          generate_release_notes: false
 
   nightly_build:
-    timeout-minutes: 10
+    timeout-minutes: 30  # 同上
     name: Nightly build and push (if new commits)
     # 仅在定时或手动触发时运行
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

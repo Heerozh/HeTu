@@ -1,0 +1,61 @@
+name: Build packages
+# 要发到 PyPI 的包：各平台的 wheel（带 C++ 内核）和 sdist，做成名为 dist-* 的 artifact。发版（cd.yml）和
+# PR（ci.yml）用的是同一份：哪个平台的编译器编不过、包里少了东西，在 PR 上就能发现，不用等到发版
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # 编哪些、怎么测，都在 pyproject.toml 的 [tool.cibuildwheel]。
+  # 没有 Intel Mac 的：只用来开发，从 sdist 装就行
+  wheel:
+    name: Wheel (${{ matrix.os }})
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # 版本号按 git tag 算
+      - name: Build and test the wheel
+        uses: pypa/cibuildwheel@v4.4.0
+        env:
+          # PR 上把编译警告当错误。发版时不开：runner 换了新编译器、多出几条警告，不该挡住发布
+          CPPFLAGS: ${{ github.event_name == 'pull_request' && '-Werror' || '' }}
+          CL: ${{ github.event_name == 'pull_request' && '-WX' || '' }}
+          CIBW_ENVIRONMENT_PASS_LINUX: CPPFLAGS
+      - name: Upload the wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.os }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: sdist
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # 版本号按 git tag 算
+      - name: Build the sdist
+        run: pipx run build --sdist
+      # python:3.14-slim 里没有编译器：没有对应 wheel 的平台就是这样装的，要能退回纯 Python
+      - name: Install it without a compiler
+        run: >-
+          docker run --rm -v "$PWD/dist:/dist:ro" python:3.14-slim
+          sh -c 'pip install /dist/*.tar.gz && hetu --help'
+      - name: Upload the sdist
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
