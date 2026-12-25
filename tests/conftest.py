@@ -13,6 +13,7 @@ from fixtures.contexts import *
 from fixtures.defines import *
 from fixtures.event_loops import UvloopSignatureLoop
 from fixtures.redis_service import *
+from fixtures.redis_tap import *
 from fixtures.sqlite_service import *
 from fixtures.testapp import *
 from fixtures.testdata import *
