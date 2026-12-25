@@ -27,11 +27,20 @@ def pytest_asyncio_loop_factories(config, item):
 
     aiohttp 适配层的用例例外，直接跑在生产用的事件循环上（Linux / macOS 是 uvloop）：aiohttp 在
     3.14 上看到标准事件循环就给 create_task 传 eager_start，签名改过的标准循环会让它报错
+
+    C++ 内核的收发自己和事件循环打交道，标准循环、uvloop 的定时器和读写事件都不一样，两种都跑一遍
     """
     if item.path.name == "test_aiohttp_adapter.py":
         from hetu.server.adapters.aiohttp_app import new_event_loop
 
         return {"production": new_event_loop}
+    if item.path.name == "test_native_net.py" and sys.platform != "win32":
+        import uvloop
+
+        return {
+            "uvloop_signature": UvloopSignatureLoop,
+            "uvloop": uvloop.new_event_loop,
+        }
     return {"uvloop_signature": UvloopSignatureLoop}
 
 

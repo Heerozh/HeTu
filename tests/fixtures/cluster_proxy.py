@@ -59,6 +59,7 @@ class ClusterProxy:
         self.commits = 0
         self._hold: HeldReply | None = None
         self._rejections: deque[bytes] = deque()
+        self._cuts = 0
         # {节点端口: 转发端口}
         self._ports: dict[int, int] = {}
         # {转发端口: 还要拒绝几条新连接} / {转发端口: 现有的客户端连接}
@@ -70,18 +71,23 @@ class ClusterProxy:
     async def start(self, aio: RedisCluster, node_ports: Iterable[int]) -> None:
         """每个节点前各起一个转发，让 aio（还没执行过命令的）按转发的地址连各个节点"""
         for node_port in node_ports:
-            server = await asyncio.start_server(
-                partial(self._serve, node_port), "127.0.0.1", 0
-            )
-            self._servers.append(server)
-            port = server.sockets[0].getsockname()[1]
-            self._ports[node_port] = port
-            self._refusals[port] = 0
-            self._clients[port] = set()
+            await self.forward(node_port)
         aio.nodes_manager.address_remap = lambda addr: (
             "127.0.0.1",
             self._ports[addr[1]],
         )
+
+    async def forward(self, node_port: int) -> int:
+        """在一个节点前面起一个转发，返回转发的端口。单机模式的 Redis 也可以用"""
+        server = await asyncio.start_server(
+            partial(self._serve, node_port), "127.0.0.1", 0
+        )
+        self._servers.append(server)
+        port: int = server.sockets[0].getsockname()[1]
+        self._ports[node_port] = port
+        self._refusals[port] = 0
+        self._clients[port] = set()
+        return port
 
     # ============ 用例怎么使坏（port 都是客户端看到的，也就是转发的端口） ============
 
@@ -93,6 +99,10 @@ class ClusterProxy:
     def reject_next_commits(self, times: int, error: str) -> None:
         """接下来 times 条提交不发给节点，直接替节点回这个错误（真节点拒绝时脚本也没有执行）"""
         self._rejections.extend([f"-{error}\r\n".encode()] * times)
+
+    def cut_next_commits(self, times: int) -> None:
+        """接下来 times 条提交刚收到开头就断开客户端，一个字节都不发给节点"""
+        self._cuts = times
 
     def restart_node(self, port: int, refuse: int = 0) -> None:
         """
@@ -137,6 +147,10 @@ class ClusterProxy:
             nonlocal held
             while data := await reader.read(65536):
                 if b"EVALSHA" in data:
+                    if self._cuts:
+                        self._cuts -= 1
+                        writer.transport.abort()
+                        return
                     if self._rejections:
                         writer.write(self._rejections.popleft())
                         continue
