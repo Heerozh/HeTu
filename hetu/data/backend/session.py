@@ -9,9 +9,10 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from ...i18n import _
+from ...native import core
 from .base import RaceCondition
 from .idmap import IdentityMap
 from .repo import SessionRepository
@@ -46,6 +47,11 @@ Commit hook used by the CLI (dry-run / write protection / write-set capture / au
 """
 
 
+def new_idmap_() -> IdentityMap:
+    """内部方法：新事务的缓存。有 C++ 内核时是 `core.SessionCore`，方法和 `IdentityMap` 完全一样"""
+    return IdentityMap() if core is None else core.SessionCore()
+
+
 class Session(AbstractAsyncContextManager):
     """
     数据库事务类，用于缓存数据修改，并最终提交到数据库。
@@ -74,7 +80,7 @@ class Session(AbstractAsyncContextManager):
         self.cluster_id = cluster_id
         self._backend = backend
         self._master = backend.master
-        self._idmap = cast(IdentityMap, object())
+        self._idmap = new_idmap_()
         self._entered = False
         self.only_master = False
         self.explicit_ids_only = False
@@ -84,14 +90,13 @@ class Session(AbstractAsyncContextManager):
         供未初始化 `SnowflakeID` 的进程（headless client）使用，服务器与 Sandbox 保持 False。
         """
 
-        self.clean()
         # todo 要检测是否在session中又开了一个session，如果是，应该报错，毕竟嵌套session没意义
         #      或者只是在system中不允许开session，因为其他地方他开是明确的，能知道自己嵌套了
         #      或者允许嵌套，但是内部的必须加上lock防止重复运行。但这也意义不大，2者数据互通还是会很多问题
 
     def clean(self):
         """清除Session缓存的数据状态"""
-        self._idmap = IdentityMap()
+        self._idmap = new_idmap_()
         self._entered = False
 
     def using(self, comp_cls: type[BaseComponent]):

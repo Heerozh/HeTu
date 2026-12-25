@@ -1265,6 +1265,9 @@ class RedisModelClient(BackendClient):
 
         seq_rows 和 seq_allocs 一一对应：(组件类, 这个计数器发号的行 id，按 HSETSEQ 的顺序)。
         提交脚本按这个顺序发号，返回各计数器发完之后的值，`commit` 据此算出每一行拿到的号。
+
+        C++ 版是 native/src/commit.cpp，每条检查、写入的内容和先后都和这里一样。改一边要一起改
+        另一边，tests/test_native_session.py 会比对。
         """
 
         def _key_must_not_exist(_key: str, _race: bool, _label: str):
@@ -1668,8 +1671,15 @@ class RedisModelClient(BackendClient):
 
         """
         assert not self.is_servant, _("从节点不允许提交事务")
-        keys, payload, seq_rows = self.build_commit_payload_(idmap)
-        resp = await self.commit_script_(keys, [msg_packer.pack(payload)])  # type: ignore
+        # C++ 的缓存自己组装。返回 None 是有东西要报错、或者少见的情况，交给下面的 Python 版：读的是同
+        # 一份缓存，结果一样
+        native = core is not None and type(idmap) is core.SessionCore
+        if native and (built := idmap.build_commit()) is not None:  # type: ignore
+            keys, packed, seq_rows = built
+        else:
+            keys, payload, seq_rows = self.build_commit_payload_(idmap)
+            packed = cast(bytes, msg_packer.pack(payload))
+        resp = await self.commit_script_(keys, [packed])
         if not seq_rows:
             if resp == b"committed":
                 return {}

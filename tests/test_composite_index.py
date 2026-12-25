@@ -11,6 +11,7 @@ import random
 from contextlib import ExitStack
 from typing import cast
 
+import msgpack
 import numpy as np
 import pytest
 from fixtures.backends import (
@@ -986,12 +987,12 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
     )
 
     payloads: list[list] = []
-    original = master.build_commit_payload_
+    original = master.commit_script_
 
-    def capture(idmap):
-        keys, payload, seq_rows = original(idmap)
-        payloads.append(payload)
-        return keys, payload, seq_rows
+    def capture(keys, args):
+        # 在提交脚本的入口看 payload：Python、C++ 两种组装都经过这里。索引 member 不是合法的 UTF-8
+        payloads.append(msgpack.unpackb(args[0], unicode_errors="surrogateescape"))
+        return original(keys, args)
 
     def level_writes() -> list[tuple[str, str]]:
         """最近一次提交里 level 索引的 (命令, key)"""
@@ -1002,7 +1003,7 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
             and (cmd[1] == level_key or cmd[1].startswith(level_key + ":"))
         ]
 
-    master.build_commit_payload_ = capture  # type: ignore
+    master.commit_script_ = capture  # type: ignore
     try:
         (row_id,) = await _insert(backend, comp, _slot(comp, zone=1, level=1))
         assert level_writes() == [("ZADD", zone1)]
@@ -1030,7 +1031,7 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
             repo.delete(row_id)
         assert level_writes() == [("ZREM", zone2)]
     finally:
-        del master.build_commit_payload_
+        del master.commit_script_
     assert raw_index_zset_keys(backend, slot_ref, "level") == []
 
 
