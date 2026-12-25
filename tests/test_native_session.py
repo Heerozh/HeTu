@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 from fixtures.commit_payload import commit_payload
 from fixtures.memory_backend import MemoryBackend, MemoryStore
-from fixtures.recorded import Recording, recorded
+from fixtures.recorded import Recording, error_line, recorded
 from fixtures.redis_tap import Command, RedisTap
 from fixtures.txn_script import IDS, RANDOM_COMPONENTS, Entry, fits
 from fixtures.wire_text import WireText
@@ -163,7 +163,7 @@ class _Calls:
             case type():
                 return value.__name__
             case Exception():
-                return f"{type(value).__name__}: {value}"
+                return error_line(value)
         return repr(value)
 
     def show_observation(self, seen: RangeObservation) -> str:

@@ -334,7 +334,7 @@ commit
 ======== 写成了小数 ========
 Unit.get_by_id(13)
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: '2.0'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=10
     HGETALL Unit 4
     得到 None
@@ -347,7 +347,7 @@ commit
 Unit.get(key=115)
     ZRANGE Unit.key [115 .. 115] limit 1
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: '2.0'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=11
     HGETALL Unit 4
     得到 None
@@ -373,7 +373,7 @@ commit
 Unit.range(owner=(-1, -1))
     ZRANGE Unit.owner [-1 .. -1] limit 10
     HGETALL Unit 2 10 13 14 20
-    得到 ValueError: invalid literal for int() with base 10: '2.0'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=13
     HGETALL Unit 4
     得到 None
@@ -386,7 +386,7 @@ commit
 Unit.range(id=(-inf, inf), limit=-1)
     ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
     HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
-    得到 ValueError: invalid literal for int() with base 10: '2.0'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=14
     HGETALL Unit 4
     得到 None
@@ -412,7 +412,7 @@ commit
 Unit.upsert(name='17')
     ZRANGE Unit.name ['17' .. '17'] limit 1
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: '2.0'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=16
     HGETALL Unit 4
     得到 None
@@ -424,7 +424,7 @@ commit
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
 edit Unit 13：note=9
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: '2.0'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=17
     HGETALL Unit 4
     得到 None
@@ -436,7 +436,7 @@ commit
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
 drop Unit 13
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: '2.0'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=18
     HGETALL Unit 4
     得到 None
@@ -450,7 +450,7 @@ commit
 ======== 不是数字 ========
 Unit.get_by_id(13)
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=10
     HGETALL Unit 4
     得到 None
@@ -463,7 +463,7 @@ commit
 Unit.get(key=115)
     ZRANGE Unit.key [115 .. 115] limit 1
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=11
     HGETALL Unit 4
     得到 None
@@ -489,7 +489,7 @@ commit
 Unit.range(owner=(-1, -1))
     ZRANGE Unit.owner [-1 .. -1] limit 10
     HGETALL Unit 2 10 13 14 20
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=13
     HGETALL Unit 4
     得到 None
@@ -502,7 +502,7 @@ commit
 Unit.range(id=(-inf, inf), limit=-1)
     ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
     HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=14
     HGETALL Unit 4
     得到 None
@@ -528,7 +528,7 @@ commit
 Unit.upsert(name='17')
     ZRANGE Unit.name ['17' .. '17'] limit 1
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=16
     HGETALL Unit 4
     得到 None
@@ -540,7 +540,7 @@ commit
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
 edit Unit 13：note=9
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=17
     HGETALL Unit 4
     得到 None
@@ -552,7 +552,7 @@ commit
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
 drop Unit 13
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=18
     HGETALL Unit 4
     得到 None
@@ -686,7 +686,7 @@ commit
 ======== 超出范围 ========
 Unit.get_by_id(13)
     HGETALL Unit 13
-    得到 OverflowError: Python integer 300 out of bounds for int8
+    得到 OverflowError（文案不是 HeTu 的）
 edit Unit 4：note=10
     HGETALL Unit 4
     得到 None
@@ -699,7 +699,7 @@ commit
 Unit.get(key=115)
     ZRANGE Unit.key [115 .. 115] limit 1
     HGETALL Unit 13
-    得到 OverflowError: Python integer 300 out of bounds for int8
+    得到 OverflowError（文案不是 HeTu 的）
 edit Unit 4：note=11
     HGETALL Unit 4
     得到 None
@@ -725,7 +725,7 @@ commit
 Unit.range(owner=(-1, -1))
     ZRANGE Unit.owner [-1 .. -1] limit 10
     HGETALL Unit 2 10 13 14 20
-    得到 OverflowError: Python integer 300 out of bounds for int8
+    得到 OverflowError（文案不是 HeTu 的）
 edit Unit 4：note=13
     HGETALL Unit 4
     得到 None
@@ -738,7 +738,7 @@ commit
 Unit.range(id=(-inf, inf), limit=-1)
     ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
     HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
-    得到 OverflowError: Python integer 300 out of bounds for int8
+    得到 OverflowError（文案不是 HeTu 的）
 edit Unit 4：note=14
     HGETALL Unit 4
     得到 None
@@ -764,7 +764,7 @@ commit
 Unit.upsert(name='17')
     ZRANGE Unit.name ['17' .. '17'] limit 1
     HGETALL Unit 13
-    得到 OverflowError: Python integer 300 out of bounds for int8
+    得到 OverflowError（文案不是 HeTu 的）
 edit Unit 4：note=16
     HGETALL Unit 4
     得到 None
@@ -776,7 +776,7 @@ commit
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
 edit Unit 13：note=9
     HGETALL Unit 13
-    得到 OverflowError: Python integer 300 out of bounds for int8
+    得到 OverflowError（文案不是 HeTu 的）
 edit Unit 4：note=17
     HGETALL Unit 4
     得到 None
@@ -788,7 +788,7 @@ commit
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
 drop Unit 13
     HGETALL Unit 13
-    得到 OverflowError: Python integer 300 out of bounds for int8
+    得到 OverflowError（文案不是 HeTu 的）
 edit Unit 4：note=18
     HGETALL Unit 4
     得到 None
@@ -922,7 +922,7 @@ commit
 ======== 坏了两行 ========
 Unit.get_by_id(13)
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=10
     HGETALL Unit 4
     得到 None
@@ -935,7 +935,7 @@ commit
 Unit.get(key=115)
     ZRANGE Unit.key [115 .. 115] limit 1
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=11
     HGETALL Unit 4
     得到 None
@@ -961,7 +961,7 @@ commit
 Unit.range(owner=(-1, -1))
     ZRANGE Unit.owner [-1 .. -1] limit 10
     HGETALL Unit 2 10 13 14 20
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=13
     HGETALL Unit 4
     得到 None
@@ -974,7 +974,7 @@ commit
 Unit.range(id=(-inf, inf), limit=-1)
     ZRANGE Unit.id [-9223372036854775808 .. 9223372036854775807] limit -1
     HGETALL Unit -9223372036854775808 2 4 6 9 10 13 14 16 17 19 20
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=14
     HGETALL Unit 4
     得到 None
@@ -1000,7 +1000,7 @@ commit
 Unit.upsert(name='17')
     ZRANGE Unit.name ['17' .. '17'] limit 1
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=16
     HGETALL Unit 4
     得到 None
@@ -1012,7 +1012,7 @@ commit
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
 edit Unit 13：note=9
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=17
     HGETALL Unit 4
     得到 None
@@ -1024,7 +1024,7 @@ commit
     得到 [{}, {'fuzz:Unit:{CLU1}:table': {4}}]
 drop Unit 13
     HGETALL Unit 13
-    得到 ValueError: invalid literal for int() with base 10: 'x'
+    得到 ValueError（文案不是 HeTu 的）
 edit Unit 4：note=18
     HGETALL Unit 4
     得到 None

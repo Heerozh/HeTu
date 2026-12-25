@@ -13,6 +13,7 @@
 import difflib
 import itertools
 import os
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import cache
@@ -24,6 +25,21 @@ DATA = Path(__file__).parent.parent / "data"
 RECORDING = bool(os.environ.get("HETU_RECORD"))
 INDENT = "    "
 RULE = "=" * 8
+
+
+# Python、numpy 自己的报错。它们换个版本就可能换说法，录下来的话以后升级时会无缘无故地对不上
+_NOT_OURS = re.compile(
+    "invalid literal for int|could not convert string to float|cannot convert float"
+    "|out of bounds for u?int|argument must be a string|codec can't encode"
+    "|positional arguments? but"
+)
+
+
+def error_line(error: Exception) -> str:
+    """异常写成一行。不是 HeTu 写的文案不记，只记抛的是哪种"""
+    if _NOT_OURS.search(str(error)):
+        return f"{type(error).__name__}（文案不是 HeTu 的）"
+    return f"{type(error).__name__}: {error}"
 
 
 @cache

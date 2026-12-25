@@ -14,7 +14,7 @@ import numpy as np
 import redis.asyncio
 from fixtures.commit_payload import FIRST_VERSIONS
 from fixtures.memory_backend import MemoryBackend, MemoryStore
-from fixtures.recorded import Recording
+from fixtures.recorded import Recording, error_line
 from fixtures.redis_tap import Command, RedisTap
 from fixtures.txn_model import BadCall, Database, Transaction, position
 from fixtures.txn_script import Comp, Op, Pair, Rare, Script, Values
@@ -728,10 +728,10 @@ def _show(value: Any) -> str:
 
 def error_text(error: Exception, want: Any = None) -> str:
     """want 是模型说的。同时撞了几列时先报哪一列不一定，写成 ?"""
-    message = str(error).replace(f"{INSTANCE}:", "")
+    line = error_line(error).replace(f"{INSTANCE}:", "")
     if isinstance(want, UniqueViolation) and len(set(want.args)) > 1:
-        message = re.sub(r"row\.\w+", "row.?", message)
-    return f"{type(error).__name__}: {message}"
+        line = re.sub(r"row\.\w+", "row.?", line)
+    return line
 
 
 class Fuzz:
