@@ -23,7 +23,7 @@ async def test_future_call_create(test_app, tbl_mgr, executor: EndpointExecutor)
     FutureCallsTableCopy1 = FutureCalls.duplicate("pytest", "copy1")
     fc_tbl = tbl_mgr.get_table(FutureCallsTableCopy1)
 
-    ok, uuid = await executor.execute("add_rls_comp_value_future", 4, False)
+    _ok, uuid = await executor.execute("add_rls_comp_value_future", 4, False)
 
     # 测试未来调用数据是否正确
     async with fc_tbl.session() as session:
@@ -1156,7 +1156,7 @@ async def test_run_due_calls_leaves_calls_not_yet_due(
 
 
 async def test_pop_upcoming_call_error_before_row_read(
-    monkeypatch, test_app, tbl_mgr, new_ctx, python_repo
+    monkeypatch, test_app, tbl_mgr, new_ctx, client_reads
 ):
     """读行时就出错（如后端断线）：原样抛出；还没读到是哪条，不挂调用信息"""
     from hetu.system.future import FutureCalls, pop_upcoming_call
@@ -1164,13 +1164,13 @@ async def test_pop_upcoming_call_error_before_row_read(
     fc_tbl = tbl_mgr.get_table(FutureCalls.duplicate("pytest", "copy1"))
     await _insert_due_calls(fc_tbl, new_ctx(), 1)
 
-    def broken_get(*_args, **_kwargs):
+    async def broken_fetch(*_args):
         raise ConnectionError("读行时后端断线")
 
     backend = fc_tbl.backend
     for client in (backend.master, backend.servant):
-        monkeypatch.setattr(type(client), "get", broken_get)
-    with pytest.raises(ConnectionError) as exc_info:
+        monkeypatch.setattr(type(client), "hgetall_many_", broken_fetch)
+    with pytest.raises(ConnectionError, match="读行时后端断线") as exc_info:
         await pop_upcoming_call(fc_tbl)
     assert not getattr(exc_info.value, "__notes__", None)
 

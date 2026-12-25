@@ -9,12 +9,11 @@ import logging
 import sys
 
 import pytest
-from fixtures.repo_impl import use_python_repo
+from fixtures.repo_impl import shadow_client, use_client_reads, wrap_session_client
 
 import hetu
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import RaceCondition
-from hetu.data.backend.repo import UpsertContext
 from hetu.data.backend.session import Session
 from hetu.endpoint import connection
 from hetu.endpoint.executor import EndpointExecutor
@@ -151,7 +150,10 @@ async def test_poke_gives_up_on_conflicts_with_a_warning(
     失败。尤其不能漏出 RaceCondition：SystemCaller 会当成这个 System 的冲突，把已经提交的 System 整个重跑一遍
     """
 
-    async def always_race(self):
+    attempts: list[int] = []
+
+    async def always_race(*args):
+        attempts.append(1)
         raise RaceCondition("forced by test")
 
     ctx = new_ctx()
@@ -162,8 +164,11 @@ async def test_poke_gives_up_on_conflicts_with_a_warning(
         with monkeypatch.context() as m:
             m.setattr(poke_module, "POKE_ATTEMPTS", 2)
             if where == "body":
-                use_python_repo(m)  # 内核版的 upsert 不经过 UpsertContext
-                m.setattr(UpsertContext, "__aenter__", always_race)
+                # 循环体里只有 upsert 那一次读
+                use_client_reads(m)
+                wrap_session_client(
+                    m, lambda client: shadow_client(client, hgetall_many_=always_race)
+                )
             else:
                 m.setattr(Session, "commit", always_race)
             await hetu.poke(ctx, 9)
@@ -174,6 +179,7 @@ async def test_poke_gives_up_on_conflicts_with_a_warning(
         r.levelno == logging.WARNING and "[9]" in r.getMessage()
         for r in handler.records
     ), [r.getMessage() for r in handler.records]
+    assert len(attempts) == 2  # 试满了 POKE_ATTEMPTS 次才放弃
     assert await _poke_counts(tbl_mgr, 9) == {}
 
 
