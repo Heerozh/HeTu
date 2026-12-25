@@ -12,7 +12,6 @@ import random
 from collections.abc import Awaitable, Iterable, Sequence
 from functools import partial
 from pathlib import Path
-from types import CoroutineType
 from typing import TYPE_CHECKING, Any, Literal, cast, final, overload, override
 
 import numpy as np
@@ -168,12 +167,12 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
 
         它和 redis-py 的池各管各的连接，上限都是 `max_connections`。连接池绑在第一次用到时的事件循环上，同 `aio`
         """
+        self._check_loop()  # 先核对：连接池会绑在当前的事件循环上
         pools = self._native_pools
         if pools is None:
             pools = self._native_pools = self._open_native_pools()
         if not pools:
             return None
-        self._check_loop()
         return pools[0] if len(pools) == 1 else random.choice(pools)
 
     def _open_native_pools(self) -> list[Any]:
@@ -545,9 +544,9 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         row_format: RowFormat = ...,
     ) -> np.record | dict[str, str] | dict[str, Any] | None: ...
     @override
-    def get(
+    async def get(
         self, table_ref: TableReference, row_id: int, row_format=RowFormat.STRUCT
-    ) -> CoroutineType[Any, Any, np.record | dict[str, Any] | None]:
+    ) -> np.record | dict[str, Any] | None:
         """
         从数据库直接获取单行数据。
 
@@ -574,63 +573,55 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
                 返回符合Component定义的，有格式的dict类型。
                 此方法性能低于 `RowFormat.STRUCT` ，主要用于json后传递给客户端。
         """
-        # 不写成 async：直接交出内核的 awaitable，读一行少一层协程
         if not self._ios:
             raise ConnectionError(_("连接已关闭，已调用过close"))
         if row_format in _DECODED and (pool := self.native_pool_()) is not None:
-            return pool.get_row(
+            return await pool.get_row(
                 schema_of(table_ref.comp_cls),
                 self.cluster_prefix(table_ref) + ":id:",
                 row_id,
                 row_format is RowFormat.TYPED_DICT,
             )
-        return self._get(table_ref, row_id, row_format)
-
-    async def _get(
-        self, table_ref: TableReference, row_id: int, row_format: RowFormat
-    ) -> np.record | dict[str, Any] | None:
         (row,) = await self.hgetall_many_(table_ref, (row_id,))
         if not row:
             return None
         return self.row_decode_(table_ref.comp_cls, row, row_format)
 
     @override
-    def get_many(
+    async def get_many(
         self,
         table_ref: TableReference,
         row_ids: Iterable[int],
         row_format: RowFormat = RowFormat.STRUCT,
-    ) -> CoroutineType[
-        Any, Any, list[np.record | dict[str, str] | dict[str, Any] | None]
-    ]:
+    ) -> list[np.record | dict[str, str] | dict[str, Any] | None]:
         """批量获取多行数据，见基类。内核直接把回复解码成行，不经过 `hgetall_many_`"""
         if not self._ios:
             raise ConnectionError(_("连接已关闭，已调用过close"))
         if row_format in _DECODED and (pool := self.native_pool_()) is not None:
-            return pool.get_rows(
+            return await pool.get_rows(
                 schema_of(table_ref.comp_cls),
                 self.cluster_prefix(table_ref) + ":id:",
                 row_ids,
                 self.RANGE_PIPELINE_CHUNK,
                 row_format is RowFormat.TYPED_DICT,
             )
-        return super().get_many(table_ref, row_ids, row_format)
+        return await super().get_many(table_ref, row_ids, row_format)
 
     @override
-    def get_many_array_(
+    async def get_many_array_(
         self, table_ref: TableReference, row_ids: list[int]
-    ) -> CoroutineType[Any, Any, tuple[np.recarray, list[int]]]:
+    ) -> tuple[np.recarray, list[int]]:
         """见基类"""
         if not self._ios:
             raise ConnectionError(_("连接已关闭，已调用过close"))
         if (pool := self.native_pool_()) is not None:
-            return pool.get_rows_array(
+            return await pool.get_rows_array(
                 schema_of(table_ref.comp_cls),
                 self.cluster_prefix(table_ref) + ":id:",
                 row_ids,
                 self.RANGE_PIPELINE_CHUNK,
             )
-        return super().get_many_array_(table_ref, row_ids)
+        return await super().get_many_array_(table_ref, row_ids)
 
     @override
     async def hgetall_many_(

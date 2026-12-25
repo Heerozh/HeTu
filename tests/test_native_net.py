@@ -11,6 +11,7 @@ import contextlib
 import contextvars
 import gc
 import hashlib
+import inspect
 import logging
 import random
 import socket
@@ -18,6 +19,7 @@ import sys
 import time
 import warnings
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 
 import hiredis
@@ -1973,6 +1975,31 @@ async def test_client_close_and_reset(request, backend_name):
 
 
 @use_standalone_redis
+async def test_client_reads_are_coroutine_functions(request, backend_name):
+    """同别的后端：调用时什么都不做，await 时才做事、才报错"""
+    backend = Backend(backend_config_by_name(backend_name, request))
+    client = cast(RedisBackendClient, backend.master)
+    ref = TableReference(NetRow, "native_net", 1)
+
+    def reads() -> list:
+        return [
+            client.get(ref, 1),
+            client.get_many(ref, [1]),
+            client.get_many_array_(ref, [1]),
+        ]
+
+    with ThreadPoolExecutor(1) as executor:  # 那边没有事件循环
+        calls = executor.submit(reads).result()
+    one, many, (rows, missing) = [await call for call in calls]
+    assert (one, many, len(rows), missing) == (None, [None], 0, [1])
+    await backend.close()
+    for call in reads():
+        assert inspect.iscoroutine(call)
+        with pytest.raises(ConnectionError, match="close"):
+            await call
+
+
+@use_standalone_redis
 async def test_client_with_several_addresses(request, backend_name):
     """一个客户端挂了几个地址：每个地址一个池，随机选着用"""
     config = backend_config_by_name(backend_name, request)
@@ -2009,6 +2036,22 @@ def test_used_from_another_loop(request, backend_name):
         with pytest.raises(AssertionError, match="同一个coroutine"):
             runner.run(read())
         runner.run(reset_and_read())
+
+    # 第一次用到内核就用错了循环：报错之后，回到原来的循环上照常，连接池没有绑到错的循环上
+    client = cast(RedisBackendClient, Backend(config).master)
+
+    async def touch() -> None:
+        assert client.aio
+
+    with asyncio.Runner(loop_factory=UvloopSignatureLoop) as right:
+        right.run(touch())
+        with (
+            asyncio.Runner(loop_factory=UvloopSignatureLoop) as wrong,
+            pytest.raises(AssertionError, match="同一个coroutine"),
+        ):
+            wrong.run(read())
+        right.run(asyncio.wait_for(read(), 10))
+        right.run(client.close())
 
 
 # ============ 真 Redis：随机地出事 ============
