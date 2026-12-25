@@ -519,10 +519,6 @@ class _Calls:
     def summary(self) -> None:
         """整个缓存的样子，和现在提交的话会发什么"""
         lines = [f"is_dirty {self.cache.is_dirty}"]
-        assert self.cache.get_commit_rows() == (
-            self.cache.get_dirty_rows(),
-            self.cache.get_clean_rows(),
-        )
         for name in (
             "first_reference", "get_dirty_rows", "get_clean_rows",
             "absent_ids_to_check", "get_absent_unique_fields", "range_observations",
@@ -1175,7 +1171,8 @@ def test_no_leaks():
         cache.row_state(HERO, 55)
         cache.filter(HERO, gold=1.5, name="n1")
         cache.unique_conflict(HERO, wrong, changed)
-        cache.get_commit_rows()
+        cache.get_dirty_rows()
+        cache.get_clean_rows()
         cache.get_absent_unique_fields()
         cache.range_observations_to_check()
         cache.absent_ids_to_check()

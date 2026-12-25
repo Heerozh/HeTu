@@ -520,7 +520,7 @@ Ref range_observations_to_check(SessionCore& core, PyObject* const*) {
 Ref to_db(const Table& t, const char* row) { return Ref::checked(PyObject_CallMethod(t.schema_object.get(), "row_to_db", "O", t.schema.make_record(row).get())); }
 
 // ({表: (insert 的行, (update 的原值, update 改了的字段), delete 的行)}, {表: {只读过的行 id: 版本}})
-Ref get_commit_rows(SessionCore& core, PyObject* const*) {
+Ref commit_rows(SessionCore& core) {
     Ref dirties = new_dict(), read_versions = new_dict();
     for (const Table* t : core.cached()) {
         const Table::Writes writes = t->writes();
@@ -546,8 +546,8 @@ Ref get_commit_rows(SessionCore& core, PyObject* const*) {
     return tuple(dirties, read_versions);
 }
 
-Ref get_dirty_rows(SessionCore& core, PyObject* const* a) { return Ref::borrow(PyTuple_GET_ITEM(get_commit_rows(core, a).get(), 0)); }
-Ref get_clean_rows(SessionCore& core, PyObject* const* a) { return Ref::borrow(PyTuple_GET_ITEM(get_commit_rows(core, a).get(), 1)); }
+Ref get_dirty_rows(SessionCore& core, PyObject* const*) { return Ref::borrow(PyTuple_GET_ITEM(commit_rows(core).get(), 0)); }
+Ref get_clean_rows(SessionCore& core, PyObject* const*) { return Ref::borrow(PyTuple_GET_ITEM(commit_rows(core).get(), 1)); }
 
 Ref commit(SessionCore& core, PyObject* const*) { return build_commit(core); }
 
@@ -759,7 +759,6 @@ PyMethodDef core_methods[] = {
     method<add_range_observation, 2>("add_range_observation"),
     method<range_observations, 0>("range_observations"),
     method<range_observations_to_check, 0>("range_observations_to_check"),
-    method<get_commit_rows, 0>("get_commit_rows"),
     method<get_dirty_rows, 0>("get_dirty_rows"),
     method<get_clean_rows, 0>("get_clean_rows"),
     method<commit, 0>("build_commit"),
