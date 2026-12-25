@@ -294,6 +294,9 @@ class IdentityMap:
     用于缓存和管理事务中的对象。
     SessionComponentTable会经由本类来查询和缓存对象。
     BackendSession在提交时可以通过本类，获得脏对象列表，然后想办法合并成事务指令。
+
+    有 C++ 内核时用的是它的 C++ 版（native/src/session.cpp），方法、结果完全一样。改了这里的语义
+    要一起改那边，tests/test_native_session.py 会逐步比对。
     """
 
     def __init__(self) -> None:

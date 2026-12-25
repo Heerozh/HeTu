@@ -1,3 +1,5 @@
+import sys
+
 import numpy as np
 import pytest
 
@@ -5,8 +7,18 @@ from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend.idmap import IdentityMap, RangeObservation, RowState
 from hetu.data.backend.table import TableReference
 from hetu.data.component import BaseComponent
+from hetu.native import core
 
 SnowflakeID().init(1, 0)
+
+
+@pytest.fixture(autouse=True, params=["python", "native"])
+def idmap_impl(request, monkeypatch):
+    """每个用例两种实现各跑一遍：Python 的 IdentityMap，和顶替它的 core.SessionCore"""
+    if request.param == "native":
+        if core is None:
+            pytest.skip("没有 C++ 内核")
+        monkeypatch.setattr(sys.modules[__name__], "IdentityMap", core.SessionCore)
 
 
 def test_add_clean_and_get(mod_item_model):
@@ -124,9 +136,9 @@ def test_add_insert(mod_item_model):
     rows.id = [1, 2, 3, 4, 5]
 
     id_map.add_clean(item_ref, rows)
-    # 验证状态
-    _, clean_cache, _ = id_map._cache(item_ref)
-    assert list(clean_cache.keys()) == [1, 2, 3, 4, 5]
+    # 验证状态：有数据库态、没写过的正是这 5 行，insert 的那行没有数据库态
+    assert list(id_map.get_clean_rows()[item_ref]) == [1, 2, 3, 4, 5]
+    assert id_map.db_row(item_ref, temp_id) is None
 
     # 测试version!=0
     row_v = Item.new_row()
@@ -293,7 +305,8 @@ def test_absent_observation(mod_item_model):
     assert id_map.absent_observation(item_ref, "name", "x") is None  # 没有读空记录
 
     def point_obs(index_name: str, value: object) -> RangeObservation:
-        return RangeObservation(index_name, [], (value, value), [], (b"", b""), value)
+        bounds = (b"[v\x00", b"[v\x00\xff")
+        return RangeObservation(index_name, [], bounds, [], (b"", b""), value)
 
     first, later = point_obs("name", "x"), point_obs("name", "x")
     id_map.mark_absent(item_ref, "name", "x")  # 先登记的没带观察：之后带观察的补上
@@ -757,10 +770,13 @@ def test_local_index_matches_recomputed(mod_item_model, seed):
 
 
 def _cost_growth(costs: list[float], k: int) -> float:
-    """最后 k 次与最前 k 次操作耗时的中位数之比；每次操作的开销与已有行数无关时约为 1"""
+    """
+    最后 k 次与最前 k 次操作耗时的中位数之比；每次操作的开销与已有行数无关时约为 1。最前面不到 2 µs 的按
+    2 µs 算：C++ 版一行只要零点几 µs，碰一个新的内存页就能差出几倍，那不是随行数增长
+    """
     import statistics
 
-    return statistics.median(costs[-k:]) / statistics.median(costs[:k])
+    return statistics.median(costs[-k:]) / max(statistics.median(costs[:k]), 2e-6)
 
 
 def _def_big_row():
