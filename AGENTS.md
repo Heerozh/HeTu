@@ -130,6 +130,10 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
 改了 `.cpp` 之后 `uv run` 会自动重新编译（要有 C++20 编译器）。提交前用 `bash scripts/native_asan.sh` 带内存检查跑
 一遍（要 Docker），CI 也跑它。
 
+改事务的语义，先改朴素模型 `tests/fixtures/txn_model.py`，再让内核跟上，`tests/test_native_repo.py` 拿随机事务比对两边
+（`HETU_FUZZ_SEEDS=0:3000` 多跑些种子）。有意改了发给 Redis 的命令、提交的内容、报错的文案，用 `HETU_RECORD=1` 重录
+`tests/data`，再看 git diff 该不该变，见 `tests/fixtures/recorded.py`。
+
 ### Server Layer (`hetu/server/`)
 
 - 基于 aiohttp（原来是 Sanic，迁移的设计见
