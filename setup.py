@@ -11,9 +11,11 @@ HETU_NATIVE_SANITIZE=address 编带 ASan 的（只支持 GCC / Clang）。
 
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from setuptools import Extension, setup
+from setuptools.command.build_ext import build_ext
 from setuptools.command.build_py import build_py
 
 
@@ -53,6 +55,28 @@ class BuildPyWithCatalogs(build_py):
             yield po, dst / po.relative_to(src).with_suffix(".mo")
 
 
+class ParallelBuildExt(build_ext):
+    """
+    同时编译各个 .cpp。setuptools 只会并行编不同的扩展，而我们只有一个扩展、十来个源文件，逐个编要多等几倍的
+    时间（arm64 的镜像在模拟器里编，慢十倍）
+    """
+
+    def build_extensions(self):
+        compile_ = self.compiler.compile
+
+        def compile_parallel(sources, **kwargs):
+            # MSVC 的编译器对象到第一次编译才初始化，几个线程同时进去会重复初始化。放在这里而不是外面：没装
+            # MSVC 时它抛的异常要算编译失败，才会退回纯 Python
+            if not getattr(self.compiler, "initialized", True):
+                self.compiler.initialize()
+            with ThreadPoolExecutor(os.cpu_count()) as pool:
+                done = list(pool.map(lambda s: compile_([s], **kwargs), sources))
+            return [obj for objects in done for obj in objects]
+
+        self.compiler.compile = compile_parallel
+        super().build_extensions()
+
+
 def native_extensions() -> list[Extension]:
     mode = os.environ.get("HETU_NATIVE_BUILD", "").strip()
     if mode == "0":
@@ -65,6 +89,9 @@ def native_extensions() -> list[Extension]:
         link_args, libraries = [], ["ws2_32"]
     else:
         compile_args = ["-std=c++20", "-O2", "-fvisibility=hidden", "-Wall", "-Wextra"]
+        # Python 默认带 -g，扩展有好几 MB，绝大部分是用不着的调试信息。-g1 小三倍多，崩溃时的调用栈仍有文件名和
+        # 行号
+        compile_args += ["-g1"]
         # CPython 的结构体、方法表就是这么写的
         compile_args += ["-Wno-missing-field-initializers", "-Wno-cast-function-type"]
         link_args, libraries = [], []
@@ -88,4 +115,7 @@ def native_extensions() -> list[Extension]:
     ]
 
 
-setup(cmdclass={"build_py": BuildPyWithCatalogs}, ext_modules=native_extensions())
+setup(
+    cmdclass={"build_py": BuildPyWithCatalogs, "build_ext": ParallelBuildExt},
+    ext_modules=native_extensions(),
+)
