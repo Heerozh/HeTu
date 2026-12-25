@@ -235,8 +235,8 @@ class SQLiteBackendClient(RedisModelClient, alias="sqlite"):
     async def get(
         self, table_ref: TableReference, row_id: int, row_format=RowFormat.STRUCT
     ) -> np.record | dict[str, Any] | None:
-        """从数据库直接获取单行数据，见基类"""
-        row = await self.run_(SQLiteStore.hgetall, self.row_key(table_ref, row_id))
+        """从数据库直接获取单行数据，见基类。同 Redis 后端，取行都经过 `hgetall_many_`"""
+        (row,) = await self.hgetall_many_(table_ref, (row_id,))
         if row:
             return self.row_decode_(table_ref.comp_cls, row, row_format)
         return None

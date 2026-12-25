@@ -11,13 +11,12 @@ from fixtures.redis_tap import Command, CommandLog, RedisTap
 
 from hetu.data.backend import Backend
 from hetu.data.backend.redis_model import RedisModelClient
-from hetu.data.backend.sqlite import SQLiteBackendClient
 
 
 def _record_calls(log: CommandLog, node: str, client: RedisModelClient) -> None:
     """包住客户端最底下几个读行、读索引的方法，每次调用记成 Redis 上同样的命令"""
     trips = itertools.count(1)
-    get, hgetall_many = client.get, client.hgetall_many_
+    hgetall_many = client.hgetall_many_
     zrange, zlexcount = client.zrange_bylex_, client.zlexcount_
 
     def note(*commands: tuple) -> None:
@@ -25,10 +24,6 @@ def _record_calls(log: CommandLog, node: str, client: RedisModelClient) -> None:
         for command in commands:
             args = [a if isinstance(a, bytes) else str(a).encode() for a in command]
             log.log.append(Command(node, 0, trip, args))
-
-    def get_(ref, row_id, *args, **kwargs):
-        note(("HGETALL", client.row_key(ref, row_id)))
-        return get(ref, row_id, *args, **kwargs)
 
     def hgetall_many_(ref, row_ids):
         note(*(("HGETALL", client.row_key(ref, row_id)) for row_id in row_ids))
@@ -46,8 +41,6 @@ def _record_calls(log: CommandLog, node: str, client: RedisModelClient) -> None:
     vars(client).update(
         hgetall_many_=hgetall_many_, zrange_bylex_=zrange_bylex_, zlexcount_=zlexcount_
     )
-    if isinstance(client, SQLiteBackendClient):  # Redis 的 get 走的也是 hgetall_many_
-        vars(client).update(get=get_)
 
 
 @pytest.fixture

@@ -114,7 +114,7 @@ class MemoryClient(RedisModelClient):
     async def get(  # type: ignore[override]
         self, table_ref: TableReference, row_id: int, row_format=RowFormat.STRUCT
     ):
-        row = await self._read(self.store.hgetall, self.row_key(table_ref, row_id))
+        (row,) = await self.hgetall_many_(table_ref, (row_id,))
         return self.row_decode_(table_ref.comp_cls, row, row_format) if row else None
 
     @override
