@@ -47,8 +47,8 @@ L1～L3 换完，大头已经省下来了；L4 再把它们在 C++ 里串起来�
 | `native/src/common.hpp`、`module.cpp`、`hetu/native.py`、`setup.py` | 公共设施、加载 | 主会话 |
 | `native/src/schema.hpp`、`schema.cpp`、`records.cpp`、`codec.cpp`，`hetu/data/rows.py` | L0 | 主会话 |
 | `native/src/query.*` | L4 用的查询条件规范化 | 主会话 |
-| `native/src/aio.*`、`net.*`，`hetu/data/backend/redis/native.py`，`redis/client.py` 里的接线 | L3 | 收发 |
-| `native/src/session.*`、`commit.*` | L1、L2 | 事务缓存 |
+| `native/src/aio.*`、`resp.*`、`net.*`、`commands.*`，`hetu/data/backend/redis/native.py`，`redis/client.py` 里的接线 | L3 | 收发 |
+| `native/src/session.*`、`session_object.cpp`、`commit.*` | L1、L2 | 事务缓存 |
 | `native/src/repo.*`，`hetu/data/backend/native_repo.py`，`session.py` 里的接线 | L4 | repo |
 | `.github/workflows/*`、`Dockerfile`、`tests/test_packaging.py`、`docs/{zh,en}` 的安装说明 | 打包、CI | 打包 |
 
@@ -73,7 +73,11 @@ L1～L3 换完，大头已经省下来了；L4 再把它们在 C++ 里串起来�
 子类，所以 numpy 自己造出来的元素（下标、遍历、`copy()`）也都是它。实测读一个字段从 1081 ns 降到 19 ns，`row.gold += 1` 从 1906 ns 降到
 49 ns；写错字段名、越界、截断的行为和 `np.record` 一致。字段名本来就不许和 numpy 的行属性重名（`NUMPY_ROW_ATTRS`），不会互相盖住。
 
-多行是 `hetu.data.rows.RowArray`，`np.recarray` 的子类。要它是因为 `view(np.recarray)` 会把元素类型改回 `np.record`。
+**行类型不等于布局**：numpy 从一个 dtype 造另一个时会把行类型一起传过去，部分列重排（`repack_fields`）、换字节序之后，元素还是这个类型，偏移却
+变了。所以按偏移读写前先核对字段表是不是同一个对象，对不上的按名字走 numpy 原来的路。少了这一步，读写的就是别处的内存。
+
+多行是 `hetu.data.rows.RowArray`，`np.recarray` 的子类。要它是因为 `view(np.recarray)` 会把元素类型改回 `np.record`；顺带把取列、切片这两样
+原来用 Python 写的换掉了，快 3～7 倍。
 
 编码规则（可排序字节、member、组前缀、频道 token）照 `base.py`、`redis_model.py`。少见的类型（float16、复数、时间）和不规范的文本退回 Python
 转换，不在 C++ 里模仿 numpy。
@@ -137,25 +141,30 @@ protected:
 ### 6.3 L1、L2：事务缓存、提交组装
 
 `core.SessionCore()` 能直接顶替 `IdentityMap`：公开方法同名、同参数、同返回值，所以现在的 `SessionRepository` 不改一行就能用它。每张表的行放在
-一块连续内存里，另存一份读到时的原值；按 id 找行用哈希表。
+一块连续内存里，没改过的行和数据库态共用一格，第一次 `update` 才分开；按 id、按 unique 值找行，行多了才建散列表。
 
-它比 `IdentityMap` 多一个方法 `build_commit(client_info)`，返回 `(keys, 打包好的 payload, seq_rows)`，内容和
-`build_commit_payload_` 再 `msg_packer.pack` 一致（新行的随机版本号除外）。`_range_checks`、`_drop_covered`、`_implied_by_unique` 这些
-判定一起搬过去。
+它比 `IdentityMap` 多一个方法 `build_commit()`，返回 `(keys, 打包好的 payload, seq_rows)`，内容和 `build_commit_payload_` 再
+`msg_packer.pack` 逐字节相同（新行的随机版本号除外）。`_range_checks`、`_drop_covered`、`_implied_by_unique` 这些判定一起搬过去。没东西可提
+交、改了提交序号列这些要报错的，和少见的情况返回 `None`，由 Python 版从同一份缓存组装、报错。
 
-每次重试 `Session.clean()` 会换一份新的缓存。上一次尝试里没收尾的读（`gather` 里别的协程）回来时只能写进旧的那份，不能写进新的。
+每次重试 `Session.clean()` 会换一份新的缓存。上一次尝试里没收尾的读（`gather` 里别的协程）回来时要写进旧的那份，不能写进新的：C++ 的读从头到尾拿
+着开始时的那份。Python 版的 `get_by_id`、`count` 在这点上不严，迟到的结果会进新事务的缓存；提交时照常校验，不会写坏数据，没有改它。
 
 ### 6.4 L4：repo 热路径
 
 `core.Repo` 是基类，`hetu.data.backend.native_repo.NativeRepository(core.Repo, SessionRepository)` 是实际用的类，`isinstance(repo,
 SessionRepository)` 仍成立，没搬的方法继承现成的。
 
-- 热路径收：一个关键字、有索引的字段、类型对得上的标量值；`range` 的 `字段=(下界, 上界)`，加 `limit` / `desc` / `phantom_check`；复合索引给全
-  分组列的。值怎么换算成索引区间在 `query.hpp`，它也负责判断收不收。
-- 其余写法（位置参数、`_group`、要转换类型的值、不合法的参数）拒收，整个调用交给 `SessionRepository` 的原方法。拒收要在动手之前：还没碰缓存、
-  没发命令。
-- 一次 `range` 从查索引、合并本事务的改动、取行到登记观察，只叫醒 Task 一次。
-- 选节点的规则照 `Backend.master_or_servant`；`only_master`、`master_weight` 照旧。查索引和取行用同一个节点。
+- 热路径收：一个关键字、有索引的字段、类型对得上的标量值；`range` 的 `字段=(下界, 上界)`，加 `limit` / `desc` / `phantom_check`；对应的位置参数写
+  法；复合索引给全分组列的。值怎么换算成索引区间在 `query.hpp`，它也负责判断收不收。
+- 其余写法（`_group`、要转换类型的值、不合法的参数）拒收，整个调用交给 `SessionRepository` 的原方法。读在调用的当时就拒收；写要到 await 时才知道会
+  不会报错，那时缓存还没动，再把原方法跑一遍。
+- 和协程一样，第一次被 await 时才开始做事，事务的状态以那一刻为准。
+- 一次 `range` 从查索引、合并本事务的改动、取行到登记观察，只叫醒 Task 一次，全在一条连接上。
+- 选节点的规则照 `Session.master_or_servant`；`only_master`、`master_weight` 照旧。
+- 用哪个类由 `Session.using` 定：后端的每个节点都用得了内核的连接池才用 `NativeRepository`，结论按事件循环记着。
+- 内核不经过 `BackendClient.range_read_`、`get_many_array_`、`get`、`range_count_`。要在读索引和取行之间插入并发、数读了几次库的测试，用
+  `tests/fixtures/redis_tap.py` 在网络层做，两种实现都能测。
 
 ### 6.5 什么时候退回 Python
 
@@ -188,7 +197,7 @@ SessionRepository)` 仍成立，没搬的方法继承现成的。
 - [x] 骨架：可选扩展的构建、加载、开关
 - [x] L0 行与编码；查询条件规范化
 - [ ] L3 收发
-- [ ] L1、L2 事务缓存、提交组装
+- [x] L1、L2 事务缓存、提交组装
 - [ ] L4 repo 热路径
-- [ ] 打包、CI
+- [x] 打包、CI
 - [ ] 两种实现的全量测试、ASan、压测、独立审核
