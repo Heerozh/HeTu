@@ -177,6 +177,8 @@ private:
 constexpr std::size_t kKeepOut = 64 * 1024;
 // 一次可读事件最多读几轮，大回复不能把别的连接都饿着
 constexpr int kMaxReads = 16;
+// 一次操作最多换几条连接重来
+constexpr int kMaxRestarts = 3;
 
 // ============ 包着 C++ 对象的 Python 对象 ============
 
@@ -215,6 +217,8 @@ public:
     bool closed() const { return state_ == State::Closed; }
     bool draining() const { return state_ == State::Draining; }
     bool in_flight() const { return state_ == State::Busy || draining(); }
+    // 空闲着，对端却断开了、或者发来了东西，事件循环还没来得及通知
+    bool stale() const noexcept;
     double since() const { return since_; }
     PyObject* object() const { return self_; }
 
@@ -322,10 +326,17 @@ public:
     void clear() noexcept;
 
 private:
+    // 正在建的一条连接
+    struct Connecting {
+        Ref task;
+        double since;
+    };
+
     Waiter pop_waiter(std::list<Waiter>::iterator at) noexcept;
+    bool has_idle() noexcept;
     void hand_out() noexcept;
     void spawn_connect();
-    void fail_first(Ref error) noexcept;
+    void connect_failed(Ref error, double since) noexcept;
     void wake_at(double when, double t) noexcept;
     void report_wait(double seconds, bool timeout) noexcept;
 
@@ -333,7 +344,7 @@ private:
     Options opt_;
     std::vector<Ref> conns_;       // 全部连接（ConnObject）
     std::vector<Conn*> idle_;      // 其中空闲的，后进先出
-    std::vector<Ref> connecting_;  // 正在建连接的 Task
+    std::vector<Connecting> connecting_;
     // 排队的，先来先得。前 connecting_.size() 个各有一条正在建的连接等着给，不算在等名额，不受 pool_timeout 限制
     std::list<Waiter> waiters_;
     Ref timer_;  // 整个池只有一个，定在最早到期的那个时刻
@@ -385,6 +396,14 @@ Ref Conn::os_error(const char* doing, int code) const noexcept {
 std::pair<NetOp*, Ref> Conn::take_op() noexcept {
     if (op_) op_->conn_ = nullptr;
     return {std::exchange(op_, nullptr), std::move(owner_)};
+}
+
+bool Conn::stale() const noexcept {
+    char byte;
+    for (;;) {
+        if (::recv(fd_, &byte, 1, MSG_PEEK) >= 0) return true;
+        if (const int e = last_error(); !interrupted(e)) return !would_block(e);
+    }
 }
 
 void Conn::begin(NetOp& op, Ref owner) {
@@ -479,9 +498,9 @@ bool Conn::read_some() {
 
 void Conn::take_replies() {
     while (!in_.empty()) {
-        const ReplyParser::Status status = parser_.parse(in_.begin(), in_.end());
-        if (status == ReplyParser::Status::Bad || (status == ReplyParser::Status::Ready && pending_ == 0)) {
-            // 解析不了，或者没在等回复却来了一条：之后的回复都对不上号了
+        // 没在等回复却来了东西，或者解析不了：之后的回复都对不上号了
+        const ReplyParser::Status status = pending_ ? parser_.parse(in_.begin(), in_.end()) : ReplyParser::Status::Bad;
+        if (status == ReplyParser::Status::Bad) {
             return lost(make_error(&RedisErrors::invalid_response, "Protocol Error: unexpected data from %U", pool_->address()), false);
         }
         if (status == ReplyParser::Status::NeedMore) break;
@@ -529,7 +548,8 @@ void Conn::finish() {
         if (op) op->wake();
     }
     if (closed()) return;
-    if (in_.empty()) return pool_->release(*this);
+    // 命令还没发完回复就齐了的（比如服务端嫌它太大）也不能再用：下一条命令会接在半条旧命令后面
+    if (in_.empty() && !unsent()) return pool_->release(*this);
     lost(make_error(&RedisErrors::invalid_response, "Protocol Error: unexpected data from %U", pool_->address()), false);
 }
 
@@ -560,10 +580,10 @@ void Conn::lost(Ref error, bool retry) noexcept {
     Ref hold = Ref::borrow(self_), hold_pool = Ref::borrow(pool_->object());
     Pool& pool = *pool_;
     // 没发完的命令肯定没执行，可以换条连接重来。只在用过的连接上这么做：它可能早就断了，只是还没发现。新建的连接也发不出去
-    // 的话再试多半还是一样，不能没完没了
+    // 的话再试多半还是一样。用过的也只试几次：对端可能就是不收这条命令，不能没完没了
     retry = retry && unsent() && used_;
     auto [op, owner] = close();
-    if (op && retry && !pool.closed()) pool.requeue(*op, std::move(owner));
+    if (op && retry && !pool.closed() && op->restarts_++ < kMaxRestarts) pool.requeue(*op, std::move(owner));
     else if (op) op->fail(std::move(error));
     pool.dispatch();
 }
@@ -595,17 +615,20 @@ int Conn::traverse(visitproc visit, void* arg) const {
 // ============ Pool 的实现 ============
 
 void Pool::submit(NetOp& op) {
+    const bool idle = has_idle();
     if (closed_) raise_object(make_error(&RedisErrors::connection, "Connection pool is closed."));
     Ref owner = Ref::borrow(op.awaitable());
-    if (!idle_.empty()) {
+    if (idle) {
         Conn& conn = *idle_.back();
         Ref hold = Ref::borrow(conn.object());
         idle_.pop_back();
         try {
             conn.begin(op, std::move(owner));
         } catch (...) {
+            Ref error = caught_error();
             if (!conn.closed()) idle_.push_back(&conn);
-            throw;
+            dispatch();  // 写命令时执行的 Python 代码可能开始了别的操作，在排队
+            raise_object(std::move(error));
         }
         return;
     }
@@ -645,17 +668,29 @@ void Pool::forget(Conn& conn) noexcept {
     std::erase_if(conns_, [&](const Ref& r) { return r.get() == conn.object(); });
 }
 
+// 有没有空闲的连接，要用的是 idle_ 最后那条。会执行 Python 代码
+bool Pool::has_idle() noexcept {
+    while (!idle_.empty() && idle_.back()->stale()) {
+        Ref hold = Ref::borrow(idle_.back()->object());
+        conn_of(hold.get()).close();
+    }
+    return !idle_.empty();
+}
+
 void Pool::dispatch() noexcept {
     if (dispatching_) return;  // 正在分的那一层会接着分
     dispatching_ = true;
     while (!closed_ && !waiters_.empty()) {
-        if (!idle_.empty()) {
+        const bool idle = has_idle();
+        if (closed_ || waiters_.empty()) break;
+        if (idle) {
             hand_out();
         } else if (connecting_.size() < waiters_.size() && conns_.size() + connecting_.size() < opt_.max_connections) {
+            const double t = now();
             try {
                 spawn_connect();
             } catch (...) {
-                fail_first(caught_error());
+                connect_failed(caught_error(), t);
             }
         } else {
             break;
@@ -681,11 +716,12 @@ void Pool::hand_out() noexcept {
 }
 
 void Pool::spawn_connect() {
+    const double t = now();
     Ref coro = Ref::checked(PyObject_CallNoArgs(opt_.connect.get()));
     Ref task = Ref::checked(PyObject_CallMethodOneArg(loop(), s_create_task, coro.get()));
     Ref callback = Ref::checked(PyCFunction_New(&on_connected_def, self_));
     Ref::checked(PyObject_CallMethodOneArg(task.get(), s_add_done_callback, callback.get()));
-    connecting_.push_back(std::move(task));
+    connecting_.push_back({std::move(task), t});
 }
 
 void Pool::on_connected(PyObject* task) noexcept {
@@ -700,7 +736,12 @@ void Pool::on_connected(PyObject* task) noexcept {
         if (!PyErr_GivenExceptionMatches(error.get(), PyExc_Exception)) error = make_error(&RedisErrors::connection, "Connecting to %U was cancelled.", address());
     }
     // 名额到这时才让出来
-    std::erase_if(connecting_, [&](const Ref& r) { return r.get() == task; });
+    double since = kNever;
+    std::erase_if(connecting_, [&](const Connecting& c) {
+        if (c.task.get() != task) return false;
+        since = c.since;
+        return true;
+    });
     if (closed_) {
         if (conn) conn_of(conn.get()).close();
         return;
@@ -709,14 +750,16 @@ void Pool::on_connected(PyObject* task) noexcept {
         conns_.push_back(conn);
         idle_.push_back(&conn_of(conn.get()));
     } else {
-        fail_first(std::move(error));
+        connect_failed(std::move(error), since);
     }
     dispatch();
 }
 
-// 连接没建成。不管这一条是为谁建的，都由排在最前面的承担：正在建的和排队的一起少一个，后面的各自还有一条在建
-void Pool::fail_first(Ref error) noexcept {
-    if (!waiters_.empty()) pop_waiter(waiters_.begin()).op->fail(std::move(error));
+// 从 since 开始建的一条连接没建成。不管是为谁建的，由那之前就在排队的里面最靠前的承担：正在建的和排队的一起少一个，后面
+// 的各自还有一条在建。都是那之后才来的（原来等它的人走了，或者先拿到了别的），谁也不承担，dispatch 会另建
+void Pool::connect_failed(Ref error, double since) noexcept {
+    const auto w = std::ranges::find_if(waiters_, [&](const Waiter& waiter) { return waiter.since <= since; });
+    if (w != waiters_.end()) pop_waiter(w).op->fail(std::move(error));
 }
 
 // 让 on_timer 最晚在 when 时跑一次。t 是现在
@@ -790,7 +833,7 @@ void Pool::close(bool notify) noexcept {
     closed_ = true;
     if (timer_) call_quietly(timer_.get(), s_cancel);
     timer_.reset();
-    for (const Ref& task : std::exchange(connecting_, {})) call_quietly(task.get(), s_cancel);
+    for (const Connecting& c : std::exchange(connecting_, {})) call_quietly(c.task.get(), s_cancel);
     // 拷一份：关连接会改 conns_
     for (const Ref& r : std::vector<Ref>(conns_)) {
         auto [op, owner] = conn_of(r.get()).close();
@@ -817,10 +860,11 @@ int Pool::traverse(visitproc visit, void* arg) const {
     for (const Ref* r : {&opt_.loop, &opt_.connect, &opt_.address, &opt_.on_wait, &timer_}) {
         if (int v = visit_ref(*r, visit, arg)) return v;
     }
-    for (const std::vector<Ref>* list : {&conns_, &connecting_}) {
-        for (const Ref& r : *list) {
-            if (int v = visit_ref(r, visit, arg)) return v;
-        }
+    for (const Ref& r : conns_) {
+        if (int v = visit_ref(r, visit, arg)) return v;
+    }
+    for (const Connecting& c : connecting_) {
+        if (int v = visit_ref(c.task, visit, arg)) return v;
     }
     for (const Waiter& w : waiters_) {
         if (int v = visit_ref(w.owner, visit, arg)) return v;

@@ -446,18 +446,46 @@ async def test_garbage_reply_drops_the_connection(fake, open_pool, garbage):
     assert await call == b"A"
 
 
-async def test_unexpected_data_on_idle_connection(fake, open_pool):
-    """空闲的连接上来了数据（比如服务端断开前说一声原因）：不是谁的回复，连接扔掉"""
+@pytest.mark.parametrize("data", [b"-ERR closing\r\n", b"-ERR clo"])
+async def test_unexpected_data_on_idle_connection(fake, open_pool, data):
+    """空闲的连接上来了数据（比如服务端断开前说一声原因）：不是谁的回复，连接扔掉。只来了半条也一样，不能等后半条
+    来了当成下一个操作的回复"""
     pool = open_pool(fake.url, max_connections=1)
-    call = asyncio.create_task(pool.execute("GET", "a"))
-    peer = await fake.accept()
-    await peer.command()
-    peer.reply(b"$1\r\nA\r\n")
-    assert await call == b"A"
+    peer = await warm(pool, fake)
     assert counts(pool, idle=1)
-    peer.reply(b"-ERR closing\r\n")
+    peer.reply(data)
     await wait_until(lambda: counts(pool))
     assert await peer.closed_by_client()
+
+
+@pytest.mark.parametrize("what", ["closed", "data"])
+async def test_dead_idle_connection_found_before_use(fake, open_pool, what):
+    """空闲连接刚刚断了，事件循环还没来得及通知：取出来用之前要看得出来，换一条，调用方不受影响"""
+    pool = open_pool(fake.url, max_connections=3)
+    calls = [asyncio.create_task(pool.execute("GET", str(i))) for i in range(3)]
+    peers = [await fake.accept() for _ in range(3)]
+    await wait_until(lambda: counts(pool, busy=3))
+    for i, peer in enumerate(peers):
+        await peer.command()
+        peer.reply(b"$-1\r\n")
+        await wait_until(lambda i=i: pool.counts()["idle"] == i + 1)
+    await asyncio.gather(*calls)
+    # 后还回来的先用
+    for peer in peers[1:]:
+        with peer.raw() as sock:
+            if what == "closed":
+                sock.shutdown(socket.SHUT_WR)
+            else:
+                sock.sendall(b"-ERR closing\r\n")
+    # 等数据到。事件循环停着，池还不知道
+    time.sleep(0.05)  # noqa: ASYNC251
+    # 当场开始，不经过事件循环
+    loop = asyncio.get_running_loop()
+    call = asyncio.Task(pool.execute("GET", "a"), loop=loop, eager_start=True)
+    assert await peers[0].command() == [b"GET", b"a"]
+    peers[0].reply(b"$1\r\nA\r\n")
+    assert await call == b"A"
+    assert counts(pool, idle=1)
 
 
 async def test_big_reply_in_pieces_is_linear(fake, open_pool):
@@ -764,6 +792,30 @@ async def test_command_that_cannot_be_written(fake, open_pool):
     assert await peer.command() == [b"GET", b"b"]
     peer.reply(b"$1\r\nB\r\n")
     assert await following == b"B"
+
+
+async def test_command_that_cannot_be_written_leaves_nobody_waiting(fake, open_pool):
+    """写命令时出错、连接还回来了，期间有别人来排队：接着分给他"""
+    pool = open_pool(fake.url, max_connections=1)
+    peer = await warm(pool, fake)
+    queued = []
+
+    class BadId:
+        def __str__(self) -> str:
+            queued.append(
+                asyncio.Task(
+                    pool.execute("GET", "b"),
+                    loop=asyncio.get_running_loop(),
+                    eager_start=True,
+                )
+            )
+            assert pool.counts()["waiting"] == 1
+            raise LookupError("bad id")
+
+    assert type(await outcome(pool.hgetall_many("k:", [BadId()], 1000))) is LookupError
+    assert await peer.command() == [b"GET", b"b"]
+    peer.reply(b"$1\r\nB\r\n")
+    assert await outcome(queued[0]) == b"B"
 
 
 # ============ 内核调 Python 代码时，又转回来 ============
@@ -1223,6 +1275,65 @@ async def test_cut_in_a_later_round_restarts_from_the_first(fake, open_pool, met
     assert got == expected
 
 
+@pytest.mark.parametrize("ids", [[1], [1, 2]])
+async def test_command_always_cut_is_given_up(fake, open_pool, ids):
+    """每次都在同一条命令上掐断（比如代理嫌它太大）：只重来有限的几次就报错，不能没完没了，也不能把空闲连接一条条都
+    搭进去。两个 id 的断在第二轮，每次都先收到第一轮的回复"""
+    pool = open_pool(fake.url, max_connections=9)
+    cut = 0
+    go = asyncio.Event()
+
+    async def serve(peer) -> None:
+        nonlocal cut
+        with contextlib.suppress(asyncio.IncompleteReadError):
+            await peer.command()  # PING，或者第一轮的
+            await go.wait()
+            peer.reply(b"*0\r\n")
+            await peer.reader.readexactly(1000)
+            cut += 1
+            peer.reset()
+
+    async def accept() -> None:
+        async with asyncio.TaskGroup() as group:
+            while True:
+                group.create_task(serve(await fake.accept()))
+
+    serving = asyncio.create_task(accept())
+    if len(ids) == 1:
+        # 九条连接都用过一次，空闲着
+        calls = [asyncio.create_task(pool.execute("PING")) for _ in range(9)]
+        await wait_until(lambda: counts(pool, busy=9))
+        go.set()
+        await asyncio.gather(*calls)
+        await wait_until(lambda: counts(pool, idle=9))
+    go.set()
+    call = pool.hgetall_many("k" * len(BIG), ids, 1)
+    assert type(await outcome(call)) is RedisConnectionError
+    assert 1 < cut < 6
+    serving.cancel()
+
+
+@pytest.mark.parametrize("executed", [False, True])
+async def test_reply_before_the_command_is_fully_sent(fake, open_pool, executed):
+    """
+    命令还没发完，回复先来了（比如服务端嫌它太大）：回复照常交给调用方，但这条连接不能再用。接着用的话，下一条命令
+    会接在半条旧命令后面；服务端要是还把旧命令收完、又回一条，就成了下一个操作的回复
+    """
+    pool = open_pool(fake.url, max_connections=1)
+    peer = await warm(pool, fake)
+    call = asyncio.create_task(pool.execute("SET", "k", BIG))
+    await peer.reader.readexactly(1000)
+    peer.reply(b"-ERR too big\r\n")
+    assert type(await outcome(call)) is ResponseError
+    following = asyncio.create_task(pool.execute("GET", "a"))
+    if executed:
+        with contextlib.suppress(ConnectionError):
+            await _drain(peer)
+            peer.reply(b"+OK\r\n")
+    await answer(fake, b"$1\r\nA\r\n")
+    assert await outcome(following) == b"A"
+
+
 async def test_unsent_command_on_fresh_connection_not_retried(fake, open_pool):
     """刚建好的连接也发不出去：再换一条多半还是一样，报错，不能没完没了地试"""
     pool = open_pool(fake.url, max_connections=1)
@@ -1324,6 +1435,28 @@ async def test_handshake_failure(open_pool, reply, expected):
         assert counts(pool)
     finally:
         await server.close()
+
+
+async def test_someone_elses_failed_connect(open_pool):
+    """给别人建的连接没建成（那个操作已经取消了），不能算在后来的操作头上：它自己还一次都没试过，要给它另建一条"""
+    fake = FakeRedis(shake_hands=False)
+    await fake.start()
+    try:
+        pool = open_pool(fake.url, max_connections=4)
+        first = asyncio.create_task(pool.execute("GET", "a"))
+        stuck = await fake.accept()  # 连上了，握手一直没有回音
+        assert await stuck.command() == [b"PING"]
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(pool.execute("GET", "b"))
+        await asyncio.sleep(0)
+        assert counts(pool, connecting=1, waiting=1)
+        stuck.close()
+        await answer(fake, b"+PONG\r\n", b"$1\r\nB\r\n")
+        assert await outcome(second) == b"B"
+    finally:
+        await fake.close()
 
 
 async def test_connect_timeouts(open_pool):

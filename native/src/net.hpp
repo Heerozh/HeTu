@@ -72,6 +72,7 @@ private:
     // 正占着的连接；在排队的话是队列里的位置。都不是就是还没开始，或者已经做完
     Conn* conn_ = nullptr;
     bool queued_ = false;
+    int restarts_ = 0;  // 换连接重来过几次
     std::list<Waiter>::iterator place_;
 };
 

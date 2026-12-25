@@ -42,6 +42,11 @@ class Peer:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
         self.writer.transport.abort()
 
+    def raw(self) -> socket.socket:
+        """同一条连接的另一个 socket 对象：不经过事件循环，当场发数据、断开"""
+        fd = self.writer.get_extra_info("socket").fileno()
+        return socket.fromfd(fd, socket.AF_INET, socket.SOCK_STREAM)
+
     async def closed_by_client(self) -> bool:
         """客户端有没有关掉这条连接（最多等一会儿）。只在没有命令要收的时候用"""
         try:
