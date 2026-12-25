@@ -52,7 +52,11 @@ class NativeKinds(BaseComponent):
 
 FIELDS = [name for name, _prop in NativeKinds.properties_]
 DESCR = np.dtype(NativeKinds.dtypes.descr)  # 布局一样，行类型是普通的 np.void
-CHARS = "aZ0 ([\x00\x01\x7f\x80éß中\uffff\U0001f600"
+CHARS = (
+    "aZ0 ([\x00\x01éß中\U0001f600"
+    # UTF-8 从几个字节变成几个字节的边界，和代理区的两头
+    "\x7f\x80\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff"
+)
 
 
 def _random_value(rng: random.Random, name: str):
@@ -238,7 +242,8 @@ def test_odd_text(name):
         b"nan", b"-nan", b"inf", b"Infinity", b"1e400", b"1e39", b"4e-320", b"0x10",
         b"3.4028236e38", b"1.00000017881393432617187499", b"16777217",
         "中文字符超出列宽".encode(), b"\xff\xfeab", b"a\xe4\xb8", b"\xed\xa0\x80z",
-        b"a\x00b\x00", b"\xc0\x80", b"\xe0\x9f\xbf", b"\xf0\x8f\xbf\xbf",
+        b"a\x00b\x00", b"\xc0\x80", b"\xc1\x81", b"\xe0\x9f\xbf", b"\xf0\x8f\xbf\xbf",
+        b"\xc3(", b"\xe4\xb8(", b"\xf0\x9f\x98(",
         b"\xf4\x90\x80\x80", b"(1+2j)", b"2026-12-25",
     ]  # fmt: skip
     for text in texts:
@@ -252,11 +257,15 @@ def test_odd_text(name):
 def test_missing_extra_and_shuffled_fields():
     rng = random.Random(4)
     schema = schema_of(NativeKinds)
-    reply = _as_reply(_random_row(rng))
-    items = list(reply.items())
-    rng.shuffle(items)
-    shuffled = dict([*items[:5], (b"dropped_column", b"1"), *items[5:]])
-    assert schema.decode_rows([shuffled]) == _numpy_decode([reply])
+    for at in range(len(FIELDS) + 1):  # 多出来的字段排在哪都行
+        reply = _as_reply(_random_row(rng))
+        items = list(reply.items())
+        rng.shuffle(items)
+        items.insert(at, (b"dropped_column", b"1"))
+        shuffled = dict(items)
+        assert _outcome(schema.decode_rows, [shuffled]) == _outcome(
+            _numpy_decode, [reply]
+        )
     for missing in (b"_version", b"text", b"u8"):
         broken = {k: v for k, v in shuffled.items() if k != missing}
         expected = _outcome(_numpy_decode, [broken])
@@ -265,6 +274,9 @@ def test_missing_extra_and_shuffled_fields():
         # 前一行是全的，也不能拿它的值顶上
         assert _outcome(schema.decode_rows, [shuffled, broken]) == expected
     assert len(schema.decode_rows([])) == 0
+    for wrong in ({**reply, b"i8": 5}, {**reply, "i8": b"5"}, [*reply.items()]):
+        with pytest.raises(TypeError, match="must be"):
+            schema.decode_rows([wrong])
 
 
 def _plain_rows(rows: np.ndarray) -> np.recarray:

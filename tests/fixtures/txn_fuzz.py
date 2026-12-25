@@ -385,6 +385,7 @@ SHAPES: dict[str, Callable[[np.record], Any]] = {
     "row": lambda row: row,
     "read-only": lambda row: _frozen(row),
     "plain struct": lambda row: np.array(row.item(), dtype=row.dtype.descr)[()],
+    "0-d array": lambda row: np.array(row),
     "one-row array": lambda row: np.array([row]),
     "two-row array": lambda row: np.array([row, row]).view(np.recarray),
     "packed": lambda row: repack_fields(row),
@@ -397,7 +398,7 @@ SHAPES: dict[str, Callable[[np.record], Any]] = {
     "id": lambda row: int(row.id),
     "None": lambda row: None,
 }
-WHOLE_ROWS = ("row", "read-only", "plain struct", "packed")
+WHOLE_ROWS = ("row", "read-only", "plain struct", "0-d array", "packed")
 """布局和组件的行一样，收得下的"""
 
 

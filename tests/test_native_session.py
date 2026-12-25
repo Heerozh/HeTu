@@ -989,6 +989,27 @@ def test_long_payload():
     assert len(commit_payload(cache)[1]) == 6000 * (1 + len(many.indexes_))
 
 
+@pytest.mark.parametrize("length", [1, 32, 33, 60])
+def test_value_channel_name(length):
+    """
+    值频道的名字里是值的编码，长的换成摘要。订阅的那边在 Python 里算这个名字，和提交时发的对不上就收不到通知
+    """
+
+    @define_component(namespace="pytest", force=True)
+    class Note(BaseComponent):
+        title: str = property_field("", dtype="<U60", unique=True, point_sub=True)
+
+    ref = TableReference(Note, INSTANCE, 1)
+    row = Note.new_row(id_=1)
+    row.title = title = "x" * length
+    cache = new_cache()
+    cache.add_insert(ref, row)
+    *_, channels = commit_payload(cache)
+    client = RedisModelClient
+    key = client.index_key(ref, "title")
+    assert channels == [client.value_channel_(key, title.encode()).encode()]
+
+
 def _taken(row: np.record, indexes: set[str], rows: list, comp) -> set[str]:
     """哪些索引上的值，rows 里已经有行占着"""
     return {
