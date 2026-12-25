@@ -474,10 +474,10 @@ Ref get_absent_unique_fields(SessionCore& core, PyObject* const*) {
         Ref by_id = new_dict();
         for (int e = 0; e < static_cast<int>(t->entries().size()); e++) {
             if (t->entry(e).row < 0 || (t->entry(e).state != RowState::Insert && t->entry(e).state != RowState::Update)) continue;
-            const std::vector<int> indexes = t->absent_indexes(e);
-            if (indexes.empty()) continue;
+            const std::vector<const Table::Absent*> absents = t->absents_of(e);
+            if (absents.empty()) continue;
             Ref names = Ref::checked(PySet_New(nullptr));
-            for (const int i : indexes) check(PySet_Add(names.get(), t->schema.indexes[z(i)].name.get()));
+            for (const Table::Absent* absent : absents) check(PySet_Add(names.get(), t->schema.indexes[z(absent->index)].name.get()));
             put(by_id, integer(t->entry(e).id), names);
         }
         if (PyDict_GET_SIZE(by_id.get())) put(out, t->ref, by_id);

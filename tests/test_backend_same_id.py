@@ -190,6 +190,61 @@ async def test_absent_value_held_by_replaced_row(refs, mod_auto_backend):
             session.discard()
 
 
+@pytest.mark.parametrize("write", ["insert", "update", "upsert"])
+async def test_absent_value_then_taken(refs, mod_auto_backend, write):
+    """
+    接上一条，读空之后自己用上这个值：那行还在库里的话仍是主键冲突。判成竞态的话，重试多少次都一样；那行没了、值又被别的
+    事务占了，才是竞态
+    """
+    backend: Backend = mod_auto_backend()
+
+    async def take(between=None):
+        async with backend.session("pytest", 1) as session:
+            repo = session.using(Card)
+            await repo.insert(_card(1, owner=2, key=100))
+            if write == "upsert":
+                async with repo.upsert(key=1) as row:
+                    row.owner = 5
+            else:
+                assert await repo.get(key=1) is None
+                if write == "insert":
+                    await repo.insert(_card(99, key=1))
+                else:
+                    row = await repo.get(id=2)
+                    row.key = 1
+                    await repo.update(row)
+            if between:
+                await between()
+
+    async def replace_it():
+        await _delete(backend, 1)
+        await _insert(backend, _card(50, key=1))
+
+    with pytest.raises(UniqueViolation, match=r"Card\.id id=1 insert"):
+        await take()
+    with pytest.raises(RaceCondition, match=r"Card\.key"):
+        await take(replace_it)
+    await _delete(backend, 50)
+    await take()
+    await backend.wait_for_synced()
+    async with backend.session("pytest", 1) as session:
+        got = await session.using(Card).range(key=(1, 1), limit=-1)
+        assert len(got) == 1 and got.id[0] != 1
+
+
+async def test_replacing_row_forgotten_after_reading(refs, mod_auto_backend):
+    """按「库里那行被顶替了」读过之后，又把 insert 的这一行删掉（等于没插过）：读到的结果不成立，不能提交"""
+    backend: Backend = mod_auto_backend()
+    with pytest.raises(UniqueViolation, match=r"Card\.id id=1 insert"):
+        async with backend.session("pytest", 1) as session:
+            repo = session.using(Card)
+            await repo.insert(_card(1, owner=2, key=100))
+            got = await repo.range(owner=(1, 1), limit=-1)
+            assert got.id.tolist() == [2, 3, 4]
+            repo.delete(1)
+            await repo.insert(_card(60, owner=len(got)))
+
+
 async def test_replaced_row_on_commit_seq_index(refs, mod_auto_backend):
     """提交序号列：本事务 insert 的行还没有号，不在结果里；库里同 id 的那行也不能拿来充数"""
     backend: Backend = mod_auto_backend()

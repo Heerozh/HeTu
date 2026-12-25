@@ -4,8 +4,8 @@
 //   两类同时存在时先报竞态：upsert 锚定的列和别的 unique 列一起撞车时，才能重试、转成更新；按过时的区间做的决定撞上 unique，也
 //   该重试
 // - CNT 排在别的竞态检查后面，同时冲突时报出来的仍是具体的那一行
-// - 读到过和本事务 insert 的同 id 的行的区间（Observation::replaced），CNT 数的是没有那些行时的行数，所以前面先确认它们不在了。还在就是
-//   确定性的主键冲突，按 UNIQUE 报：先数区间的话会判成竞态，一直重试
+// - 读的时候拿掉过被本事务 insert 的行顶替了的行的（Observation::replaced），读到的结果以它们不在库里为前提：先确认它们不在，再数区间、
+//   查读空过的 unique 值。还在就是确定性的主键冲突，按 UNIQUE 报：先核对后两样的话会判成竞态，重试多少次都一样
 //
 // 主动 PUBLISH 的通知只有两种，都只给声明了的组件、索引发（PUBLISH 很贵，见 benchmark/redis_publish_cost_result.md，
 // tests/test_arch_publish.py 守着，别往这里加新通知，也别往消息里塞内容）：
@@ -241,8 +241,11 @@ private:
         p.raw(Decimal(version));
     }
 
-    void add_unique_check(const Table& t, const IndexEntry& e, bool race, std::string_view id, std::string_view op) {
-        Packer& p = checks(race).next();
+    // absent：本事务读空过这个值的那条记录，没有是 nullptr
+    void add_unique_check(Table& t, const IndexEntry& e, const Table::Absent* absent, std::string_view id, std::string_view op) {
+        const bool race = absent, replaced = absent && absent->seen && !absent->seen->replaced.empty();
+        if (replaced) add_replaced_checks(t, *absent->seen);
+        Packer& p = (replaced ? replaced_ : checks(race)).next();
         p.array(6);
         p.raw("UNIQ");
         p.raw(e.key);
@@ -250,6 +253,11 @@ private:
         p.raw({"[", e.value, kLastRow});
         p.raw(code(race));
         p.raw({t.schema.indexes[z(e.index)].label, " id=", id, op});
+    }
+
+    // 确认被顶替的行已经不在库里
+    void add_replaced_checks(Table& t, const Observation& seen) {
+        for (const std::int64_t id : seen.replaced) add_absent_check(replaced_, t, t.key_prefix() + ":id:", false, Decimal(id), " insert");
     }
 
     // 读空之后靠它确认行还是不存在，或者 insert 的主键没被占
@@ -303,7 +311,7 @@ private:
                 if (!sent.insert(p.out).second) continue;
                 // get 靠读空记录返回的 None 被推翻了，和区间读的冲突分开
                 p.raw({t->schema.comp_name, ".", t->schema.indexes[z(o->index)].name8, o->absent ? " observed absent" : ""});
-                for (const std::int64_t id : o->replaced) add_absent_check(replaced_, *t, t->key_prefix() + ":id:", false, Decimal(id), " insert");
+                add_replaced_checks(*t, *o);
                 (o->replaced.empty() ? range_ : replaced_).next().out += p.out;
             }
         }
@@ -384,11 +392,12 @@ private:
         p.raw_from([&](std::string& out) { schema.append_text(field, row, whole_row, out); });
     }
 
-    // 本事务读空过这一行在这个索引上的值没有。value 是它的值段
-    static bool absent(const Table& t, int e, int index, std::string_view value) {
-        if (!t.entry(e).repeated) return t.find_absent(index, value) != nullptr;
-        const std::vector<int> found = t.absent_indexes(e);
-        return std::ranges::find(found, index) != found.end();
+    // 本事务读空过这一行在这个索引上的值的，是那条记录，没有是 nullptr。value 是它的值段
+    static const Table::Absent* absent(const Table& t, int e, int index, std::string_view value) {
+        if (!t.entry(e).repeated) return t.find_absent(index, value);
+        const std::vector<const Table::Absent*> found = t.absents_of(e);
+        const auto at = std::ranges::find(found, index, &Table::Absent::index);
+        return at == found.end() ? nullptr : *at;
     }
 
     void add_writes(Table& t, const Table::Writes& writes) {

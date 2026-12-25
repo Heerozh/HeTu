@@ -255,8 +255,8 @@ public:
     void mark_absent_id(std::int64_t id);
     bool observed_absent_id(std::int64_t id) const;
     const Absent* find_absent(int index, std::string_view value) const;
-    // 这一行在哪些 unique 索引上的值是本事务读空过的
-    std::vector<int> absent_indexes(int e) const;
+    // 这一行在各 unique 索引上的值，本事务读空过的那些
+    std::vector<const Absent*> absents_of(int e) const;
     // 提交时要确认仍然不存在的 id，升序。本事务 insert 了的不算，insert 的主键检查就是这一条；之后又读到了的（比如 range 读到
     // 别的事务刚插入的它）照样算，前后两次读对不上
     std::vector<std::int64_t> absent_ids_to_check() const;

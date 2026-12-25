@@ -545,17 +545,17 @@ void Table::mark_absent_id(std::int64_t id) {
     absent_ids_.push_back(id);
 }
 
-std::vector<int> Table::absent_indexes(int e) const {
-    std::vector<int> found;
+std::vector<const Table::Absent*> Table::absents_of(int e) const {
+    std::vector<const Absent*> found;
     if (absents_.empty()) return found;
     std::string value;
     each_row_of(e, [&](int r) {
-        std::vector<int> here;
+        std::vector<const Absent*> here;
         for (int i = 0; i < static_cast<int>(schema.indexes.size()); i++) {
             if (!schema.indexes[static_cast<std::size_t>(i)].unique) continue;
             value.clear();
             schema.append_index_value(i, row_data(r), value);
-            if (find_absent(i, value)) here.push_back(i);
+            if (const Absent* absent = find_absent(i, value)) here.push_back(absent);
         }
         // 同一个 id 有几行时，算最后一个有读空列的
         if (!here.empty()) found = std::move(here);
