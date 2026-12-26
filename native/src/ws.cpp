@@ -271,7 +271,7 @@ private:
                     }
                     break;
                 case ws::Opcode::Close:
-                    conn_.peer_closed(m.data);
+                    conn_.peer_closed(m.data);  // 不会返回
                 case ws::Opcode::Text:
                 case ws::Opcode::Binary:
                     message_ = raw_ ? conn_.raw(m) : conn_.decode(m);

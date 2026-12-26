@@ -17,7 +17,6 @@ from typing import Any
 import msgspec
 import pytest
 from cryptography.exceptions import InvalidTag
-from hetu_client import ClientPipeline, default_layers
 
 from hetu.native import core
 from hetu.server.pipeline import (
@@ -176,8 +175,9 @@ def test_decodes_what_python_encodes(stack):
 
 def test_matches_client_sdk():
     """和 Python 客户端 SDK 的管道对发：那是照同一份协议写的另一份实现"""
+    sdk = pytest.importorskip("hetu_client")  # 测 wheel 时没装它
     server = _pipe(STACKS["默认三层"])
-    client = ClientPipeline(default_layers())
+    client = sdk.ClientPipeline(sdk.default_layers())
     hello = server.decode(None, client.hello())
     assert isinstance(hello, list)
     pipe_ctx, reply = server.handshake(hello)
