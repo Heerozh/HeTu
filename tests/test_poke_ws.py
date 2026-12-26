@@ -7,7 +7,7 @@ import asyncio
 import logging
 import os
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any
 
 import pytest
@@ -121,6 +121,16 @@ async def _assert_silent(client, seconds: float = 0.3) -> None:
     """这段时间里客户端什么都没收到：没有帧，连接也没断"""
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(client.recv(), seconds)
+
+
+async def _frames(client, seconds: float) -> list[Any]:
+    """这段时间里客户端收到的全部帧"""
+    frames = []
+    with suppress(TimeoutError):
+        async with asyncio.timeout(seconds):
+            while True:
+                frames.append(await client.recv())
+    return frames
 
 
 def _call_in_other_worker(config: dict, system: str, *args) -> float:
@@ -274,14 +284,17 @@ def test_poked_connection_stops_receiving_old_legion_rows(poke_server):
         await _rpc(observer, "post_msg", 5, "m1")
         update = await asyncio.wait_for(a.recv(), 5)
         assert update[0] == "updt" and update[1] == sub_id
-        assert [row["text"] for row in update[2].values()] == ["m1"]
+        ((m1, row),) = update[2].items()
+        assert row["text"] == "m1"
 
         # 被移出军团并被戳
         await _rpc(observer, "set_member", 104, 0)
         await _wait_record(harness, 104, lambda r: int(r.legion) == 0)
 
         await _rpc(observer, "post_msg", 5, "m2")
-        await _assert_silent(a, 0.6)
+        # 新行推出去之后还会补读它一次，和戳几乎同时：落在戳后面的话，m1 按新身份也看不见了，推一次它没了。除此之外什么都不能有
+        for frame in await _frames(a, 0.6):
+            assert list(frame) == ["updt", sub_id, {m1: None}]
 
     harness.websocket(PATH, routine)
 
