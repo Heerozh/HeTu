@@ -18,7 +18,6 @@ from ..common.helper import brief
 from ..endpoint import connection
 from ..endpoint.response import RejectResponse, ResponseToClient
 from ..i18n import _
-from ..native import core
 from .conn import ConnectionClosed, Draining
 
 if TYPE_CHECKING:
@@ -329,7 +328,6 @@ async def sub_call(
 
 async def client_handler(
     conn: WsConnection,
-    codec: core.Codec,
     executor: EndpointExecutor,
     broker: SubscriptionBroker,
     push_queue: asyncio.Queue,
@@ -339,7 +337,7 @@ async def client_handler(
     """
     连接的接收协程：逐条收客户端的消息并执行。由 serve_connection 起成单独的 task。
 
-    关服排空时（recv 抛 Draining）不再收新消息：已经收到的这条照常执行完，在后台跑的订阅后半段等它们
+    关服排空时（next_message 抛 Draining）不再收新消息：已经收到的这条照常执行完，在后台跑的订阅后半段等它们
     做完，再往 push_queue 塞 PUSH_DRAINED，由发送循环发完回复后断开。这时返回 True，其余情况返回 None
     """
     ctx = executor.context
@@ -351,33 +349,24 @@ async def client_handler(
     connection_closed = False
     # 在后台跑后半段的订阅（等订阅初始化好），连接拆掉时一起取消
     deferred: set[asyncio.Task] = set()
-    # 连接断开后 conn.recv() 抛 ConnectionClosed；serve_connection 拆连接时取消本协程的，走下面
+    # 连接断开后 conn.next_message() 抛 ConnectionClosed；serve_connection 拆连接时取消本协程的，走下面
     # 静默的 CancelledError 出口。
     # 其余出口都在各自分支里写明原因和 close 码（客户端按码决定重不重连），这里只是兜底
     exit_reason = _("接收循环意外结束")
     close_code = connection.CLOSE_INTERNAL_ERROR
     try:
         while True:
-            message = await conn.recv()
-            if not message:
-                exit_reason = _("收到空帧")
+            message = await conn.next_message()
+            if type(message) is not list:
                 close_code = connection.CLOSE_REJECTED
+                if message:
+                    exit_reason = _("收到非二进制帧：{kind}").format(
+                        kind=type(message).__name__
+                    )
+                else:
+                    exit_reason = _("收到空帧")
                 break
-            if type(message) is not bytes:
-                exit_reason = _("收到非二进制帧：{kind}").format(
-                    kind=type(message).__name__
-                )
-                close_code = connection.CLOSE_REJECTED
-                break  # if not byte frame, close connection
-            # 转换消息到array
-            try:
-                last_data = codec.decode(message)
-            except Exception as e:  # 报文来自客户端，解不开都算格式错
-                raise ValueError(
-                    f"Invalid message encoding: {type(e).__name__}:{e}"
-                ) from e
-            if type(last_data) is not list or not last_data:
-                raise ValueError("Invalid message format")
+            last_data = message
             # 如果关闭了replay，为了速度，不执行下面的字符串序列化
             if replay.isEnabledFor(logging.DEBUG):
                 replay.debug("<<< " + str(last_data))
@@ -472,8 +461,8 @@ async def client_handler(
         # 留下日志。否则连接会变成"半死"：TCP 仍 ESTABLISHED、协议层 ping/pong 照常、客户端
         # socket 还是 Open，但客户端之后发的每一帧都没人消费，请求永远等不到回应，而且两端
         # 一行错误日志都没有（实测：卡在 WatchRange 上无限等待）。
-        # 连接已经关了的不打 INFO：每次正常掉线都会走到这里（aiohttp 上 recv 直接抛
-        # ConnectionClosed），拆连接时还会记一条"连接断开"
+        # 连接已经关了的不打 INFO：每次正常掉线都会走到这里（next_message 抛 ConnectionClosed），拆连接时
+        # 还会记一条"连接断开"
         if not cancelled and not drained:
             if connection_closed:
                 logger.debug("[📡WSReceiver] connection closed, receiver exits")

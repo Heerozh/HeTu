@@ -41,7 +41,7 @@ def pytest_asyncio_loop_factories(config, item):
         from hetu.server.adapters.aiohttp_app import new_event_loop
 
         return {"production": new_event_loop}
-    both = ("test_native_net.py", "test_native_repo_races.py")
+    both = ("test_native_net.py", "test_native_repo_races.py", "test_native_ws.py")
     if item.path.name in both and sys.platform != "win32":
         import uvloop
 

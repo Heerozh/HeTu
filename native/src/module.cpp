@@ -44,6 +44,7 @@ int exec_module(PyObject* m) {
         init_session(m);
         init_repo(m);
         init_pipeline(m);
+        init_ws(m);
         return 0;
     });
 }

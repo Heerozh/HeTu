@@ -4,7 +4,7 @@
 
 import asyncio
 import socket
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Buffer, Callable, Iterable
 from types import TracebackType
 from typing import Any
 
@@ -277,3 +277,45 @@ class Codec:
     def encode(self, message: Any, /) -> bytes:
         """编成要发的字节。压缩、加密都是按顺序的流，编出来的要马上发，中间不能再编别的"""
     def decode(self, data: bytes, /) -> Any: ...
+
+# ---------------- WebSocket 连接（ws.cpp） ----------------
+
+class WsConn:
+    """
+    一条 WebSocket 连接。收发、关闭的约定见 hetu/server/conn.py 的 `WsConnection`；`feed_data` / `feed_eof` 是
+    aiohttp 调的，见 hetu/server/adapters/aiohttp_app.py
+    """
+
+    unsent_replies: int
+
+    def __init__(
+        self,
+        transport: Any,
+        protocol: Any,
+        drain: Callable[[], Awaitable[None]],
+        *,
+        max_size: int | None = None,
+        ping_interval: float | None = None,
+        close_timeout: float = 2.0,
+        abort_timeout: float = 10.0,
+    ) -> None:
+        """transport 是 None（升级途中断线了）的，一直是关着的"""
+    @property
+    def close_code(self) -> int | None: ...
+    @property
+    def closed(self) -> bool:
+        """不能再发了：本端 fail 了，或者发现对端断开了"""
+    def feed_data(self, data: Buffer, /) -> tuple[bool, bytes]: ...
+    def feed_eof(self) -> None: ...
+    def recv(self, timeout: float | None = None) -> Awaitable[str | bytes | None]: ...
+    def start(self, codec: Codec, /) -> None: ...
+    def next_message(self) -> Awaitable[Any]: ...
+    def send(self, data: str | bytes, /) -> Awaitable[None]: ...
+    def drain(self) -> Awaitable[None]: ...
+    def try_reply(self, message: Any, /) -> bool: ...
+    def fail(self, code: int, reason: str, /) -> None: ...
+    def stop_receiving(self) -> None:
+        """关服排空：不再交出新消息，发送照常"""
+    def wait_closed(self) -> Awaitable[None]:
+        """等到 `closed`，已经是了就马上返回"""
+    def protocol_error(self) -> Exception | None: ...

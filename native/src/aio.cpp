@@ -4,6 +4,9 @@
 // 回来接着跑。所以取消、asyncio.timeout、上下文变量都是 asyncio 原来的行为，这里不用管。
 #include "aio.hpp"
 
+#include <algorithm>
+#include <chrono>
+
 namespace hetu {
 
 namespace {
@@ -18,7 +21,7 @@ enum class State : std::uint8_t {
 };
 
 PyTypeObject* awaitable_type;
-PyObject *s_blocking, *s_set_result, *s_create_future;
+PyObject *s_blocking, *s_set_result, *s_create_future, *s_call_later, *s_cancel;
 PyObject *get_running_loop, *invalid_state_error;  // asyncio 的
 
 }  // namespace
@@ -38,9 +41,12 @@ struct AwaitableObject {
             return false;
         }
         Ref result = Ref::steal(got);
-        Ref::steal(std::exchange(inner, nullptr)).reset();
-        if (sent == PYGEN_ERROR) throw PyError{};
-        op->awaited(std::move(result));
+        {
+            SavedError saved;
+            Ref::steal(std::exchange(inner, nullptr)).reset();
+        }
+        if (sent == PYGEN_ERROR) op->failed();
+        else op->awaited(std::move(result));
         return true;
     }
 };
@@ -51,8 +57,7 @@ AwaitableObject* cast(PyObject* o) { return reinterpret_cast<AwaitableObject*>(o
 
 // Task 要等的 Future
 Ref new_future() {
-    Ref loop = Ref::checked(PyObject_CallNoArgs(get_running_loop));
-    Ref fut = Ref::checked(PyObject_CallMethodNoArgs(loop.get(), s_create_future));
+    Ref fut = Ref::checked(PyObject_CallMethodNoArgs(running_loop().get(), s_create_future));
     check(PyObject_SetAttr(fut.get(), s_blocking, Py_True));
     return fut;
 }
@@ -214,9 +219,12 @@ PyObject* throw_inner(AwaitableObject* a, PyObject* error) noexcept {
             a->state = State::Inner;
             return got.release();
         }
-        if (!PyErr_ExceptionMatches(PyExc_StopIteration)) throw PyError{};
-        got = Ref::checked(PyObject_GetAttrString(take_error().get(), "value"));
-        a->settle_inner(PYGEN_RETURN, got.release());
+        if (PyErr_ExceptionMatches(PyExc_StopIteration)) {
+            got = Ref::checked(PyObject_GetAttrString(take_error().get(), "value"));
+            a->settle_inner(PYGEN_RETURN, got.release());
+        } else {
+            a->settle_inner(PYGEN_ERROR, nullptr);
+        }
         const PySendResult sent = run(a, false, &out);
         return sent_result(sent, out);
     } catch (...) {
@@ -380,6 +388,43 @@ private:
 
 }  // namespace
 
+// ============ 定时器 ============
+
+Ref running_loop() { return Ref::checked(PyObject_CallNoArgs(get_running_loop)); }
+
+double now() noexcept { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+void Timer::wake_at(PyObject* loop, double when, double t) noexcept {
+    if (stopped_ || when >= at_) return;
+    at_ = when;
+    if (Ref old = std::move(handle_)) call_quietly(old.get(), s_cancel);
+    try {
+        Ref delay = Ref::checked(PyFloat_FromDouble(std::max(when - t, 0.0)));
+        Ref owner = Ref::checked(PyWeakref_NewRef(owner_, nullptr));
+        Ref callback = Ref::checked(PyCFunction_New(callback_, owner.get()));
+        Ref handle = Ref::checked(PyObject_CallMethodObjArgs(loop, s_call_later, delay.get(), callback.get(), nullptr));
+        // 期间不要了，或者定了更早的：这个就作废
+        if (stopped_ || at_ != when) call_quietly(handle.get(), s_cancel);
+        else handle_ = std::move(handle);
+    } catch (...) {
+        translate_exception();
+        PyErr_WriteUnraisable(owner_);
+        if (at_ == when) at_ = kNever;
+    }
+}
+
+void Timer::fired() noexcept {
+    handle_.reset();
+    at_ = kNever;
+}
+
+void Timer::stop() noexcept {
+    stopped_ = true;
+    if (Ref old = std::move(handle_)) call_quietly(old.get(), s_cancel);
+}
+
+int Timer::traverse(visitproc visit, void* arg) const { return visit_ref(handle_, visit, arg); }
+
 Ref make_ready(Ref value, PyObject* qualname) { return make_awaitable(std::make_unique<ReadyOp>(std::move(value)), qualname); }
 
 void init_aio(PyObject* module) {
@@ -387,6 +432,8 @@ void init_aio(PyObject* module) {
     s_blocking = intern("_asyncio_future_blocking");
     s_set_result = intern("set_result");
     s_create_future = intern("create_future");
+    s_call_later = intern("call_later");
+    s_cancel = intern("cancel");
     get_running_loop = import_attr("asyncio", "get_running_loop").release();
     invalid_state_error = import_attr("asyncio", "InvalidStateError").release();
     awaitable_type = reinterpret_cast<PyTypeObject*>(Ref::checked(PyType_FromModuleAndSpec(module, &awaitable_spec, nullptr)).release());

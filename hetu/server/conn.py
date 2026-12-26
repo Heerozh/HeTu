@@ -13,7 +13,11 @@ web framework adapter.
 """
 
 import itertools
-from typing import Any, Protocol
+from collections.abc import Awaitable
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from ..native import core
 
 
 class ConnectionClosed(Exception):
@@ -34,21 +38,38 @@ class Draining(ConnectionClosed):
     """
 
 
+class ProtocolError(Exception):
+    """
+    对端违反了 WebSocket 协议（帧格式错、消息超长等）。code 是断开它用的 close 码。
+
+    The peer violated the WebSocket protocol; ``code`` is the close code used.
+    """
+
+    def __init__(self, code: int, reason: str) -> None:
+        super().__init__(reason)
+        self.code = code
+
+
 class WsConnection(Protocol):
     """
     一个已经完成 ws 握手（HTTP upgrade）的连接。
 
-    - `recv`：收一整条消息（分片已经重组），文本帧是 str、二进制帧是 bytes；给了 timeout 时超时返回
-      None。适配层要求停止接收（关服排空）之后抛 `Draining`，正在等的 recv 也要醒来抛它；没读的消息
-      不再交出去。连接断开之后在有限时间内抛 `ConnectionClosed`（本端 fail 之后对端又不读数据的，
-      已经在等的 recv 要到 fail 的 abort 兜底时才醒）。
-    - `send`：发一条消息，str 发文本帧、bytes 发二进制帧。连接已断开或已 fail 时抛 `ConnectionClosed`。
-    - `fail`：同步调用，立即生效：返回时 close 码就已经定下，`serve_connection` 返回之后框架自己的
-      关闭（aiohttp handler 返回时的 `write_eof()`）不能把它盖成 1000。尽力
-      发出带 code、reason 的 close 帧后断开；可以重复调用，只有第一次的 code 生效；保证在有限时间内
-      断开，正卡在发送上的 send 也要在有限时间内醒来（抛 `ConnectionClosed`），不受对端配合与否影响。
-    - `protocol_error`：协议层的错误（帧格式错、消息超长等），没有就返回 None。对端正常掉线、直接断开
-      不算。
+    - `recv`：收一整条消息（分片已经重组），原样交出：文本帧是 str、二进制帧是 bytes；给了 timeout 时超时返回
+      None。握手用它。
+    - `start`：握完手调一次，之后的消息由 codec 编解码。
+    - `next_message`：收下一条消息，已经解开的，是个非空的 list。文本帧、空帧不解，原样交出（str、b""），由调用方
+      拒绝。解不开、不是 list、是空的，抛 `ValueError`。
+    - 收的两个方法同一时刻只能有一个在等。要求停止接收（关服排空）之后抛 `Draining`，正在等的也醒来抛它；没读的
+      消息不再交出去。本端 fail 之后马上抛 `ConnectionClosed`；对端断开的，先把已经收到的交完再抛。
+    - `send`：发一条编好的消息，str 发文本帧、bytes 发二进制帧，写缓冲堵着就等它疏通。连接已断开或已 fail 时抛
+      `ConnectionClosed`。
+    - `drain`：等写缓冲疏通，没堵就马上返回。连接已断开时抛 `ConnectionClosed`。
+    - `try_reply`：前面排着的回复都写出去了（`unsent_replies` 是 0），写缓冲又没堵，就当场编码、写出一条回复，返回真；
+      否则什么也不做、返回假，由调用方排队。回复没有请求 id，SDK 按先后对应，不能越过前面的。
+    - `fail`：同步调用，立即生效：返回时 close 码就已经定下、close 帧已经写出。可以重复调用，只有第一次的 code 生效；
+      保证在有限时间内断开，正卡在发送上的 send 也要在有限时间内醒来（抛 `ConnectionClosed`），不受对端配合与否影响。
+    - `protocol_error`：对端违反协议的错误（帧格式错、消息超长等，见 `ProtocolError`），没有就返回 None。对端正常
+      掉线、直接断开不算。
 
     A WebSocket connection whose opening handshake is done.
     """
@@ -61,17 +82,31 @@ class WsConnection(Protocol):
 
     request: Any
     """框架的原始请求，放进 ctx.request（unsafe）"""
-    close_code: int | None
-    """
-    本端先断开时第一次 `fail` 用的 close 码。还没 fail 过（还开着），或者 fail 之前已经发现对端断开了（对端关的、
-    断网），是 None。按 IP 的短连接限制据此认出关服断开的连接（hetu/server/admission.py）
-    """
 
-    async def recv(self, timeout: float | None = None) -> str | bytes | None: ...
+    unsent_replies: int
+    """排进 push_queue、还没写出去的回复有几条，由 `PushQueue` 和发送循环增减"""
 
-    async def send(self, data: str | bytes) -> None: ...
+    @property
+    def close_code(self) -> int | None:
+        """
+        本端先断开时第一次 `fail` 用的 close 码。还没 fail 过（还开着），或者 fail 之前已经发现对端断开了（对端关的、
+        断网），是 None。按 IP 的短连接限制据此认出关服断开的连接（hetu/server/admission.py）
+        """
+        ...
 
-    def fail(self, code: int, reason: str) -> None: ...
+    def recv(self, timeout: float | None = None) -> Awaitable[str | bytes | None]: ...
+
+    def start(self, codec: core.Codec, /) -> None: ...
+
+    def next_message(self) -> Awaitable[Any]: ...
+
+    def send(self, data: str | bytes, /) -> Awaitable[None]: ...
+
+    def drain(self) -> Awaitable[None]: ...
+
+    def try_reply(self, message: Any, /) -> bool: ...
+
+    def fail(self, code: int, reason: str, /) -> None: ...
 
     def protocol_error(self) -> BaseException | None: ...
 
