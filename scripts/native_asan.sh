@@ -37,10 +37,10 @@ in_container() {
     # - PYTHONMALLOC=malloc：Python 自己的内存池会把小对象的越界、释放后使用盖住
     # - hiredis 的不算：3.5.0 收 RESP3 的 verbatim string（INFO 的回复）时多读 2 个字节（src/reader.c 的 memmove
     #   忘了减去类型前缀的长度），没有后果，只在缓冲正好用满时才被抓到，会让这里偶尔失败
-    echo "interceptor_via_lib:hiredis" >/tmp/asan.supp
+    echo "interceptor_via_lib:hiredis" >/tmp/suppressions
     local -a checks=(
         LD_PRELOAD="$preload"
-        ASAN_OPTIONS=log_path=/tmp/asan:handle_abort=1:detect_leaks=0:suppressions=/tmp/asan.supp
+        ASAN_OPTIONS=log_path=/tmp/asan:handle_abort=1:detect_leaks=0:suppressions=/tmp/suppressions
         UBSAN_OPTIONS=halt_on_error=1:abort_on_error=1
         PYTHONMALLOC=malloc
     )
