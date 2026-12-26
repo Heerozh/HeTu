@@ -21,6 +21,7 @@ from hetu.endpoint import connection
 from hetu.endpoint.definer import EndpointDefines
 from hetu.safelogging.default import DEFAULT_LOGGING_CONFIG
 from hetu.server import websocket as websocket_server
+from hetu.server.runtime import setup_message_pipeline
 from hetu.system import SystemClusters
 
 logger = logging.getLogger("HeTu.root")
@@ -2178,6 +2179,66 @@ def test_websocket_fragmented_message_size_limit(test_server, caplog):
         if r.name == "HeTu.root" and "WS协议异常" in r.getMessage()
     ]
     assert len(protocol_errors) == 1
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize("message", [["rpc", "x" * 200_000], b"\x00" * 200_000])
+def test_websocket_inflated_message_size_limit(test_server, caplog, message):
+    """
+    压缩后很小、解压后超过 WEBSOCKET_MAX_SIZE 的消息按非法报文断开（4002，客户端别重连），没登录的连接就能发。日志里只
+    留一小截，别的连接不受影响
+    """
+    caplog.set_level(logging.INFO, logger="HeTu.root")
+    test_server.config["WEBSOCKET_MAX_SIZE"] = 100_000
+    setup_message_pipeline(
+        test_server.config
+    )  # 管道在建 test_server 时就按原来的配置建好了
+
+    async def routine(connect):
+        good, bad = await connect(), await connect()
+        with pytest.raises(ConnectionClosedError) as exc_info:
+            await bad.send(message)
+            await bad.recv()
+        assert exc_info.value.rcvd is not None
+        assert exc_info.value.rcvd.code == connection.CLOSE_REJECTED
+        await good.send(["rpc", "echo_response", ["ok"]])
+        assert await good.recv() == ["rsp", ["ok"]]
+
+    test_server.websocket("/hetu/pytest_1", mimic=routine)
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("DecodedTooLarge" in m for m in messages)
+    assert max(map(len, messages)) < 5000
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize(
+    "message",
+    [
+        ["x" * 90_000],  # 未知的消息类型
+        ["rpc", "x" * 90_000],  # 不存在的 Endpoint
+        ["rpc", "echo_response", "x" * 90_000, 1, 2, 3],  # 参数个数不对
+        ["rpc", ["x" * 90_000]],  # Endpoint 名的类型不对
+        ["sub", "x" * 90_000, "table"],  # 不存在的组件
+        ["sub", "IndexComp1", "x" * 90_000],  # 未知的订阅操作
+        ["rpcs", "x" * 90_000, "echo_response"],  # sync_id 不对
+    ],
+    ids=lambda m: "-".join(str(x)[:8] for x in m[:3]),
+)
+def test_websocket_rejected_packet_is_logged_briefly(test_server, caplog, message):
+    """断开时日志里只留一小截客户端发来的内容：整个写进去的话，匿名客户端几条消息就能写出好几 MB 日志"""
+    caplog.set_level(logging.INFO, logger="HeTu.root")
+
+    async def routine(connect):
+        client = await connect()
+        with pytest.raises(ConnectionClosedError) as exc_info:
+            await client.send(message)
+            await client.recv()
+        assert exc_info.value.rcvd is not None
+        assert exc_info.value.rcvd.code == connection.CLOSE_REJECTED
+
+    test_server.websocket("/hetu/pytest_1", mimic=routine)
+    messages = [r.getMessage() for r in caplog.records if r.name == "HeTu.root"]
+    assert max(map(len, messages)) < 5000
 
 
 @pytest.mark.timeout(20)

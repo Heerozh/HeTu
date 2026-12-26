@@ -10,6 +10,7 @@ from typing import Any, override
 
 import msgspec
 
+from ...common.helper import brief
 from .pipeline import JSONType, MessageProcessLayer
 
 logger = logging.getLogger("HeTu.root")
@@ -56,7 +57,7 @@ class JSONBinaryLayer(MessageProcessLayer, alias="jsonb"):
             return bytes(self.buffer)
         except Exception as e:
             logger.exception(
-                f"❌ [📡Pipeline] [JsonB层]  JSONB序列化失败，消息：{message}，异常：{type(e).__name__}:{e}"
+                f"❌ [📡Pipeline] [JsonB层]  JSONB序列化失败，消息：{brief(message)}，异常：{type(e).__name__}:{e}"
             )
             raise
 
@@ -71,6 +72,6 @@ class JSONBinaryLayer(MessageProcessLayer, alias="jsonb"):
             return self.msg_decoder.decode(message)
         except Exception as e:
             logger.exception(
-                f"❌ [📡Pipeline] [JsonB层]  JSONB反序列化失败，消息：{message}，异常：{type(e).__name__}:{e}"
+                f"❌ [📡Pipeline] [JsonB层]  JSONB反序列化失败，消息：{brief(message)}，异常：{type(e).__name__}:{e}"
             )
             raise

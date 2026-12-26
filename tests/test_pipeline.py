@@ -14,7 +14,9 @@ from nacl.public import PrivateKey
 
 from hetu.data import BaseComponent, Permission, define_component, property_field
 from hetu.server import pipeline
+from hetu.server.config import DEFAULTS
 from hetu.server.pipeline.brotli import BrotliLayer
+from hetu.server.runtime import setup_message_pipeline
 from hetu.system import SystemClusters, SystemContext, define_system
 
 
@@ -486,6 +488,100 @@ def test_jsonb_encode_unsupported_type_raises(caplog):
     with caplog.at_level(logging.ERROR, logger="HeTu.root"), pytest.raises(TypeError):
         layer.encode(None, ["rsp", object()])
     assert "JSONB序列化失败" in caplog.text
+
+
+# ---- 解压后的大小上限 ----
+
+
+@pytest.mark.parametrize(
+    "layer_cls", [pipeline.ZlibLayer, pipeline.ZstdLayer, BrotliLayer]
+)
+def test_inflated_size_is_capped(base_pipeline, layer_cls):
+    """
+    刚好等于上限的能收，多一个字节就拒。很小的一帧能解压出上千倍的内容，所以超了的要在解压途中就停下，不能先全部
+    解压出来再量
+    """
+    pipe = base_pipeline
+    layer = layer_cls()
+    pipe.add_layer(layer)
+    pipe.max_decoded_size = limit = 100_000
+    ctx = [None, layer.handshake(b"")[0]]
+
+    def message(size: int) -> list[str]:
+        """序列化之后刚好 size 字节"""
+        text = "x" * (size - len(msgspec.msgpack.encode(["x" * 70_000])) + 70_000)
+        assert len(msgspec.msgpack.encode([text])) == size
+        return [text]
+
+    for size in (limit, 70_005, limit):  # 流式压缩：前后几条共用一条流
+        assert pipe.decode(ctx, pipe.encode(ctx, message(size))) == message(size)
+
+    with pytest.raises(pipeline.DecodedTooLarge):
+        pipe.decode(ctx, pipe.encode(ctx, message(limit + 1)))
+
+    # 解压途中就停下：不到 1MB 的一帧能解出 50MB，这一层只解出上限附近那么多（brotli 按块给，会多出一些）
+    ctx = [None, layer.handshake(b"")[0]]
+    frame = pipe.encode(ctx, message(50_000_000))
+    assert len(frame) < 1_000_000
+    assert len(layer.decode(ctx[1], frame)) < 3 * limit
+
+
+def test_decoded_size_is_capped_for_any_layer(base_pipeline):
+    """用户自己的层不知道有上限，由管道在它解完之后查"""
+
+    class Repeat(pipeline.MessageProcessLayer, alias="test-repeat"):
+        def is_handshake_required(self):
+            return False
+
+        def decode(self, layer_ctx, message):
+            return message * 1000
+
+    base_pipeline.add_layer(Repeat())
+    base_pipeline.max_decoded_size = 500
+    with pytest.raises(pipeline.DecodedTooLarge):
+        base_pipeline.decode(None, b"\x90")
+
+
+def test_unlimited_when_no_cap(base_pipeline):
+    """上限是 None 就不限（WEBSOCKET_MAX_SIZE 配成 null）"""
+    layer = pipeline.ZlibLayer()
+    base_pipeline.add_layer(layer)
+    assert base_pipeline.max_decoded_size is None
+    ctx = [None, layer.handshake(b"")[0]]
+    message = ["x" * 3_000_000]
+    assert base_pipeline.decode(ctx, base_pipeline.encode(ctx, message)) == message
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"WEBSOCKET_MAX_SIZE": 1000}, 1000),
+        ({"WEBSOCKET_MAX_SIZE": None}, None),
+        ({}, DEFAULTS["WEBSOCKET_MAX_SIZE"]),
+    ],
+)
+def test_cap_comes_from_the_message_size_limit(config, expected):
+    """服务端的管道按 WEBSOCKET_MAX_SIZE 限：解压前、解压后都不能超过它"""
+    pipe = pipeline.ServerMessagePipeline()
+    saved = list(pipe._layers), list(pipe._disabled), pipe.max_decoded_size
+    try:
+        setup_message_pipeline({"PACKET_LAYERS": [{"type": "jsonb"}], **config})
+        assert pipe.max_decoded_size == expected
+    finally:
+        pipe._layers[:], pipe._disabled[:], pipe.max_decoded_size = saved
+
+
+def test_decode_errors_do_not_carry_the_whole_message(caplog):
+    """解不开、解出来不是 JSON 的，报错和日志里只带一小截内容"""
+    pipe = pipeline.MessagePipeline()
+    pipe.add_layer(pipeline.JSONBinaryLayer())
+    with pytest.raises(AssertionError) as not_json:
+        pipe.decode(None, msgspec.msgpack.encode(b"\x00" * 1_000_000))
+    assert len(str(not_json.value)) < 2000
+    with caplog.at_level(logging.ERROR, logger="HeTu.root"):
+        with pytest.raises(msgspec.DecodeError):
+            pipe.decode(None, b"\xc1" * 1_000_000)
+    assert all(len(r.getMessage()) < 2000 for r in caplog.records)
 
 
 # ---- 禁用层 ----

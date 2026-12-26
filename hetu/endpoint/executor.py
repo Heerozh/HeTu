@@ -12,6 +12,7 @@ from time import time as now
 from typing import TYPE_CHECKING
 
 from ..common import Permission
+from ..common.helper import brief
 from ..common.snowflake_id import SnowflakeID
 from ..i18n import _
 from ..safelogging.filter import ContextFilter
@@ -123,7 +124,7 @@ class EndpointExecutor:
             err_msg = _(
                 "⚠️ [📞Endpoint] [非法操作] {context} | "
                 "不存在的Endpoint, 检查是否非法调用：{namespace}.{endpoint}"
-            ).format(context=context, namespace=namespace, endpoint=endpoint)
+            ).format(context=context, namespace=namespace, endpoint=endpoint[:100])
             replay.info(err_msg)
             logger.warning(err_msg)
             return None
@@ -135,7 +136,7 @@ class EndpointExecutor:
                 err_msg = _(
                     "⚠️ [📞Endpoint] [非法操作] {context} | "
                     "{endpoint}无调用权限，检查是否非法调用：{args}"
-                ).format(context=context, endpoint=endpoint, args=args)
+                ).format(context=context, endpoint=endpoint, args=brief(args))
             else:
                 # OWNER/RLS 或未知权限级别：失败关闭，拒绝调用
                 err_msg = _(
@@ -161,7 +162,7 @@ class EndpointExecutor:
                 min_args=ep.arg_count - ep.defaults_count - 1,
                 max_args=ep.arg_count - 1,
                 actual_args=len(args),
-                args=args,
+                args=brief(args),
             )
             replay.info(err_msg)
             logger.warning(err_msg)
@@ -204,7 +205,7 @@ class EndpointExecutor:
             ).format(
                 context=context,
                 ep_name=ep_name,
-                args=args,
+                args=brief(args),
                 exc_type=type(e).__name__,
                 exc=e,
             )

@@ -222,8 +222,11 @@ class ZstdLayer(MessageProcessLayer, alias="zstd"):
 
         # 反之，使用字典流式解压
         # zstd 模块会自动处理跨包的数据缓冲
+        cap = self.output_cap
         try:
-            return layer_ctx.decompressor.decompress(message)
+            return layer_ctx.decompressor.decompress(
+                message, max_length=-1 if cap is None else cap
+            )
         except Exception as e:
             # 解压失败处理
             logger.exception(

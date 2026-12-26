@@ -121,7 +121,7 @@ class ZlibLayer(MessageProcessLayer, alias="zlib"):
         assert type(message) is bytes, "ZlibDecompressor 只能解压 bytes 类型的消息"
 
         try:
-            return layer_ctx.decompressor.decompress(message)
+            return layer_ctx.decompressor.decompress(message, self.output_cap or 0)
         except Exception as e:
             logger.exception(
                 f"❌ [📡Pipeline] [Zlib层] 解压失败，异常：{type(e).__name__}:{e}"

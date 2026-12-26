@@ -8,6 +8,7 @@
 import logging
 from typing import Any, ClassVar
 
+from ...common.helper import brief
 from ...common.singleton import Singleton
 from ...i18n import _
 
@@ -16,6 +17,14 @@ replay = logging.getLogger("HeTu.replay")
 
 JSONType = dict[str, Any] | list[Any]
 PipeContext = list[Any]
+
+
+class DecodedTooLarge(ValueError):
+    """
+    报文解压后超过了上限（`MessagePipeline.max_decoded_size`）。按非法报文断开连接。
+
+    A message grew past the size limit while being decoded.
+    """
 
 
 class MessageProcessLayerFactory:
@@ -51,6 +60,17 @@ class MessageProcessLayer:
     def on_attach(self, parent: MessagePipeline, layer_idx: int):
         self._parent = parent
         self._layer_idx = layer_idx
+
+    @property
+    def output_cap(self) -> int | None:
+        """
+        decode 最多该解出多少字节，None 是不限。会让内容变大的层（解压）要传给解压器，到了就停：几百 KB 的一帧能解出
+        几百 MB，先全部解出来再量就晚了。它比上限多 1，管道据此认出超了的。
+
+        How many bytes `decode` needs to produce at most (None: unlimited).
+        """
+        limit = self._parent.max_decoded_size if self._parent is not None else None
+        return None if limit is None else limit + 1
 
     def is_handshake_required(self) -> bool:
         """
@@ -91,6 +111,8 @@ class MessagePipeline:
     def __init__(self) -> None:
         self._layers: list[MessageProcessLayer] = []
         self._disabled: list[bool] = []
+        # 收到的报文每解一层之后最多多少字节，None 是不限。服务端按 WEBSOCKET_MAX_SIZE 设
+        self.max_decoded_size: int | None = None
 
     def add_layer(self, layer: MessageProcessLayer):
         """
@@ -113,6 +135,7 @@ class MessagePipeline:
         """
         self._layers.clear()
         self._disabled.clear()
+        self.max_decoded_size = None
 
     @property
     def num_layers(self) -> int:
@@ -171,9 +194,10 @@ class MessagePipeline:
 
     def decode(self, pipe_ctx: PipeContext | None, message: bytes) -> JSONType:
         """
-        对消息进行逆向处理
+        对消息进行逆向处理。解某一层之后超过 max_decoded_size 就抛 DecodedTooLarge
         """
         ctx = None
+        limit = self.max_decoded_size
         decoded: JSONType | bytes = message
         for i in reversed(range(len(self._layers))):
             if self._disabled[i]:
@@ -181,9 +205,13 @@ class MessagePipeline:
             if pipe_ctx is not None:
                 ctx = pipe_ctx[i]
             decoded = self._layers[i].decode(ctx, decoded)
+            if limit is not None and type(decoded) is bytes and len(decoded) > limit:
+                raise DecodedTooLarge(
+                    f"message is larger than {limit} bytes after decoding"
+                )
         assert isinstance(decoded, (dict, list)), _(
             "最终解码结果必须是JSON类型, 但实际得到: {decoded}"
-        ).format(decoded=decoded)
+        ).format(decoded=brief(decoded))
         return decoded
 
 

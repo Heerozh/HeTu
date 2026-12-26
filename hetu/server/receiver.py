@@ -14,6 +14,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 import hetu  # for obtaining __version__
 
+from ..common.helper import brief
 from ..endpoint import connection
 from ..endpoint.response import RejectResponse, ResponseToClient
 from ..i18n import _
@@ -56,6 +57,11 @@ def check_length(name, data: list, left, right):
 QUERY_VALUE_TYPES = (str, int, float, bytes)
 
 
+def shown(value: Any) -> str:
+    """报错、日志里带上客户端给的一个值：字符串原样，别的按 repr，最多约 100 个字符"""
+    return value[:100] if isinstance(value, str) else brief(value, 100)
+
+
 def check_field(name: str, value: Any, types: type | tuple[type, ...]) -> None:
     """
     报文里一个字段的类型不对时抛 ValueError：按非法封包以 4002 断开，客户端别重连。这是客户端代码的确定性错误，
@@ -65,7 +71,7 @@ def check_field(name: str, value: Any, types: type | tuple[type, ...]) -> None:
     if not isinstance(value, types):
         # 有意抛 ValueError 而不是 TypeError：接收协程按 ValueError 认出非法封包
         raise ValueError(  # noqa: TRY004
-            f"Invalid {name}: {type(value).__name__} {value!r:.100}"
+            f"Invalid {name}: {type(value).__name__} {brief(value, 100)}"
         )
 
 
@@ -88,7 +94,7 @@ def _check_range_fields(data: list) -> None:
     # bool 是 int 的子类，True 不能当成 1
     if len(data) > 6 and (isinstance(data[6], bool) or not isinstance(data[6], int)):
         raise ValueError(
-            f"Invalid range limit: {type(data[6]).__name__} {data[6]!r:.100}"
+            f"Invalid range limit: {type(data[6]).__name__} {brief(data[6], 100)}"
         )
     for i, name in ((7, "range desc"), (8, "range force")):
         if len(data) > i:
@@ -173,7 +179,7 @@ async def rpcs(
     sync_id = data[1]
     # bool 是 int 的子类，不能算
     if type(sync_id) is not int or not 0 <= sync_id <= SYNC_ID_MAX:
-        raise ValueError(f"Invalid rpcs sync_id: {sync_id!r}")
+        raise ValueError(f"Invalid rpcs sync_id: {brief(sync_id, 100)}")
     return await rpc(
         [data[0], *data[2:]],
         executor,
@@ -253,7 +259,7 @@ async def sub_call(
     if table is None:
         err_msg = _(
             " [非法操作] subscribe了不存在的Component名，注意大小写：{name}"
-        ).format(name=data[1])
+        ).format(name=shown(data[1]))
         replay.info(err_msg)
         logger.warning(err_msg)
         return False
@@ -277,7 +283,7 @@ async def sub_call(
             # todo 逻辑订阅，query后再通过脚本进行二次筛选，再发送到客户端，更新时也会调用筛选代码
             pass
         case _:
-            raise ValueError(_(" [非法操作] 未知订阅操作：{op}").format(op=op))
+            raise ValueError(_(" [非法操作] 未知订阅操作：{op}").format(op=shown(op)))
 
     # 先在 push_queue 里占住回复的位，再做前半段（检查、登记）：一登记，推送协程就可能给这个 sub_id
     # 放推送，占位在前才能保证回复先到。队列满着（客户端网络拥塞）时在这里等，这期间还没登记。
@@ -424,7 +430,7 @@ async def client_handler(
                 case _:
                     raise ValueError(
                         _(" [非法操作] 未知消息类型：{msg_type}").format(
-                            msg_type=last_data[0]
+                            msg_type=shown(last_data[0])
                         )
                     )
     except Draining:
@@ -447,14 +453,14 @@ async def client_handler(
         exit_reason = f"{type(e).__name__}:{e}"
         close_code = connection.CLOSE_REJECTED
         err_msg = _("⚠️ [📡WSReceiver] [非法操作] 封包：{data}，异常：{err}").format(
-            data=last_data, err=f"{type(e).__name__}:{e}"
+            data=brief(last_data), err=f"{type(e).__name__}:{e}"
         )
         replay.info(err_msg)
         logger.warning(err_msg)
     except BaseException as e:
         exit_reason = f"{type(e).__name__}:{e}"
         err_msg = _("❌ [📡WSReceiver] 执行异常，封包：{data}，异常：{err}").format(
-            data=last_data, err=f"{type(e).__name__}:{e}"
+            data=brief(last_data), err=f"{type(e).__name__}:{e}"
         )
         replay.info(err_msg)
         logger.exception(err_msg)

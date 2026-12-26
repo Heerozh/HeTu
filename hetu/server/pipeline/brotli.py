@@ -100,8 +100,21 @@ class BrotliLayer(MessageProcessLayer, alias="brotli"):
 
         assert type(message) is bytes, "BrotliDecompressor 只能解压 bytes 类型的消息"
 
+        cap = self.output_cap
         try:
-            return layer_ctx.decompressor.process(message)
+            process = layer_ctx.decompressor.process
+            if cap is None:
+                return process(message)
+            # 给了上限，它就一次只吐一块，剩下的要用空的输入接着取，取到没有了、或者到了上限为止。块越吐越大，最后一块
+            # 会超出去，实测总共不到上限的两倍半
+            chunks = [process(message, output_buffer_limit=cap)]
+            size = len(chunks[0])
+            while size < cap and (
+                chunk := process(b"", output_buffer_limit=cap - size)
+            ):
+                chunks.append(chunk)
+                size += len(chunk)
+            return b"".join(chunks)
         except Exception as e:
             logger.exception(
                 f"❌ [📡Pipeline] [Brotli层] 解压失败，异常：{type(e).__name__}:{e}"

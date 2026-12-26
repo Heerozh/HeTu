@@ -28,7 +28,7 @@ DEFAULTS: dict[str, Any] = {
     # 关服排空的上限（秒）：各连接不再收新消息，已经收到的处理完、回复发出去再断开。超时还没排空的
     # 直接断开，在途的 RPC 随之取消（设计稿 §5.5）
     "SHUTDOWN_DRAIN_TIMEOUT": 5.0,
-    # 一条 ws 消息的最大字节数（模板里设的是 0.5MB）
+    # 一条 ws 消息的最大字节数，解压前、解压后都不能超过（模板里设的是 0.5MB）
     "WEBSOCKET_MAX_SIZE": 2**20,
     # ws ping 的间隔（秒），等 pong 的时间是它的一半，0 为不发 ping
     "WEBSOCKET_PING_INTERVAL": 20,
