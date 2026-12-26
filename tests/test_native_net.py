@@ -13,6 +13,7 @@ import gc
 import hashlib
 import inspect
 import logging
+import os
 import random
 import socket
 import sys
@@ -571,6 +572,9 @@ async def test_batch_cut_anywhere(fake, open_pool):
         assert await call == rows
 
 
+@pytest.mark.skipif(
+    "ASAN_OPTIONS" in os.environ, reason="带内存检查时，释放的内存先留在隔离区里"
+)
 async def test_memory_returned_after_big_ones(fake, open_pool):
     """收过很大的回复、发过很大的命令之后，空闲着的连接不会一直占着那么多内存"""
     process = pytest.importorskip("psutil").Process()

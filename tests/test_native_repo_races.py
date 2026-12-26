@@ -6,6 +6,7 @@ repo 读库读到一半时出事：别的事务改了库、同一个事务的别
 
 import asyncio
 import gc
+import os
 import socket
 import sys
 import warnings
@@ -26,6 +27,7 @@ from hetu.data.backend import (
     RaceCondition,
     Session,
     SessionRepository,
+    UniqueViolation,
 )
 from hetu.data.backend.redis import RedisBackendClient, native
 
@@ -1306,3 +1308,56 @@ async def test_common_forms_stay_in_the_core(backend, direct):
             assert called == ["get_slow_", "get_by_id_slow_"]  # 走了的话看得到
         finally:
             sys.setprofile(None)
+
+
+async def test_transactions_do_not_leak(redis_url, direct):
+    """整个事务反复跑：读、写、提交、撞车重试、撤销、读到一半取消。GC 管着的对象个数、进程占的内存都不涨"""
+    process = pytest.importorskip("psutil").Process()
+    await _insert(direct, *(_item(i, owner=6) for i in range(1, 31)))
+
+    async def once(i: int) -> None:
+        async with _session(direct) as session:
+            repo = session.using(Item)
+            row = await repo.get(id=1 + i % 20)
+            assert await repo.get(name="nobody") is None
+            assert len(await repo.range(owner=(6, 6), limit=20)) == 20
+            assert await repo.count(owner=(6, 6)) == 30
+            row.qty += 1
+            await repo.update(row)
+            await repo.insert(_item(-1 - i % 7, owner=6))
+            assert len(await repo.range(owner=(6, 6), limit=-1)) == 31
+            async with repo.upsert(name="n25") as known, repo.upsert(time=99) as new:
+                known.qty += 1
+                new.name = "new"
+            repo.delete(int(new.id))
+            repo.delete(-1 - i % 7)
+            with pytest.raises(UniqueViolation):
+                await repo.insert(_item(98, name="n25"))
+            waiting = asyncio.ensure_future(repo.range(time=(1, 9)))
+            await asyncio.sleep(0)
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+            if i % 4 == 0:
+                session.discard()
+        with pytest.raises(RaceCondition):
+            async with _session(direct) as loser:
+                repo = loser.using(Item)
+                row = await repo.get(id=30)
+                await _update(direct, 30, qty=row.qty + 1)
+                row.qty += 1
+                await repo.update(row)
+
+    async def grown(times: int) -> tuple[int, int]:
+        gc.collect()
+        objects, memory = len(gc.get_objects()), process.memory_info().rss
+        for i in range(times):
+            await once(i)
+        gc.collect()
+        return len(gc.get_objects()) - objects, process.memory_info().rss - memory
+
+    await grown(100)  # 各种缓存先长到头
+    # 真漏的话每一轮都涨，别的原因只会偶尔涨一次
+    objects, memory = zip(*[await grown(100) for _ in range(4)])
+    assert min(objects) < 50, objects
+    if "ASAN_OPTIONS" not in os.environ:  # 带内存检查时，释放的内存先留在隔离区里
+        assert min(memory) < 100 << 10, memory
