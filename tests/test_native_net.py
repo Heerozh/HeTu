@@ -2267,6 +2267,25 @@ async def test_commit_script_flushed(open_counter):
     assert counter.proxy.commits == 3
 
 
+@pytest.mark.parametrize(
+    "error", ["ERR user_script:1: oops", "OOM not allowed", "BUSY running a script"]
+)
+async def test_script_error_is_not_resent(fake, open_pool, error):
+    """
+    提交脚本回了别的错：可能已经执行了一半，Lua 出错不回滚。只有说没有这个脚本的，才肯定没执行、可以载入了再发
+    """
+    pool = open_pool(fake.url, max_connections=1)
+    call = asyncio.create_task(pool.run_script("0" * 40, "return 1", ["k"], [b"v"]))
+    peer = await fake.accept()
+    assert (await peer.command())[0] == b"EVALSHA"
+    peer.reply(b"-%s\r\n" % error.encode())
+    assert isinstance(await outcome(call), ResponseError)
+    following = asyncio.create_task(pool.execute("GET", "a"))
+    assert await peer.command() == [b"GET", b"a"]
+    peer.reply(b"$1\r\nA\r\n")
+    assert await following == b"A"
+
+
 async def test_script_still_missing_after_load(fake, open_pool):
     """载入了还说没有：照常报错，不会一直试下去"""
     pool = open_pool(fake.url, max_connections=1)

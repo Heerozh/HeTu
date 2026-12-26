@@ -467,6 +467,21 @@ def test_rows_of_other_layouts(layout):
         with pytest.raises(AttributeError):
             setattr(rows[0], name, 1)
     assert repr(rows.tolist()) == repr(plain.tolist())
+    # 绕过 __setattr__、直接拿描述符来写的，也要先看布局
+    row, want = rows[0], plain[0]
+    fields = vars(NativeKinds.dtypes.type)
+    if type(row) is NativeKinds.dtypes.type:
+        for name in FIELDS:
+            if name in rows.dtype.names:
+                fields[name].__set__(row, source[1][name])
+                want[name] = source[1][name]
+            else:
+                with pytest.raises(AttributeError):
+                    fields[name].__set__(row, source[1][name])
+            with pytest.raises(AttributeError, match="cannot delete"):
+                fields[name].__delete__(row)
+    assert fields_of(row) == fields_of(want)
+    assert repr(rows.tolist()) == repr(plain.tolist())
 
 
 @pytest.mark.parametrize(
