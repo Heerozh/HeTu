@@ -130,5 +130,9 @@ redis-server.exe
 redis-cli.exe config set protected-mode no
 uv run hetu start --app-file=./server/app.py --db="redis://:@172.29.0.1:6379/0" --namespace=bench --instance=bench --workers=40
 uv run python seed_get_rows.py --redis "redis://:@172.29.0.1:6379/0"
+不行，windows会报错：
+1810:M 15 Dec 2026 14:25:21.436 # Redis 8.12.2 crashed by signal: 11, si_code: 23
+1810:M 15 Dec 2026 14:25:21.436 # Accessing address: 0x98
+改用docker
 
 """

@@ -18,39 +18,47 @@ Running with 64 workers, 3 tasks per worker, for 1.1 minute (s)
 Running benchmark: benchmark_ge
 Using multiprocessing with 64 workers
 
-## Windows 开发机 9950x3D 32核 + redis:8.0 Windows Docker 默认设置
+## Windows 开发机 9950x3D 32核 + redis:8.10 Windows Docker 默认设置
 
 Average CPS (Calls Per Second) per Function:
 
-|                           | CPS        |
-|:--------------------------|:-----------|
-| benchmark_get             | 63,378.76  |
-| benchmark_get2_update2    | 11,769.40  |
-| benchmark_get_then_update | 16,587.53  |
-| benchmark_hello_world     | 140,217.49 |
+|                           |       CPS |
+|:--------------------------|----------:|
+| benchmark_exchange        |   9440.17 |
+| benchmark_get             |  39617.8  |
+| benchmark_get_then_update |  14104.2  |
+| benchmark_hello_world     | 177244    |
+| benchmark_range50_update2 |   4305.82 |
 
 Function Execution Time Statistics:
 
-|                           |  Mean |   k50 |   k90 |   k99 | Count     |  Min |    Max | Median |
-|:--------------------------|------:|------:|------:|------:|:----------|-----:|-------:|-------:|
-| benchmark_get             |  9.03 |  8.35 | 12.42 | 25.38 | 3,825,994 | 0.67 | 533.36 |   8.35 |
-| benchmark_get2_update2    | 48.94 | 47.21 | 57.49 | 84.12 | 706,339   | 4.04 | 534.17 |  47.21 |
-| benchmark_get_then_update | 34.51 | 33.48 | 42.31 |  54.8 | 1,001,488 | 2.46 |  466.7 |  33.48 |
-| benchmark_hello_world     |  4.09 |  1.77 |  3.24 | 76.75 | 8,448,389 | 0.14 | 1270.4 |   1.77 |
+|                           |   Mean |    k50 |    k90 |     k99 |     Count |   Min |     Max |   Median |
+|:--------------------------|-------:|-------:|-------:|--------:|----------:|------:|--------:|---------:|
+| benchmark_exchange        | 120.13 | 116.08 | 137.37 |  348.99 |   288,070 |  3.54 | 1005.8  |   116.08 |
+| benchmark_get             |  29.18 |  28.45 |  40.53 |   56.53 | 1,184,577 |  0.96 |  530.75 |    28.45 |
+| benchmark_get_then_update |  79.56 |  77.56 |  96.69 |  205.6  |   434,756 |  1.79 |  656.32 |    77.56 |
+| benchmark_hello_world     |   6.24 |   1.72 |   3.71 |  145.52 | 5,539,074 |  0.07 | 2194.59 |     1.72 |
+| benchmark_range50_update2 | 262.72 | 153.26 | 559.33 | 1143.24 |   132,068 |  2.1  | 3035.25 |   153.26 |
 
 Return Value Distribution Statistics:
 
-|   | benchmark                 | return_value |   count | percentage |
-|--:|:--------------------------|:-------------|--------:|-----------:|
-| 0 | benchmark_get             | 0            | 3825994 |        100 |
-| 1 | benchmark_get2_update2    | 0            |  699697 |      99.06 |
-| 2 | benchmark_get2_update2    | 1            |    6572 |       0.93 |
-| 3 | benchmark_get2_update2    | 2            |      69 |       0.01 |
-| 4 | benchmark_get2_update2    | 3            |       1 |          0 |
-| 5 | benchmark_get_then_update | 0            |  996974 |      99.55 |
-| 6 | benchmark_get_then_update | 1            |    4493 |       0.45 |
-| 7 | benchmark_get_then_update | 2            |      21 |          0 |
-| 8 | benchmark_hello_world     | 世界收到     | 8448389 |        100 |
+|    | benchmark                 | return_value   |   count |   percentage |
+|---:|:--------------------------|:---------------|--------:|-------------:|
+|  0 | benchmark_exchange        | 0              |  281645 |        97.77 |
+|  1 | benchmark_exchange        | 1              |    6257 |         2.17 |
+|  2 | benchmark_exchange        | 2              |     160 |         0.06 |
+|  3 | benchmark_exchange        | 3              |       8 |         0    |
+|  4 | benchmark_get             | 0              | 1184577 |       100    |
+|  5 | benchmark_get_then_update | 0              |  428999 |        98.68 |
+|  6 | benchmark_get_then_update | 1              |    5663 |         1.3  |
+|  7 | benchmark_get_then_update | 2              |      91 |         0.02 |
+|  8 | benchmark_get_then_update | 3              |       3 |         0    |
+|  9 | benchmark_hello_world     | 世界收到       | 5539074 |       100    |
+| 10 | benchmark_range50_update2 | 0              |   88155 |        66.75 |
+| 11 | benchmark_range50_update2 | 1              |   27620 |        20.91 |
+| 15 | benchmark_range50_update2 | 2              |   10117 |         7.66 |
+| 16 | benchmark_range50_update2 | 3              |    3738 |         2.83 |
+| 17 | benchmark_range50_update2 | 4              |    1478 |         1.12 |
 
 ================================================================================
 
