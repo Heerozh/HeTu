@@ -1208,7 +1208,8 @@ async def test_awaitables_fit_asyncio(backend, direct):
 
 async def test_common_forms_stay_in_the_core(backend, direct):
     """
-    内核可以拒收少见的写法、交给 `SessionRepository` 的 *_slow_，结果一样只是慢，比对结果看不出来。常见写法不能走那条路
+    内核可以把少见的写法交给 `SessionRepository` 的 *_slow_、把读库交给客户端的 Python 方法，结果一样只是慢，比对结果看不出来。常见
+    写法、连得上的库不能走那些路
     """
     slow = {
         function.__code__: name
@@ -1216,6 +1217,8 @@ async def test_common_forms_stay_in_the_core(backend, direct):
         if name.endswith("_slow_")
     }
     assert len(slow) == 5
+    for name in ("zrange_bylex_", "zlexcount_", "hgetall_many_"):
+        slow[getattr(RedisBackendClient, name).__code__] = name
     called: list[str] = []
 
     def note_calls(frame: FrameType, event: str, _arg: object) -> None:

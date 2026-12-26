@@ -203,6 +203,8 @@ protected:
   - 朴素模型（`tests/fixtures/txn_model.py`）：用最直白的写法重新写一遍「事务应该是什么结果」，随机事务和它比，种子要多少有多少。改事务语义时
     要跟着改它；
   - 录下来的答案（`tests/data/`）：发了哪些命令、payload 的内容，固定的一批用例和它比。有意改了行为时重新录。
+- **交错**：同一事务的两个协程、别的事务同时在写，读到的是哪一刻的库没有约定，不能逐步比。只要提交成功，就要排得出一个先后，照着在提交那一刻的
+  库上做一遍，每一步看到的都一样（`test_siblings_have_an_order`）。
 - **拦读库**：有内核连接池的在网络上拦（`tests/fixtures/redis_tap.py`）；要在各后端都拦的，用 `client_reads` 让 Redis 客户端当作没有连接池，再拦
   那三个读方法。
 - **内存错误**：`bash scripts/native_asan.sh [pytest 参数]`，在 Linux 容器里带 ASan、UBSan、标准库断言编一份，跑 C++ 相关的测试，不能有报告。
