@@ -119,7 +119,7 @@ async def pay(ctx, order_id):
 
 ### `RaceCondition` 和自动重试
 
-HeTu 使用乐观并发。每个会话维护一个它所读取或写入的行的 `IdentityMap`。提交时，引擎会针对 Redis 检查每个行的版本、每次 `range` 读过的区间（区间里新增了行也算变化），以及按 id 读空（`get(id=)`、`get_by_id`）的行仍然不存在。如果底层有任何变化，提交会因 `RaceCondition` 而中止，引擎会自动从顶层**重新运行 `系统`**，最多重试 `retry=` 次（默认 9999）。
+HeTu 使用乐观并发。每个会话缓存它读取或写入过的行。提交时，引擎会针对 Redis 检查每个行的版本、每次 `range` 读过的区间（区间里新增了行也算变化），以及按 id 读空（`get(id=)`、`get_by_id`）的行仍然不存在。如果底层有任何变化，提交会因 `RaceCondition` 而中止，引擎会自动从顶层**重新运行 `系统`**，最多重试 `retry=` 次（默认 9999）。
 
 两个含义：
 
@@ -297,7 +297,7 @@ class Room(hetu.BaseComponent):
 
 ## 事务
 
-每次 `系统` 调用都会打开一个 `会话`。一个会话持有一个 `IdentityMap`（接触到的行集），通过每个 `组件` 的 `SessionRepository` 路由读写，并在最后原子性地提交所有写入。如果两个会话在某一行上冲突，则第二个提交的会话会引发 `RaceCondition`，引擎会重试。
+每次 `系统` 调用都会打开一个 `会话`。一个会话持有一份缓存（接触到的行集），通过每个 `组件` 的 `SessionRepository` 路由读写，并在最后原子性地提交所有写入。如果两个会话在某一行上冲突，则第二个提交的会话会引发 `RaceCondition`，引擎会重试。
 
 不需要 `BEGIN` / `COMMIT`——`系统` 就是事务边界。如果您需要共享事务的多个步骤，请将它们放在一个 `系统` 中，或使用 [`depends`](#使用-depends-调用另一个系统)。如果您需要提前提交，请使用 [session_commit](advanced.md#早期-session_commit--session_discard)。
 

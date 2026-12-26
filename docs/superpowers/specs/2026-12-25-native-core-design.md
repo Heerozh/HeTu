@@ -2,7 +2,7 @@
 
 - 日期：2026-12-25
 - 分支：`feat/native-core`（基于 dev `e99a7d12`）
-- 状态：已实现，等合并。结果见 §10
+- 状态：已实现，等合并。结果见 §9
 
 ## 1. 要做什么
 
@@ -13,47 +13,38 @@ System、asyncio、WebSocket、订阅、命令行都留在 Python，worker 仍�
 
 **不做的**：跨请求合批、多线程、C++ 写的 System。
 
-**用户代码不用改**。公开 API、返回值的类型、异常、日志、Redis 里存的字节都不变，新旧两种实现可以同时连着一个库跑。
+**用户代码不用改**。公开 API、返回值的类型、异常、Redis 里存的字节都不变，新旧版本的 worker 可以同时连着一个库跑。
+
+开发时 Python 版留着当标准答案，两边逐步比对到零差异；2026-12-26 定：不留两份，内核改成必需，旧的 Python 实现删掉。
 
 ## 2. 原则
 
-1. **Python 版是标准答案**。C++ 版的行为以它为准，包括报什么异常、按什么顺序写。对不上就是 C++ 版的 bug；觉得 Python 版不对的，记下来，不
-   顺手改。审查时找到两处例外，单独提交、两边一起改了：`range` 取行期间，同事务的别的协程改了已在缓存里的行，交回的是旧内容（接着
-   `update` 会盖掉别人的修改）；字段类型写成 Python 对象（枚举、`list`）的，定义组件时就报错（§6.1）。
-2. **内核是可选的**。没编译、被关掉、连接方式不支持（§6.5）时走纯 Python，行为一样，只是慢。SQLite 后端一直走 Python。
-3. **热路径 C++，冷路径 Python**。常见写法全程在 C++ 里跑完；碰到少见的写法、会报错的参数，C++ 在动手之前就「拒收」，整个调用交给原来的
-   Python 方法。它跑在同一份事务缓存、同一套收发上（L1～L3 已经换掉了），所以结果、报错天然和原来一样，C++ 里不用再写一遍。
-4. **能分层验证**。每一层都是现有某个 Python 接口的直接替换（§3），换上之后跑现有的测试就能验收，不用等全部做完。
-5. **不改 Redis 上做的事**。命令的种类、条数、发给哪个节点都和现在一样（AGENTS.md：master 的 CPU 是瓶颈）。
-6. **结果未知的提交不重发**。提交脚本整条发出去之后断线、超时，抛出去；没发完就断了的肯定没执行，可以换条连接再发。
+1. **事务逻辑只有 C++ 这一份**，所有后端都用它。Python 里留三样：公开方法的签名和文档、少见写法的参数换算、报错的文案。
+2. **热路径 C++，冷路径 Python**。常见写法全程在 C++ 里跑完；碰到少见的写法、会报错的参数，C++ 在动手之前就「拒收」，交给 Python 核对、报错，或者
+   换算成 C++ 收的条件再交回来。换算用的 `range_normalize_` 等函数，订阅、非事务的读也在用。
+3. **不改 Redis 上做的事**。命令的种类、条数、发给哪个节点都和原来一样（AGENTS.md：master 的 CPU 是瓶颈）。
+4. **结果未知的提交不重发**。提交脚本整条发出去之后断线、超时，抛出去；没发完就断了的肯定没执行，可以换条连接再发。
+
+和原来的 Python 版比，行为有意改了几处：
+
+- `range` 取行期间，同事务的别的协程改了已在缓存里的行，交回改后的内容。原来交回旧的，接着 `update` 会盖掉别人的修改；
+- 字段类型写成 Python 对象（枚举、`list`）的，定义组件时就报错（§5.1）；
+- 查的值放不进列里（整数列查 1.5、超过列宽的字符串、超出 int64 的 id）：没有行会等于它，直接是读空，不登记读空记录。`upsert` 锚定这样的值要新
+  建行时报 `ValueError`：存进去就不是它了，下次照样查不到、又去插入。
 
 ## 3. 分层
 
-| 层 | 换掉的 Python 接口 | 怎么验收 |
+| 层 | 文件（`native/src/`） | 换掉的 Python 代码 |
 |---|---|---|
-| L0 行与编码 | `np.record` 的字段读写、`rows_decode_`、`index_value_bytes_list_`、`_row_to_db`、`changed_fields` | 差分测试；全部现有测试 |
-| L1 事务缓存 | `IdentityMap`，公开方法同名同义 | `test_backend_idmap.py` 两种实现都跑；现有的事务测试 |
-| L2 提交组装 | `RedisModelClient.build_commit_payload_` 加 msgpack 打包 | 同一串操作，两边的 payload 相同；现有的提交测试 |
-| L3 Redis 收发 | `hgetall_many_`、`zrange_bylex_`、`zlexcount_`、`kv_get_many_`、`commit_script_`，以及 `get`、`get_many`、`get_many_array_` | 现有的后端测试；断线、超时、取消、池满的专门测试 |
-| L4 repo 热路径 | `SessionRepository` 的 `get` / `range` / `count` / `insert` / `update` / `upsert` / `delete` | 现有的事务测试；同一串操作，两边的结果和 payload 相同 |
+| L0 行与编码 | `schema.*`、`records.cpp`、`codec.cpp` | `np.record` 的字段读写、`rows_decode_`、`index_value_bytes_list_` |
+| L1 事务缓存 | `session.*`，给 Python 的方法在 `session_object.cpp` | `IdentityMap` |
+| L2 提交组装 | `commit.*` | `build_commit_payload_` 加 msgpack 打包 |
+| L3 Redis 收发 | `aio.*`、`resp.*`、`net.*`、`commands.*` | `hgetall_many_`、`zrange_bylex_`、`commit_script_` 等在 redis-py 上的收发 |
+| L4 `ctx.repo` | `query.*`、`repo.cpp` | `SessionRepository` 的读写方法、`UpsertContext` |
 
-L1～L3 换完，大头已经省下来了；L4 再把它们在 C++ 里串起来，省掉中间的 Python 调用和多余的 Task 唤醒。
+Python 侧：`hetu/native.py` 加载、核对版本，`hetu/_native.pyi` 是接口，`redis/native.py` 建连接、握手。
 
-## 4. 文件归属
-
-一个文件只有一个负责人，别人要改先说。`native/src/*.cpp` 新加文件会自动编进来。
-
-| 文件 | 内容 | 负责 |
-|---|---|---|
-| `native/src/common.hpp`、`module.cpp`、`hetu/native.py`、`setup.py` | 公共设施、加载 | 主会话 |
-| `native/src/schema.hpp`、`schema.cpp`、`records.cpp`、`codec.cpp`，`hetu/data/rows.py` | L0 | 主会话 |
-| `native/src/query.*` | L4 用的查询条件规范化 | 主会话 |
-| `native/src/aio.*`、`resp.*`、`net.*`、`commands.*`，`hetu/data/backend/redis/native.py`，`redis/client.py` 里的接线 | L3 | 收发 |
-| `native/src/session.*`、`session_object.cpp`、`commit.*` | L1、L2 | 事务缓存 |
-| `native/src/repo.*`，`hetu/data/backend/native_repo.py`，`session.py` 里的接线 | L4 | repo |
-| `.github/workflows/*`、`Dockerfile`、`tests/test_packaging.py`、`docs/{zh,en}` 的安装说明 | 打包、CI | 打包 |
-
-## 5. 公共约定
+## 4. 公共约定
 
 - C++20，CPython C API，不引入绑定库。写法看 `common.hpp` 开头：`Ref` 管所有权，内部出错抛 `PyError`，入口包 `guarded()`。
 - 要在 MSVC、GCC、Clang 上都能编，`/W3`、`-Wall -Wextra` 下没有警告。不用 `long`（Windows 上是 32 位）。
@@ -63,9 +54,9 @@ L1～L3 换完，大头已经省下来了；L4 再把它们在 C++ 里串起来�
 - 注释写「为什么」，用中文，和仓库现有的风格一致。
 - Python 侧新文件照 AGENTS.md：88 列、公开 API 中英双语 docstring。
 
-## 6. 各模块
+## 5. 各模块
 
-### 6.1 L0：组件定义、行、编码
+### 5.1 L0：组件定义、行、编码
 
 `core.Schema(comp_cls)`：一个组件类一份，挂在类上，`hetu.data.rows.schema_of(comp_cls)` 取。C++ 侧的 `Schema` 有字段表（名字、类型、偏移、
 长度）、索引表（顺序同 `indexes_`，因为它决定提交里命令的顺序）、`uniques_`、分组列、`commit_seq_` 等，别的模块只读它，不再碰组件类。
@@ -81,12 +72,12 @@ L1～L3 换完，大头已经省下来了；L4 再把它们在 C++ 里串起来�
 原来用 Python 写的换掉了，快 3～7 倍。
 
 **不收 Python 对象的列**。类型写成枚举、`list` 又没给 dtype 的，numpy 当成 object 列：存进库里是文本，读回来是字符串，本来就没真正能用；内核按
-字节拷行，还会乱了它们的引用计数。现在定义组件时就报错。旧库里已经有的，迁移时照样能加载旧 schema，走 Python 版的解码。
+字节拷行，还会乱了它们的引用计数。现在定义组件时就报错。旧库里已经有的，迁移时照样能加载旧 schema，用 numpy 解码。
 
 编码规则（可排序字节、member、组前缀、频道 token）照 `base.py`、`redis_model.py`。少见的类型（float16、复数、时间）和不规范的文本退回 Python
 转换，不在 C++ 里模仿 numpy。
 
-### 6.2 L3：收发
+### 5.2 L3：收发
 
 **可等待对象**（`aio.hpp`）。内核的异步操作在 Python 看来就是协程：有 `__await__` / `send` / `throw` / `close`，能直接给
 `asyncio.create_task`、`gather`、`TaskGroup`。和协程一样，第一次被 await 时才开始做事；从来没 await 过就被回收时，照协程那样报
@@ -107,6 +98,9 @@ Ref make_awaitable(std::unique_ptr<Op> op, PyObject* qualname);
 ```
 
 等待用 `loop.create_future()` 加 `_asyncio_future_blocking`，所以 `asyncio.timeout`、取消、上下文变量都照旧。
+
+操作也可以转而等一个 Python 的可等待对象（`Op::await_on`），等价于协程里的 `await o`：取消、`throw()`、`close()` 都先交给它，它抛的异常就是这次操
+作的异常。没有内核连接池的后端靠它读库（§5.4）。
 
 **一次操作占一条连接**（`net.hpp`），发完收齐就还，不和别的操作共用（不合批）。一次操作可以接着发几轮命令（先 ZRANGE、再 HGETALL），中间不用
 叫醒 Task；要先回到 Task 里看看再决定发什么的，覆盖 `more()`，再上网一趟。
@@ -151,75 +145,74 @@ protected:
 **重入**。内核调 Python（增减监听、定时、叫醒 Task、`str(id)`、解码的退路）时，Python 可能转回来取消操作、开始新操作、关掉整个池、丢掉最后一个引
 用。所以调之前先拿着要接着用的对象，调完重新看一遍状态。
 
-**接线**：`RedisBackendClient` 的读写方法里，有 `Pool` 就用它，否则照旧走 redis-py。`Pool` 在第一次用到时按当前事件循环建。两个池并存，上限都是
+**接线**：`RedisBackendClient` 的读写方法里，有 `Pool` 就用它，否则走 redis-py。`Pool` 在第一次用到时按当前事件循环建。两个池并存，上限都是
 `max_connections`；redis-py 的那个只剩少量命令在用，平时只占几条。
 
-### 6.3 L1、L2：事务缓存、提交组装
+**内核连不了的**：`raw_clustering`；`rediss://`、`unix://`；事件循环不支持 `add_reader`（Windows 上 `asyncio.run` 默认的 Proactor）；URL 里有它不认
+识的选项。这些客户端的收发全走 redis-py，事务逻辑仍是 C++。第一次用到时打一条日志，说明走哪边、为什么。
 
-`core.SessionCore()` 能直接顶替 `IdentityMap`：公开方法同名、同参数、同返回值，所以现在的 `SessionRepository` 不改一行就能用它。每张表的行放在
-一块连续内存里，没改过的行和数据库态共用一格，第一次 `update` 才分开；按 id、按 unique 值找行，行多了才建散列表。
+### 5.3 L1、L2：事务缓存、提交组装
 
-它比 `IdentityMap` 多一个方法 `build_commit()`，返回 `(keys, 打包好的 payload, seq_rows)`，内容和 `build_commit_payload_` 再
-`msg_packer.pack` 逐字节相同（新行的随机版本号除外）。`_range_checks`、`_drop_covered`、`_implied_by_unique` 这些判定一起搬过去。没东西可提
-交、改了提交序号列这些要报错的，和少见的情况返回 `None`，由 Python 版从同一份缓存组装、报错。
+`core.SessionCore` 就是 `session.idmap`。每张表的行放在一块连续内存里，没改过的行和数据库态共用一格，第一次 `update` 才分开；按 id、按 unique 值找
+行，行多了才建散列表。记些什么、为什么记，写在 `session.hpp` 开头。
 
-每次重试 `Session.clean()` 会换一份新的缓存。上一次尝试里没收尾的读（`gather` 里别的协程）回来时要写进旧的那份，不能写进新的：C++ 的读从头到尾拿
-着开始时的那份。Python 版的 `get_by_id`、`count` 在这点上不严，迟到的结果会进新事务的缓存；提交时照常校验，不会写坏数据，没有改它。
+`build_commit()` 返回 `(keys, 打包好的 payload, seq_rows)`，payload 的格式见 `commit_v2.lua`，检查的先后为什么这样排见 `commit.cpp` 开头。
 
-### 6.4 L4：repo 热路径
+每次重试 `Session.clean()` 会换一份新的缓存。上一次尝试里没收尾的读（`gather` 里别的协程）回来时要写进旧的那份，不能写进新的：读从头到尾拿着开始
+时的那份。
 
-`core.Repo` 是基类，`hetu.data.backend.native_repo.NativeRepository(core.Repo, SessionRepository)` 是实际用的类，`isinstance(repo,
-SessionRepository)` 仍成立，没搬的方法继承现成的。
+### 5.4 L4：`ctx.repo`
 
-- 热路径收：一个关键字、有索引的字段、类型对得上的标量值；`range` 的 `字段=(下界, 上界)`，加 `limit` / `desc` / `phantom_check`；对应的位置参数写
+`SessionRepository(core.Repo)` 是唯一的实现，公开方法直接就是 C++ 的，类上的 Python 声明（`@in_core`）只为文档和类型检查。
+
+- C++ 收：一个关键字、有索引的字段、类型对得上的标量值；`range` 的 `字段=(下界, 上界)`，加 `limit` / `desc` / `phantom_check`；对应的位置参数写
   法；复合索引给全分组列的。值怎么换算成索引区间在 `query.hpp`，它也负责判断收不收。
-- 其余写法（`_group`、要转换类型的值、不合法的参数）拒收，整个调用交给 `SessionRepository` 的原方法。读在调用的当时就拒收；写要到 await 时才知道会
-  不会报错，那时缓存还没动，再把原方法跑一遍。
+- 其余写法（`_group`、要转换类型的值、不合法的参数）交给 `get_slow_` 等：核对、报错，或者换算成「索引名、排序键的闭区间、填好分组值的一行」，再调
+  `get_at_` 等方法。
+- 写入能不能做由 C++ 判定，不能的带着原因调 `refuse_write_`，由它抛出翻译好的错。
 - 和协程一样，第一次被 await 时才开始做事，事务的状态以那一刻为准。
 - 一次 `range` 从查索引、取行到登记观察，只叫醒 Task 一次，全在一条连接上。本事务改过这个索引的叫醒两次：收到索引先回到 Task，合并了本事务的改动、截
-  到 `limit`，再去取行。在回调里合并的话，要是同一事务的别的协程（`gather`）先跑、又改了这张表，结果就和 Python 版不一样了。
+  到 `limit`，再去取行。
 - 各行的内容都到最后交回去时才从缓存里拿，交回的总是那一刻的样子。交回旧的，调用方改完 `update` 回去就把别人的修改盖掉了。
 - 选节点的规则照 `Session.master_or_servant`；`only_master`、`master_weight` 照旧。
-- 用哪个类由 `Session.using` 定：后端的每个节点都用得了内核的连接池才用 `NativeRepository`，结论按事件循环记着。
 - `ctx.repo` 不拿着事务缓存，只记着是哪一份：每个连接都留着最近一次调用的 ctx，拿着的话，空闲的连接各占一份读过的行。
-- `upsert()` 返回的对象只管 `async with`：留了 `insert`、`row_data`、`clean_data`、`repo`，只能读；`UpsertContext` 别的属性（`index_name`、
-  `query_value` 等）没有，它们没写进文档，仓库里也没人用。
-- 内核不经过 `BackendClient.range_read_`、`get_many_array_`、`get`、`range_count_`。要在读索引和取行之间插入并发、数读了几次库的测试，用
-  `tests/fixtures/redis_tap.py` 在网络层做，两种实现都能测。
 
-### 6.5 什么时候退回 Python
+**读库有两条路**，读之前调一次 `client.read_pool_()` 决定：
 
-`raw_clustering`；`rediss://`、`unix://`；事件循环不支持 `add_reader`（Windows 上 `asyncio.run` 默认的 Proactor）；URL 里有内核不认识的选项。按客户端
-判定，第一次用到时打一条日志，说明走没走内核、不走的原因。
+- 返回连接池：直接在上面收发，不经过客户端的任何读方法；
+- 返回 None（SQLite，和 §5.2 说的内核连不了的）：依次 await 客户端的 `zrange_bylex_`（查索引）、`hgetall_many_`（取行）、`zlexcount_`（计数）。
+  发什么、合并、登记观察和前一条路是同一份代码。
 
-## 7. 测试
+## 6. 测试
 
-- **两种实现都跑现有测试**：`HETU_NATIVE=1` 和 `HETU_NATIVE=0` 各跑一遍全量，CI 上也是。
-- **差分测试**：随机生成输入或操作序列，两边都做，比结果、比异常类型、比 payload。随机种子固定，失败时能照种子重放。每个模块都要有。
+- **现有的事务测试**在所有后端上跑，它们只看用户看得到的行为。
+- **标准答案**。Python 版删掉之后，靠它比对的测试换成两样，删之前都和它对过：
+  - 朴素模型（`tests/fixtures/txn_model.py`）：用最直白的写法重新写一遍「事务应该是什么结果」，随机事务和它比，种子要多少有多少。改事务语义时
+    要跟着改它；
+  - 录下来的答案（`tests/data/`）：发了哪些命令、payload 的内容，固定的一批用例和它比。有意改了行为时重新录。
+- **拦读库**：有内核连接池的在网络上拦（`tests/fixtures/redis_tap.py`）；要在各后端都拦的，用 `client_reads` 让 Redis 客户端当作没有连接池，再拦
+  那三个读方法。
 - **内存错误**：`bash scripts/native_asan.sh [pytest 参数]`，在 Linux 容器里带 ASan、UBSan、标准库断言编一份，跑 C++ 相关的测试，不能有报告。
 - **泄漏**：循环跑几万次，看引用计数和内存不涨。
-- **测内部实现的用例**：内核版的 repo 不经过客户端的读方法，拦它们模拟副本落后、数读了几次库，拦了也白拦，断言「没读过」的还会空过。优先改成从网
-  络上拦（`tests/fixtures/redis_tap.py`），两种实现都测；实在是测 Python 版内部步骤的，用例带 `python_repo` 固定用它。
 
-## 8. 打包
+## 7. 打包
 
-- 发平台 wheel（Linux x86-64 / arm64、Windows、macOS）加 sdist；没有对应 wheel 的平台从 sdist 装，编不了就是纯 Python。
+- 发平台 wheel（Linux x86-64 / arm64，glibc 和 musl 都有；Windows x86-64；macOS Apple 芯片）加 sdist。别的平台从 sdist 装，要有 C++20 编译器。
+- 编译失败就是安装失败。加载不了、和源码对不上（拉了新代码没重新编译），一导入就报错，说清楚怎么办。
 - Docker 镜像分两段构建，运行镜像里没有编译器。
-- CI、发版时用 `HETU_NATIVE_BUILD=1`：编译失败就失败，不悄悄发出没有内核的包。
 
-## 9. 风险
+## 8. 风险
 
-- **内存错误会让整个 worker 崩掉**，Python 里同样的失误只是一条异常。靠 ASan、差分测试和小而清楚的所有权规则压低；出了问题可以用
-  `HETU_NATIVE=0` 立刻退回去。
-- **两份实现会走样**。以后改事务语义要两边一起改；差分测试和两遍全量会当场发现漏改的。
+- **内存错误会让整个 worker 崩掉**，Python 里同样的失误只是一条异常。靠 ASan、随机比对和小而清楚的所有权规则压低。
+- **没有退路**。原来可以用环境变量退回 Python 版，现在出了问题只能回滚版本。
 - **依赖 numpy 的 C 结构**（`PyVoidScalarObject` 等）：都是 numpy 2 公开的 ABI，按 2.0 的目标版本编译。
 
-## 10. 结果
+## 9. 结果
 
-四层都已实现。`benchmark/server/app.py` 里的 System 每次调用占多少 CPU（µs，进程内直接调、不经过 WebSocket；Linux、单进程、32 个
-调用同时在途、Redis 保持忙碌，四轮取最好的）：
+每次调用占多少 CPU（µs；`benchmark/server/app.py` 里的 System，进程内直接调、不经过 WebSocket；Linux、单进程、32 个调用同时在途、Redis 保持忙碌，
+四轮取最好的）：
 
-| System 做的事 | 纯 Python | C++ 内核 | 倍数 |
+| System 做的事 | 原来的 Python 版 | C++ 内核 | 倍数 |
 |---|---|---|---|
 | 按 id 读一行（`just_get`） | 76 | 19 | 4.0 |
 | `upsert` 一行（`upsert`） | 296 | 42 | 7.0 |
@@ -228,9 +221,4 @@ SessionRepository)` 仍成立，没搬的方法继承现成的。
 
 剩下的时间里 C++ 只占几个百分点，其余是系统调用、`SystemCaller` 等 Python 框架和 System 自己的代码。再往下省要精简框架，不在这次范围内。
 
-验证过的：Windows、Linux 上两种实现的全量测试；内存检查；和 Python 版逐步比对的随机事务约 4.8 万个，零差异；4 个 worker 的真服务器边压边
-杀 Redis 连接，数据全对；两位没参与编写的审查者各审一遍，意见已处理。
-
 没有验证的：macOS、arm64 的实机；CI 和发版流程在 GitHub 上实际跑一遍；发布到 PyPI。
-
-Python 版里发现、没有改的：`get_by_id`、`count` 迟到的结果会写进重试之后的新缓存（§6.3），测试里标了 `xfail(strict)`。

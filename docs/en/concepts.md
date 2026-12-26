@@ -246,7 +246,7 @@ helper that takes `ctx` and call it directly.
 
 ### `RaceCondition` and automatic retry
 
-HeTu uses optimistic concurrency. Every Session keeps an `IdentityMap` of the
+HeTu uses optimistic concurrency. Every Session keeps a cache of the
 rows it read or wrote. On commit, the engine checks each row's version against
 Redis, every range the Session read with `range` (a row added into such a range
 counts as a change), and that every row the Session looked up by id and found
@@ -567,7 +567,7 @@ it in a `System` with something like `secrets.token_hex(16)`).
 
 ## Transactions
 
-Every `System` call opens a `Session`. A Session holds an `IdentityMap` (the set
+Every `System` call opens a `Session`. A Session holds a cache (the set
 of rows touched), routes reads and writes through `SessionRepository` per
 `Component`, and commits all writes atomically at the end. If two Sessions
 conflict on a row, the second to commit raises `RaceCondition` and the engine

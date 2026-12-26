@@ -37,7 +37,7 @@ uv init --python "3.14"
 uv add hetudb
 ```
 
-之后，`uv run hetu --help` 应该会打印 HeTu 的 CLI 用法。HeTu 有一份可选的 C++ 内核，常见平台上会一起装好，不用管它；细节见[运维](operations.md)。
+之后，`uv run hetu --help` 应该会打印 HeTu 的 CLI 用法。HeTu 带一个 C++ 扩展，常见平台上装的是编译好的包，不用管它；别的平台要有 C++ 编译器，见[运维](operations.md)。
 
 ### 或者：使用 `hetu init` 搭建项目
 
