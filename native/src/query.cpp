@@ -161,7 +161,7 @@ void close_interval(Query& q, const std::string& prefix, bool lower_inclusive, b
     q.empty = q.hi <= q.lo;
 }
 
-// 子类（enum.StrEnum）Python 版不收
+// 子类（enum.StrEnum）不收，range_normalize_ 也不收
 bool is_plain_str(PyObject* o) { return PyUnicode_CheckExact(o) || Py_IS_TYPE(o, &PyUnicodeArrType_Type); }
 bool is_plain_bytes(PyObject* o) { return PyBytes_CheckExact(o) || Py_IS_TYPE(o, &PyStringArrType_Type); }
 
@@ -219,7 +219,7 @@ bool set_interval(const Schema& s, PyObject* left, PyObject* right, bool literal
         };
         encode(a.text, q.lo);
         encode(b.text, q.hi);
-        if (q.hi < q.lo) return false;  // 传反了，让 Python 版报错
+        if (q.hi < q.lo) return false;  // 传反了，由 range_normalize_ 报错
         if (a.inclusive && b.inclusive && a.text == b.text) {
             // 没剥过前缀的就是 left 本身，不用再造一个
             const std::string_view whole = f.kind == Kind::Str ? utf8_view(left) : bytes_view(left);
@@ -304,6 +304,19 @@ bool put_group_value(const Schema& schema, int field, PyObject* value, Query& q)
 bool set_point(const Schema& schema, PyObject* value, Query& q) { return set_interval(schema, value, nullptr, true, q) && q.point; }
 
 bool set_range(const Schema& schema, PyObject* left, PyObject* right, Query& q) { return set_interval(schema, left, right, false, q); }
+
+void set_keys(const Schema& schema, int index, std::string_view lo, std::string_view hi, const char* row, Query& q) {
+    using namespace std::string_view_literals;
+    q.index = index;
+    q.probe.assign(row, schema.row_size);
+    q.lo = lo;
+    q.hi = hi;
+    q.empty = hi <= lo;
+    q.key.clear();
+    schema.append_index_value(index, row, q.key);
+    q.point = lo == q.key + std::string("\x00"sv) && hi == q.key + std::string("\x00\xff"sv);
+    if (!q.point) q.key.clear();
+}
 
 namespace {
 

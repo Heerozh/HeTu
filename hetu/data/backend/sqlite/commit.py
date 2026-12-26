@@ -45,7 +45,7 @@ def _run_checks(
     Phase 1: Checks。顺序即优先级：Python 把竞态类（VER、带 RACE 标记的 NX/UNIQ、区间的 CNT）排在
     确定性类前面，这里首个失败即返回，所以同时存在两类冲突时先报 RACE。
     """
-    # 同一 payload 内两条 UNIQ 指向同一 (索引, 值) 的兜底（正常由本地 IdentityMap 拦住）
+    # 同一 payload 内两条 UNIQ 指向同一 (索引, 值) 的兜底（正常由本事务的缓存拦住）
     seen_uniq: set[bytes] = set()
     # 本次 pushes 要 ZREM 的 (索引 key, member)，UNIQ 查到已有的 member 时才建（常见路径用不到）。
     # 键带索引 key：同一行两个 unique 列同值时 member 字节一样，只按 member 会把另一列一起豁免
@@ -190,7 +190,7 @@ def run_commit(
     store: SQLiteStore, packed: bytes, cleanup_before: float | None = None
 ) -> bytes | list:
     """
-    执行一次提交。packed 是 `RedisModelClient.build_commit_payload_` 的 payload 经 msgpack 打包，
+    执行一次提交。packed 是 msgpack 打包的 payload（由 native/src/commit.cpp 组装，格式见 commit_v2.lua），
     结构: [ [checks...], [pushes...], {deleted...}, [table_pubs...], [value_chans...],
     [seq_allocs...] ]；按 `raw=True` 解开，和 Lua 里一样全是字节串，末尾缺的元素按空处理（同 Lua
     的 nil）。cleanup_before 不为 None 时，顺手清掉这之前的通知（和提交同一个事务；校验不过时照样清）。

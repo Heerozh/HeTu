@@ -15,6 +15,8 @@
 //     return make_awaitable(std::make_unique<CardOp>(pool_from(pool), key), qualname);
 //
 // 做成的对象可以 await，也可以交给 create_task。超时、断线、取消、排队都由连接池处理，子类不用管。
+//
+// 没有内核连接池的客户端（SQLite、原生集群……）由它的 Python 方法代读，见 ask()。
 #pragma once
 
 #include "aio.hpp"
@@ -53,6 +55,10 @@ protected:
     // 第一次被 await 时先调它。要上网就用 use() 定下连接池、返回 true；不用上网，已经有结果了，返回 false
     virtual bool prepare() { return true; }
     void use(Pool& pool);
+    // prepare() 返回 true 又没有定下连接池，就是由 Python 代读：一趟里反复调 ask() 拿一个要等的东西，等到的结果交给
+    // answer()，ask() 返回空就是这一趟收齐了。都在等它的 Task 里调，可以调 Python 代码
+    virtual Ref ask();
+    virtual void answer(Ref /*got*/) {}
     // 收齐一趟的回复、回到等它的 Task 里之后调，可以调 Python 代码。返回 true：再上网一趟，从 send() 开始
     virtual bool more() { return false; }
 
@@ -72,6 +78,8 @@ private:
     friend class Conn;
     friend class Pool;
 
+    void awaited(Ref got) final { answer(std::move(got)); }
+    bool ask_on();
     void fail(Ref error) noexcept;
     Pool& pool() const;
 

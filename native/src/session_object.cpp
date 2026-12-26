@@ -1,7 +1,7 @@
-// core.SessionCore：事务缓存给 Python 用的样子。方法和 IdentityMap（idmap.py）同名、同参数、同返回值、同异常，
-// SessionRepository 不用改就能用。参数只按位置给（filter 除外）。
+// core.SessionCore：事务缓存给 Python 用的样子。产品里只用到 is_dirty、build_commit、get_dirty_rows（`hetu call` 的写入预览）和
+// 提前检查 unique 冲突用的几个，其余给测试看内容、单独测缓存用。参数只按位置给（filter 除外）。
 //
-// 这里只做转换，语义在 session.cpp。少见的参数类型借 numpy、Python 比较，结果才会和 Python 版一样。
+// 这里只做转换，语义在 session.cpp。少见的参数类型借 numpy、Python 比较。
 #include "commit.hpp"
 #include "query.hpp"
 #include "session.hpp"
@@ -10,6 +10,23 @@
 #include <cmath>
 
 namespace hetu {
+
+bool to_row_id(PyObject* o, std::int64_t& id) {
+    if (Ref number = PyLong_Check(o) ? Ref::borrow(o) : Ref::steal(PyNumber_Index(o))) {
+        int overflow;
+        id = PyLong_AsLongLongAndOverflow(number.get(), &overflow);
+        return overflow == 0;
+    }
+    PyErr_Clear();
+    const double d = PyFloat_AsDouble(o);  // 5.0 等于 5
+    if (d == -1 && PyErr_Occurred()) {
+        PyErr_Clear();
+        return false;
+    }
+    if (std::fabs(d) >= 9.2e18 || d != std::floor(d)) return false;
+    id = static_cast<std::int64_t>(d);
+    return true;
+}
 
 namespace {
 
@@ -56,27 +73,9 @@ PyObject* state_object(RowState state) {
 
 // ---------------- 参数 ----------------
 
-// 行 id。没有哪个 int64 等于它的（超出范围、字符串……）返回 false：缓存里不会有这样的行
-bool to_id(PyObject* o, std::int64_t& id) {
-    if (Ref number = PyLong_Check(o) ? Ref::borrow(o) : Ref::steal(PyNumber_Index(o))) {
-        int overflow;
-        id = PyLong_AsLongLongAndOverflow(number.get(), &overflow);
-        return overflow == 0;
-    }
-    PyErr_Clear();
-    const double d = PyFloat_AsDouble(o);  // 5.0 等于 5
-    if (d == -1 && PyErr_Occurred()) {
-        PyErr_Clear();
-        return false;
-    }
-    if (std::fabs(d) >= 9.2e18 || d != std::floor(d)) return false;
-    id = static_cast<std::int64_t>(d);
-    return true;
-}
-
 int find_row(const Table* t, PyObject* id) {
     std::int64_t v;
-    return t && to_id(id, v) ? t->find(v) : -1;
+    return t && to_row_id(id, v) ? t->find(v) : -1;
 }
 
 int find_index(const Table& t, PyObject* name) {
@@ -159,14 +158,13 @@ bool put_by_numpy(const Schema& s, int field, PyObject* value, Query& q) {
     return same == 1;
 }
 
-// numpy 标量归一成 python 值，同 idmap._norm。np.str_、np.bytes_ 的 item() 会去掉结尾的 \x00，不能省
+// numpy 标量归一成 python 值。np.str_、np.bytes_ 的 item() 会去掉结尾的 \x00，不能省
 Ref plain(PyObject* value) {
     if (!PyArray_CheckScalar(value) || PyArray_Check(value)) return Ref::borrow(value);
     return Ref::checked(PyObject_CallMethod(value, "item", nullptr));
 }
 
-// unique_key_of_query_ 形式的值（单列索引是值，复合索引是 (分组值…, 值)）→ 值段。放不进列里的返回 false：没有行
-// 会等于它
+// 值（单列索引是值，复合索引是 (分组值…, 值)）→ 值段。放不进列里的返回 false：没有行会等于它
 bool to_segment(const Table& t, int index, PyObject* raw, std::string& out) {
     Ref normalized = PyArray_IsScalar(raw, Character) ? plain(raw) : Ref::borrow(raw);
     PyObject* value = normalized.get();
@@ -187,9 +185,6 @@ bool to_segment(const Table& t, int index, PyObject* raw, std::string& out) {
     t.schema.append_index_value(index, q.probe.data(), out);
     return true;
 }
-
-// 放不进列里的值在 odd_absents 里的键，同 IdentityMap 的读空记录
-Ref odd_key(PyObject* index_name, PyObject* value) { return tuple(Ref::borrow(index_name), plain(value)); }
 
 }  // namespace
 
@@ -263,7 +258,6 @@ Ref observation_object(const Table& t, const Observation& seen) {
     for (std::size_t i = 0; i < seen.members.size(); i++) append(members, to_bytes(seen.members[i]));
     Ref bounds = tuple(to_bytes("[" + seen.lo), to_bytes("[" + seen.hi)), query = tuple(to_bytes(seen.query_lo), to_bytes(seen.query_hi));
     Ref count = seen.count < 0 ? none() : integer(seen.count);
-    // Python 版的 get 会把它原样登记回来。没有点查的值，提交时就认不出这个点已经由 unique 检查保证，会多校验一次区间
     Ref point = seen.point ? t.schema.index_value_key(seen.index, seen.value) : Ref();
     if (!point) point = none();
     return Ref::checked(PyObject_CallFunctionObjArgs(observation_type(), ix.name.get(), ids.get(), bounds.get(), members.get(), query.get(), point.get(), missing.get(),
@@ -461,7 +455,7 @@ Ref match(SessionCore& core, PyObject* const* a) {
     if (a[3] && truth(a[3])) {
         group = Ref::checked(PySequence_Tuple(a[3]));
         const std::vector<int>& columns = t->schema.indexes[z(find_index(*t, a[1]))].groups;
-        // 多给的不管，同 Python 版的 zip
+        // 多给的不管
         const std::size_t n = std::min(columns.size(), static_cast<std::size_t>(PyTuple_GET_SIZE(group.get())));
         for (std::size_t i = 0; i < n; i++) conditions.push_back({columns[i], PyTuple_GET_ITEM(group.get(), static_cast<Py_ssize_t>(i))});
     }
@@ -487,17 +481,10 @@ PyObject* filter(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObje
 Ref mark_absent(SessionCore& core, PyObject* const* a) {
     Table& t = core.table(a[0]);
     PyObject* seen = a[3] ? a[3] : Py_None;
-    const int index = t.schema.find_index(a[1]);
+    const int index = find_index(t, a[1]);
     std::string value;
-    if (index >= 0 && to_segment(t, index, a[2], value)) {
-        t.mark_absent(index, value, seen == Py_None ? nullptr : std::make_unique<Observation>(observation_from(t, seen)));
-        return none();
-    }
-    if (!t.odd_absents) t.odd_absents = new_dict();
-    Ref key = odd_key(a[1], a[2]);
-    PyObject* old = PyDict_GetItemWithError(t.odd_absents.get(), key.get());
-    if (!old && PyErr_Occurred()) throw PyError{};
-    if (!old || old == Py_None) put(t.odd_absents, key, Ref::borrow(seen));
+    // 放不进列里的值不用记：没有行会等于它
+    if (to_segment(t, index, a[2], value)) t.mark_absent(index, value, seen == Py_None ? nullptr : std::make_unique<Observation>(observation_from(t, seen)));
     return none();
 }
 
@@ -505,17 +492,11 @@ Ref mark_absent(SessionCore& core, PyObject* const* a) {
 Ref find_absent(SessionCore& core, PyObject* const* a) {
     const Table* t = core.find(a[0]);
     if (!t) return {};
-    const int index = t->schema.find_index(a[1]);
+    const int index = find_index(*t, a[1]);
     std::string value;
-    if (index >= 0 && to_segment(*t, index, a[2], value)) {
-        const Table::Absent* found = t->find_absent(index, value);
-        if (!found) return {};
-        return found->seen ? observation_object(*t, *found->seen) : none();
-    }
-    if (!t->odd_absents) return {};
-    PyObject* found = PyDict_GetItemWithError(t->odd_absents.get(), odd_key(a[1], a[2]).get());
-    if (!found && PyErr_Occurred()) throw PyError{};
-    return Ref::borrow(found);
+    const Table::Absent* found = to_segment(*t, index, a[2], value) ? t->find_absent(index, value) : nullptr;
+    if (!found) return {};
+    return found->seen ? observation_object(*t, *found->seen) : none();
 }
 
 Ref absent_observation(SessionCore& core, PyObject* const* a) {
@@ -526,25 +507,15 @@ Ref absent_observation(SessionCore& core, PyObject* const* a) {
 Ref observed_absent(SessionCore& core, PyObject* const* a) { return boolean(static_cast<bool>(find_absent(core, a))); }
 
 Ref mark_absent_id(SessionCore& core, PyObject* const* a) {
-    Table& t = core.table(a[0]);
-    Ref number = Ref::checked(PyNumber_Long(a[1]));
-    std::int64_t id;
-    if (to_id(number.get(), id)) {
-        t.mark_absent_id(id);
-        return none();
-    }
-    PyObject* args[] = {a[0], t.schema.indexes[z(t.id_index)].name.get(), number.get(), nullptr};
-    mark_absent(core, args);
-    t.mark_odd_absent_id(number.get());
+    core.table(a[0]).mark_absent_id(int64_of(a[1]));
     return none();
 }
 
 Ref absent_ids_to_check(SessionCore& core, PyObject* const*) {
     Ref out = new_dict();
     for (const Table* t : core.with_absent_ids()) {
-        Ref ids = t->odd_absent_ids ? Ref::checked(PySequence_List(t->odd_absent_ids.get())) : new_list();
+        Ref ids = new_list();
         for (const std::int64_t id : t->absent_ids_to_check()) append(ids, integer(id));
-        if (t->odd_absent_ids) check(PyList_Sort(ids.get()));
         if (PyList_GET_SIZE(ids.get())) put(out, t->ref, ids);
     }
     return out;
@@ -607,9 +578,10 @@ Ref inconsistent_range(SessionCore& core, PyObject* const*) {
 
 // ---------------- 提交 ----------------
 
-// 整行、改动的字段转成文本，同 _row_to_db、get_commit_rows 里 update 的那一段。给 Python 看的少见，借 core.Schema 的方法
+// 整行、改动的字段转成文本，提交时写进库里的样子。给 Python 看的少见，借 core.Schema 的方法
 Ref to_db(const Table& t, const char* row) { return Ref::checked(PyObject_CallMethod(t.schema_object.get(), "row_to_db", "O", t.schema.make_record(row).get())); }
 
+// ({表: (insert 的行, (update 的原值, update 改了的字段), delete 的行)}, {表: {只读过的行 id: 版本}})
 Ref get_commit_rows(SessionCore& core, PyObject* const*) {
     Ref dirties = new_dict(), read_versions = new_dict();
     for (const Table* t : core.cached()) {
@@ -640,9 +612,6 @@ Ref get_dirty_rows(SessionCore& core, PyObject* const* a) { return Ref::borrow(P
 Ref get_clean_rows(SessionCore& core, PyObject* const* a) { return Ref::borrow(PyTuple_GET_ITEM(get_commit_rows(core, a).get(), 1)); }
 
 Ref commit(SessionCore& core, PyObject* const*) { return build_commit(core); }
-
-// ---------------- 只给测试用 ----------------
-// C++ 的 repo 直接用的接口，SessionRepository 走不到，经这里和 Python 实现比对
 
 // unique_conflict(表, 行, 改之前的行 | None) -> 索引名 | None
 Ref unique_conflict(SessionCore& core, PyObject* const* a) {
@@ -717,18 +686,17 @@ PyObject* local_index(PyObject* self, PyObject* const* args, Py_ssize_t nargs) n
 PyObject* local_gone(PyObject* self, PyObject* id) noexcept {
     return guarded([&] {
         std::int64_t v;
-        return boolean(to_id(id, v) && local_of(self).gone(v));
+        return boolean(to_row_id(id, v) && local_of(self).gone(v));
     });
 }
 
 struct Between {
     std::string_view lo, hi;
-    PyObject* sort_keys;
 };
 
 Between between_args(PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs < 2 || nargs > 3 || !PyBytes_Check(args[0]) || !PyBytes_Check(args[1])) raise(PyExc_TypeError, "expected (lo, hi, sort_keys)");
-    return {bytes_view(args[0]), bytes_view(args[1]), nargs == 3 ? args[2] : nullptr};
+    if (nargs != 2 || !PyBytes_Check(args[0]) || !PyBytes_Check(args[1])) raise(PyExc_TypeError, "expected (lo, hi)");
+    return {bytes_view(args[0]), bytes_view(args[1])};
 }
 
 Ref sort_key_object(const LocalIndex::SortKey& key) { return tuple(to_bytes(key.bytes), integer(key.id)); }
@@ -738,7 +706,7 @@ PyObject* local_placed_between(PyObject* self, PyObject* const* args, Py_ssize_t
         const Between range = between_args(args, nargs);
         LocalIndex& local = local_of(self);
         Ref out = new_list();
-        for (const int k : local.placed_between(range.lo, range.hi, range.sort_keys)) append(out, sort_key_object(local.sort_key(k)));
+        for (const int k : local.placed_between(range.lo, range.hi)) append(out, sort_key_object(local.sort_key(k)));
         return out;
     });
 }
@@ -746,11 +714,11 @@ PyObject* local_placed_between(PyObject* self, PyObject* const* args, Py_ssize_t
 PyObject* local_moved_between(PyObject* self, PyObject* const* args, Py_ssize_t nargs) noexcept {
     return guarded([&] {
         const Between range = between_args(args, nargs);
-        return integer(static_cast<std::int64_t>(local_of(self).moved_between(range.lo, range.hi, range.sort_keys)));
+        return integer(static_cast<std::int64_t>(local_of(self).moved_between(range.lo, range.hi)));
     });
 }
 
-// placed、moved 只给看个数、整个比较的视图：Python 版那里是 dict，行多时每次都造一个太贵
+// placed、moved 是只给看个数、整个比较的视图：行多时每次都造一个 dict 太贵
 PyObject* local_placed(PyObject* self, void*) {
     return guarded([&] { return new_local(local_rows_type, reinterpret_cast<LocalObject*>(self)->owner, &local_of(self), false); });
 }

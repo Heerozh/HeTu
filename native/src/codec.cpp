@@ -1,5 +1,5 @@
-// 一行数据与 Redis 里的文本、索引编码之间的转换。规则以 Python 版为准：rows_decode_、_row_to_db、
-// to_sortable_bytes、row_group_prefix_ 等（redis_model.py、idmap.py、base.py）。
+// 一行数据与 Redis 里的文本、索引编码之间的转换。Python 里还有一份给不经过事务的读写用：rows_decode_、to_sortable_bytes、
+// row_group_prefix_ 等（redis_model.py、base.py），两边必须一致，tests/test_native_codec.py 比对。
 //
 // 库里正常写入的都是规范的文本，这里只认规范的写法；别的（手工改过的值、越界、少见的类型）交给 hetu/data/rows.py 里的
 // slow_* 用 numpy 转，结果和报错自然和 Python 版一样。
@@ -344,7 +344,7 @@ void Schema::decode_row(const Elem* pairs, std::size_t n, char* dst) const {
         found++;
     }
     if (found >= fields.size()) return;
-    // 少了字段：报第一个缺的，同 Python 版的 row[key]
+    // 少了字段：报第一个缺的，同 rows_decode_
     for (const Field& f : fields) {
         bool present = false;
         for (std::size_t i = 0; i + 1 < n; i += 2) present = present || pairs[i].view() == f.name8;

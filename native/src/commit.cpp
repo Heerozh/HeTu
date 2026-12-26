@@ -1,5 +1,18 @@
-// payload 的格式、每条检查和写入的先后，为什么这样排，都写在 build_commit_payload_ 和 redis/commit_v2.lua 里。先后很要紧：
-// 提交脚本第一个检查失败就返回，次序决定报 RACE 还是 UNIQUE。改一边必须改另一边，tests/test_native_session.py 守着。
+// 检查的先后很要紧：提交脚本第一个检查失败就返回，次序决定报 RACE（重试）还是 UNIQUE（不重试）。
+//
+// - 竞态类在前：读到的行的版本 VER，读空过的值上的主键 / unique 冲突（带 RACE 标记的 NX、UNIQ），最后是区间的 CNT。确定性冲突在后。
+//   两类同时存在时先报竞态：upsert 锚定的列和别的 unique 列一起撞车时，才能重试、转成更新；按过时的区间做的决定撞上 unique，也
+//   该重试
+// - CNT 排在别的竞态检查后面，同时冲突时报出来的仍是具体的那一行
+//
+// 主动 PUBLISH 的通知只有两种，都只给声明了的组件、索引发（PUBLISH 很贵，见 benchmark/redis_publish_cost_result.md，
+// tests/test_arch_publish.py 守着，别往这里加新通知，也别往消息里塞内容）：
+// - table_pubs，表频道 [频道, msgpack(行 id 的列表)]：table_sub 的组件，一个事务一张表一条
+// - value_chans，值频道，消息是空串：point_sub 索引的"进入"（insert 的值、update 改成的值），一个事务每个 (索引, 值) 一条。离开由
+//   订阅者订着的行频道发现，不用发
+//
+// 写入里索引的变动按值段判断，不按字段：值段没变的不用动，NaN 变号这样编码不变的改动不会撞上自己。
+#include "aio.hpp"
 #include "commit.hpp"
 
 #include <algorithm>
@@ -16,8 +29,11 @@ namespace {
 
 using namespace std::string_view_literals;
 
-constexpr std::int32_t kMaxVersion = INT32_MAX;  // redis_model.MAX_VERSION
-constexpr int kFirstVersionBits = 24;            // redis_model.FIRST_VERSION_SPAN
+// _version 是 int32：改到上限后回绕到 1。版本校验只比相等，回绕不影响
+constexpr std::int32_t kMaxVersion = INT32_MAX;
+// 新插入的行，版本号从 [1, 2^24] 里随机取，不从 1 开始：同一个 id 删掉又插回来时（显式 id、upsert(id=)、按 key 的未来调用），
+// 读到旧行的事务提交时，版本校验才不会把新行当成旧行。范围不取大，给 int32 留足改动次数的余量
+constexpr int kFirstVersionBits = 24;
 
 std::size_t z(int i) { return static_cast<std::size_t>(i); }
 
@@ -128,7 +144,8 @@ std::int32_t first_version() {
     return static_cast<std::int32_t>(PyLong_AsLong(v.get())) + 1;
 }
 
-// outer 的区间包含 inner 的，而且在 inner 的区间里读到的就是 inner 读到的那些。见 RedisModelClient._covers
+// outer 的区间包含 inner 的，而且在 inner 的区间里读到的就是 inner 读到的那些：outer 的 CNT 加上各行的 VER 保证 outer 里还是那些
+// 行，inner 也就没变
 bool covers(const Observation& outer, const Observation& inner) {
     if (!(outer.lo <= inner.lo && inner.hi <= outer.hi)) return false;
     std::vector<std::string_view> inside, expected;
@@ -147,7 +164,10 @@ bool covers(const Observation& outer, const Observation& inner) {
 
 using Observations = std::vector<const Observation*>;
 
-// 同一查询读了几次的，被另一条包含的不用单独校验。见 RedisModelClient._drop_covered，留下的先后也照它
+// 同一查询读了几次的（比如写入前后各读一次，截断读收到的位置不同），被另一条包含的不用单独校验。几次读之间库里的行变了的对不上，
+// 都留着。
+// count 的观察不参与，各发一条：它只保证数目、不保证是哪些行，不能包含别人；拿它当被包含的一方，range 读空、count 数到 n > 0（两次
+// 读之间有并发写入）时会把它丢掉，提交前数目又变回去就漏判了
 Observations drop_covered(Observations all) {
     if (all.size() < 2) return all;
     std::vector<Observations> groups;
@@ -187,12 +207,11 @@ public:
 
     Ref build() {
         if (core_.cached().empty()) return Ref::borrow(Py_None);
-        if (std::ranges::any_of(core_.with_absent_ids(), [](const Table* t) { return static_cast<bool>(t->odd_absent_ids); })) return Ref::borrow(Py_None);
-        if (!add_range_checks()) return Ref::borrow(Py_None);
+        add_range_checks();
         std::vector<Table::Writes> writes;
         for (Table* t : core_.cached()) {
             writes.push_back(t->writes());
-            if (!add_writes(*t, writes.back())) return Ref::borrow(Py_None);
+            add_writes(*t, writes.back());
         }
         for (std::size_t i = 0; i < writes.size(); i++) add_read_versions(*core_.cached()[i], writes[i].reverted);
         for (Table* t : core_.with_absent_ids()) add_absent_ids(*t);
@@ -241,9 +260,12 @@ private:
         p.raw({t.schema.comp_name, ".id id=", id, why});
     }
 
-    // 见 RedisModelClient._range_checks。观察缺 key 时返回 false，让 Python 版报错
-    bool add_range_checks() {
-        if (core_.observed().empty()) return true;
+    // 区间里的行数不变，加上读到的行版本不变，就说明还是这些行。前提是读到的每一行，本事务手里的数据（VER 钉住的那个版本）和查
+    // 索引时的位置一致：查索引与取行不是原子的，还可能打到不同的节点，中间有行被改走、又有行插进来时，行数可能不变。所以先在这里
+    // 核对，对不上直接判竞态，不去 master。本事务 insert 的行不核对，主键冲突交给 NX 判定，否则盲插已存在的 id 会从
+    // UniqueViolation 变成无限重试
+    void add_range_checks() {
+        if (core_.observed().empty()) return;
         for (const Table* t : core_.observed()) {
             for (const Observation& o : t->observations()) {
                 if (!o.missing.empty()) raise_inconsistent(*t, o, o.missing[0]);
@@ -265,7 +287,7 @@ private:
         std::unordered_set<std::string> sent;  // 内容相同的只发一条
         for (const Table* t : core_.observed()) {
             for (const Observation* o : drop_covered(t->observations_to_check())) {
-                if (o->key.empty()) return false;
+                if (o->key.empty()) raise(PyExc_AssertionError, "a range observation without its key");
                 Packer p;
                 p.array(6);
                 p.raw("CNT");
@@ -279,7 +301,6 @@ private:
                 range_.next().out += p.out;
             }
         }
-        return true;
     }
 
     void add_read_versions(Table& t, const std::vector<int>& reverted) {
@@ -303,7 +324,7 @@ private:
 
     // ---- 写入 ----
 
-    // 一行在一个索引上的位置，见 RedisModelClient.composite_entry_
+    // 一行在一个索引上的位置。复合索引每组一个 zset，key 是这一行所在组的，值段是组前缀加本字段的编码
     void locate(Table& t, int index, const char* row, IndexEntry& e) const {
         const Index& ix = t.schema.indexes[z(index)];
         e.index = index;
@@ -364,19 +385,16 @@ private:
         return std::ranges::find(found, index) != found.end();
     }
 
-    // 改了提交序号列、把有号的行改到别的组时返回 false，让 Python 版报错
-    bool add_writes(Table& t, const Table::Writes& writes) {
+    void add_writes(Table& t, const Table::Writes& writes) {
         row_prefix_ = t.key_prefix() + ":id:";
-        std::vector<std::int64_t> changed_ids;  // 整表订阅要通知的行，先后也照 Python 版
+        std::vector<std::int64_t> changed_ids;  // 整表订阅要通知的行
         const auto changed = [&](int r) { changed_ids.push_back(t.entry(t.entry_of(r)).id); };
         for (const int r : writes.inserts) {
             add_insert(t, r);
             changed(r);
         }
         for (const int r : writes.updates) {
-            bool quiet = false;
-            if (!add_update(t, r, quiet)) return false;
-            if (!quiet) changed(r);
+            if (!add_update(t, r)) changed(r);
         }
         for (const int r : writes.deletes) {
             add_delete(t, t.entry_of(r));
@@ -391,7 +409,6 @@ private:
             p.raw({t.key_prefix(), ":table"});
             p.raw(ids.out);
         }
-        return true;
     }
 
     void add_insert(Table& t, int r) {
@@ -448,8 +465,8 @@ private:
         }
     }
 
-    // quiet：只改了 hidden 的字段，整表订阅的客户端看不出变化
-    bool add_update(Table& t, int r, bool& quiet) {
+    // 返回是不是只改了 hidden 的字段：整表订阅的客户端看不出变化，不用叫醒
+    bool add_update(Table& t, int r) {
         const Schema& schema = t.schema;
         const int cached = t.entry_of(r);
         const char *row = t.row_data(r), *old = t.clean(cached);
@@ -460,7 +477,7 @@ private:
 
         changed_.clear();
         touched_.assign(schema.indexes.size(), false);
-        quiet = !schema.quiet_fields.empty();
+        bool quiet = !schema.quiet_fields.empty();
         for (int f = 0; f < static_cast<int>(schema.fields.size()); f++) {
             if (f == schema.version_field || !schema.field_changed(f, row, old)) continue;
             changed_.push_back(f);
@@ -471,7 +488,11 @@ private:
             const int seq_field = schema.indexes[z(schema.seq_index)].field;
             std::int64_t number;
             std::memcpy(&number, old + schema.fields[z(seq_field)].offset, sizeof number);
-            if (number > 0 || schema.field_changed(seq_field, row, old)) return false;
+            if (number > 0 || schema.field_changed(seq_field, row, old)) {
+                Ref error = import_attr("hetu.data.backend.base", "commit_seq_update_error_"), comp_name = to_str(schema.comp_name);
+                Ref number_of_row = Ref::checked(PyLong_FromLongLong(row_id));
+                raise_object(Ref::checked(PyObject_CallFunctionObjArgs(error.get(), comp_name.get(), schema.fields[z(seq_field)].name.get(), number_of_row.get(), nullptr)));
+            }
         }
 
         // 值段变了的索引，新、旧位置各占一格，挨着放
@@ -500,7 +521,7 @@ private:
             enter_channel(t, entries_[i]);
             push_zadd(entries_[i], row_id);
         }
-        return true;
+        return quiet;
     }
 
     // 按数据库里的原值清索引

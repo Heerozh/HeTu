@@ -25,7 +25,7 @@ Ref import_attr(const char* module, const char* name) {
 
 namespace {
 
-// Python 侧（hetu/native.py 的 API_VERSION）和这里对不上就不用这个扩展：多半是源码更新了、扩展没重新编译。
+// Python 侧（hetu/native.py 的 API_VERSION）和这里对不上就报错：多半是源码更新了、扩展没重新编译。
 // 改了两边之间的接口就一起加一
 constexpr int kApiVersion = 1;
 

@@ -1,7 +1,7 @@
 // 内核的异步操作在 Python 看来就是协程：有 __await__ / send / throw / close，能直接 await，也能交给 asyncio.create_task、
 // gather、TaskGroup。和协程一样，第一次被 await 时才开始做事；从来没 await 过就被回收，会报「was never awaited」。
 //
-// 用法：继承 Op（走网络的继承 net.hpp 的 NetOp），交给 make_awaitable。
+// 用法：继承 Op（读写 Redis 的继承 net.hpp 的 NetOp），交给 make_awaitable。
 #pragma once
 
 #include "common.hpp"
@@ -37,8 +37,13 @@ public:
 protected:
     // 做完了，叫醒在等的 Task。不会当场执行 Task 的代码
     void wake() noexcept;
+    // 改等一个 Python 的可等待对象，等价于协程里的 awaited(await o)，之后再调 resume()。在 start()、resume() 里调，
+    // 调完就返回 false。它抛的异常就是这次操作的异常；取消、throw()、close() 都先交给它，和 await 一样
+    void await_on(Ref o);
+    virtual void awaited(Ref /*result*/) {}
 
 private:
+    friend struct AwaitableObject;
     friend Ref make_awaitable(std::unique_ptr<Op> op, PyObject* qualname);
     AwaitableObject* self_ = nullptr;
 };

@@ -112,7 +112,7 @@ Schema::Schema(PyObject* comp_cls) {
     }
 
     table_sub = PyObject_IsTrue(attr(comp_cls, "table_sub_").get()) == 1;
-    // 规则见 build_commit_payload_：hidden_fields_ 恒含 _version，只有它时（没有 hidden 列）不用判断
+    // hidden_fields_ 恒含 _version，只有它时（没有 hidden 列）不用判断。RLS 判定用的列例外：改了它，行会对订阅者变得可见 / 不可见
     Ref hidden = attr(comp_cls, "hidden_fields_");
     if (PyTuple_GET_SIZE(hidden.get()) > 1) {
         quiet_fields.assign(fields.size(), false);
@@ -286,7 +286,7 @@ Ref text_object(const Schema& s, int field, const char* row, bool whole_row) {
     return s.fields[static_cast<std::size_t>(field)].kind == Kind::Bytes ? to_bytes(text) : to_str(text);
 }
 
-// row_to_db(row) -> {字段: 文本}，同 idmap._row_to_db
+// row_to_db(row) -> {字段: 文本}，insert 时写进库里的样子。bytes 列是原样的 bytes
 PyObject* row_to_db(PyObject* self, PyObject* record) noexcept {
     return guarded([&]() -> Ref {
         const Schema& s = self_schema(self);
@@ -299,7 +299,7 @@ PyObject* row_to_db(PyObject* self, PyObject* record) noexcept {
     });
 }
 
-// changes_to_db(new, old) -> {值变了的字段: 新值的文本}，同 get_commit_rows 里 update 的那一段
+// changes_to_db(new, old) -> {值变了的字段: 新值的文本}，update 时写进库里的样子
 PyObject* changes_to_db(PyObject* self, PyObject* const* args, Py_ssize_t nargs) noexcept {
     return guarded([&]() -> Ref {
         const Schema& s = self_schema(self);

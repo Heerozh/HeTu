@@ -25,7 +25,7 @@ local committed = "committed"
 -- 确定性类前面，这里首个失败即返回，所以同时存在两类冲突时先报 RACE。
 -- ============================================================================
 if checks then
-    -- 同一 payload 内两条 UNIQ 指向同一 (索引, 值) 的兜底（正常由本地 IdentityMap 拦住）
+    -- 同一 payload 内两条 UNIQ 指向同一 (索引, 值) 的兜底（正常由本事务的缓存拦住）
     local seen_uniq = {}
     -- 本次 pushes 要 ZREM 的 (索引 key, member)，UNIQ 查到已有的 member 时才建（常见路径用不到）。
     -- 键带索引 key：同一行两个 unique 列同值时 member 字节一样，只按 member 会把另一列一起豁免

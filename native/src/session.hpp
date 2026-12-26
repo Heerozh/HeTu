@@ -1,7 +1,13 @@
-// 事务缓存：一个事务里读过、写过的行，读空过的值，读过的区间。顶替 Python 的 IdentityMap
-// （hetu/data/backend/idmap.py）：语义以它为准，每一项为什么要记也写在那里，这里只写和它不一样的考虑。
+// 事务缓存：一个事务里读过、写过的行，读空过的值，读过的区间。读的时候不加锁，提交（commit.cpp）时按这里记的确认读到的都还
+// 成立，不成立就是基于过期的数据做了决定，判 RaceCondition 重试：
 //
-// repo 和提交组装直接用这里的类；给 Python 的方法（session_object.cpp）只是薄薄一层。
+// - 读到的行：版本没变。改过又改回原值的也算只读过。
+// - 读过的区间（Observation）：里面还是那么多行。加上读到的行版本没变，就说明还是那些行。
+// - 读空过的值（Table::Absent）。之后 get 同一个值直接返回 None，这个 None 要校验：按 id 读空的，确认那一行仍然不存在；unique
+//   列的，靠那次读空的观察。另外，写入撞上主键 / unique 冲突时，撞的要正是读空过的值，就判竞态，而不是 UniqueViolation：先查
+//   没有再插入的写法，重试一次就查得到了。
+//
+// repo 和提交组装直接用这里的类；给 Python 的方法（session_object.cpp）只是薄薄一层，Python 里几乎只有测试在用。
 //
 // 行指针指进一块会搬家的缓冲，再放入、改动行之后就失效，不要留着。Table、LocalIndex 的地址一直不变。
 #pragma once
@@ -61,26 +67,31 @@ private:
     std::vector<std::size_t> ends_;
 };
 
-// 一次 range / count 读的观察，各项的意思见 idmap.RangeObservation。区间都是排序键的闭区间，ZLEXCOUNT 的两端
-// （Python 那边的 bounds）就是前面加 "["
+// 一次 range / count 读的观察。区间都是排序键的闭区间，ZLEXCOUNT 的两端就是前面加 "["。
+// count 读只数了行数，ids、members 为空，不能当成"区间里一行都没有"
 struct Observation {
     int index = -1;
     std::string key;                    // 读的那个 zset
-    std::string lo, hi;                 // 观察的区间，截断读只到看到的最后一行为止
-    std::string query_lo, query_hi;     // 这次查询匹配的区间，截断了也不变
+    std::string lo, hi;                 // 观察的区间。截断读（返回了 limit 行）只到看到的最后一行为止，后面没读到，新增的不管
+    std::string query_lo, query_hi;     // 这次查询匹配的区间，截断了也不变。同一查询读了几次，提交时按它归组去重
     std::vector<std::int64_t> ids;      // 读到的行，按索引顺序
     KeyList members;                    // 各行的排序键，和 ids 一一对应
-    std::vector<std::int64_t> missing;  // 取行时已经读不到的
-    std::int64_t count = -1;            // count 读数到的行数；range 读是 -1，行数看 ids
+    std::vector<std::int64_t> missing;  // 查索引和取行之间被删掉、取不到的。读到的不是任何一刻的区间，提交时直接判竞态
+    std::int64_t count = -1;            // count 读数到的行数（没算本事务的改动）；range 读是 -1，行数看 ids
     bool point = false;                 // 等值点查，value 是查的值段
     std::string value;
-    bool rows_only = false, absent = false;
-    Ref py;  // 从 Python 登记来的原对象，absent_observation、range_observations 要原样还回去
+    bool rows_only = false;  // 只保护返回的行、不校验区间：get 命中了，约定是"返回一行匹配的"，那一行由版本管
+    bool absent = false;     // 读空记录里存的。get 靠它返回的 None 被推翻时，报错里带上，和区间读的冲突分开
+    Ref py;                  // 从 Python 登记来的原对象，要原样还回去
 
     std::int64_t expected_rows() const { return count < 0 ? static_cast<std::int64_t>(ids.size()) : count; }
 };
 
-// 本事务在一个索引上的改动，见 idmap.LocalIndex
+// 本事务在一个索引上的改动，range、count、get 用它修正从库里读到的：
+// - placed：要按当前值放进结果的，即 insert 的行、update 改了这个索引的行
+// - moved：库的索引里还在原值上、本事务眼里已经不在那儿的，即删掉的行、update 改了这个索引的行。读库会读到它们，要拿掉
+//
+// 用到这个索引时才建，之后只处理上次之后写过的行；排序键也是用到时才算：get 只要知道哪些行要拿掉、多读几行，用不上
 class LocalIndex {
 public:
     struct SortKey {
@@ -110,15 +121,10 @@ public:
     // 数据库读到的这一行要从结果里拿掉
     bool gone(std::int64_t id) const;
 
-    // placed 里排序键落在 [lo, hi] 的，按排序键升序，用 sort_key 取。sort_keys 是 Python 版 repo 传来的编码函数；
-    // C++ 里不用给，按这个索引的编码算，结果一样
-    std::span<const int> placed_between(std::string_view lo, std::string_view hi, PyObject* sort_keys = nullptr) {
-        return between(placed_, &Item::placed, lo, hi, sort_keys);
-    }
+    // placed 里排序键落在 [lo, hi] 的，按排序键升序，用 sort_key 取
+    std::span<const int> placed_between(std::string_view lo, std::string_view hi) { return between(placed_, &Item::placed, lo, hi); }
     // moved 里排序键落在 [lo, hi] 的有几行
-    std::size_t moved_between(std::string_view lo, std::string_view hi, PyObject* sort_keys = nullptr) {
-        return between(moved_, &Item::moved, lo, hi, sort_keys).size();
-    }
+    std::size_t moved_between(std::string_view lo, std::string_view hi) { return between(moved_, &Item::moved, lo, hi).size(); }
     const SortKey& sort_key(int i) const { return keys_[static_cast<std::size_t>(i)]; }
 
     // 处理上次之后写过的行
@@ -132,9 +138,8 @@ public:
 private:
     void add(Group& group, Mark Item::* mark, int item);
     void remove(Group& group, Mark Item::* mark, const std::vector<int>& items);
-    std::span<const int> between(Group& group, Mark Item::* mark, std::string_view lo, std::string_view hi, PyObject* sort_keys);
-    void add_sort_keys(Group& group, Mark Item::* mark, PyObject* sort_keys);
-    std::vector<std::string> encode(const std::vector<const char*>& rows, PyObject* sort_keys) const;
+    std::span<const int> between(Group& group, Mark Item::* mark, std::string_view lo, std::string_view hi);
+    void add_sort_keys(Group& group, Mark Item::* mark);
 
     const Table& table_;
     const int index_;
@@ -197,7 +202,7 @@ public:
     // 数据库态，没有是 nullptr
     const char* clean(int e) const { return entry(e).clean < 0 ? nullptr : cell(entry(e).clean); }
 
-    const std::vector<Entry>& entries() const { return entries_; }  // 先后同 IdentityMap 的状态字典
+    const std::vector<Entry>& entries() const { return entries_; }  // 按第一次放进来的先后
     const std::vector<Row>& rows() const { return rows_; }
     int entry_of(int row) const { return rows_[static_cast<std::size_t>(row)].entry; }
     const char* row_data(int row) const { return cell(rows_[static_cast<std::size_t>(row)].cell); }
@@ -219,6 +224,7 @@ public:
     void add_insert(const char* row);
     // row 的 id、_version 要和缓存里的一样，这一行不能是删掉的。row 不能指进缓存里
     void update(int e, const char* row);
+    // 本事务 insert、库里没有的行直接忘掉，当它没插过：当成库里的行去删，版本校验必然失败，每次重试都一样
     void mark_deleted(int e);
     Writes writes() const;
 
@@ -237,24 +243,24 @@ public:
     const std::vector<std::int64_t>& write_log() const { return write_log_; }
 
     // ---- 读空记录，按索引和值段记 ----
-    // 已经记过的，只在原来没带观察时补上，见 IdentityMap.mark_absent
+    // 同一个值登记几次时，留第一个带观察的：之后 get 靠这条记录返回的 None 是第一次读空得出的，提交时校验的也该是它
     void mark_absent(int index, std::string_view value, std::unique_ptr<Observation> seen = nullptr);
     void mark_absent_id(std::int64_t id);
     bool observed_absent_id(std::int64_t id) const;
     const Absent* find_absent(int index, std::string_view value) const;
     // 这一行在哪些 unique 索引上的值是本事务读空过的
     std::vector<int> absent_indexes(int e) const;
-    // 提交时要确认仍然不存在的 id，升序
+    // 提交时要确认仍然不存在的 id，升序。本事务 insert 了的不算，insert 的主键检查就是这一条；之后又读到了的（比如 range 读到
+    // 别的事务刚插入的它）照样算，前后两次读对不上
     std::vector<std::int64_t> absent_ids_to_check() const;
-    // 放不进列里的值（get(time=1.5)、超长的字符串……）读空的记录 {(索引名, 值): 观察 | None}，还有按 id 读空过的、
-    // 超出 int64 的 id 的集合。没有行会等于它们，只有 Python 那边会登记、会用
-    Ref odd_absents, odd_absent_ids;
-    void mark_odd_absent_id(PyObject* id);
 
     // ---- 区间观察 ----
     void add_observation(Observation seen);  // 完全相同的只留一条
     const std::vector<Observation>& observations() const { return observations_; }
-    // 要单独校验区间的，见 IdentityMap.range_observations_to_check
+    // 要单独校验区间的。除了 rows_only 的，unique 列点查里已经由别的检查保证不变的也不用：
+    // - 命中一行，它有数据库态：它的版本保证它仍是这个值，unique 保证没有第二行；
+    // - 读空，而且本事务把一行写成了这个值，又没删掉、改走任何原来是这个值的行：这个值的 unique 检查（读空过，所以判竞态）保证
+    //   提交时除了本事务删掉、改走的行，没有这个值。有删掉、改走的，说明先看到"没有"、后来又读到"有"，读到的自相矛盾，要校验
     std::vector<const Observation*> observations_to_check() const;
 
     int traverse(visitproc visit, void* arg) const;
@@ -325,7 +331,7 @@ public:
     void join(Table& t) const;
 
     bool dirty() const;
-    const Table* first() const;  // 见 IdentityMap.first_reference
+    const Table* first() const;  // 第一张用到的表，只登记过观察的也算。没有是 nullptr
 
     // 放过行的、登记过观察的、按 id 读空过的表，都按先后：提交里各表的次序由它们定
     const std::vector<Table*>& cached() const { return cached_; }
@@ -346,7 +352,10 @@ private:
 // Python 侧的 core.SessionCore 对象里的缓存。不是这个类型抛 TypeError。返回的引用和 o 活得一样久
 SessionCore& session_from(PyObject* o);
 
-// idmap.RangeObservation 对象与 Observation 互转。从 Python 来的转回去还是原来那个对象
+// 行 id。没有哪个 int64 等于它的（超出范围、字符串……）返回 false：缓存里不会有这样的行
+bool to_row_id(PyObject* o, std::int64_t& id);
+
+// Python 的 RangeObservation（idmap.py）与 Observation 互转。从 Python 来的转回去还是原来那个对象
 Observation observation_from(const Table& t, PyObject* o);
 Ref observation_object(const Table& t, const Observation& seen);
 

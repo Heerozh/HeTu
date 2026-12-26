@@ -72,8 +72,8 @@ import numpy as np
 from ...i18n import _
 
 if TYPE_CHECKING:
+    from ...native import core
     from ..component import BaseComponent
-    from .idmap import IdentityMap, RangeObservation
     from .table import TableReference
 
 logger = logging.getLogger("HeTu.root")
@@ -93,8 +93,8 @@ class RaceCondition(Exception):
     - 提交时，本事务按 unique 列 `get` 读空过的值已经有行了，原因同上。`get` 靠本事务之前
       `range` / `count` 点查读空的记录直接返回 None 的也算（不论那次的 `phantom_check`）；
     - 提交 `insert` / `update` 时，主键或 unique 值已被其他事务占用，**且本事务此前曾
-      `get` / `get_by_id`（或等值 `range` / `count`）观察到该值不存在**（negative observation，
-      见 `IdentityMap.mark_absent`）：基于过期快照的乐观并发失败，重试后 `get` 会命中
+      `get` / `get_by_id`（或等值 `range` / `count`）观察到该值不存在**（negative
+      observation）：基于过期快照的乐观并发失败，重试后 `get` 会命中
       对方的行并走正确分支；`upsert` 的锚定字段被并发插入是其典型场景。从未观察过的冲突
       则是 `UniqueViolation`；
     - 提交时，本事务 `range`（及非 unique 列的 `get`）读过的区间变了：同样的查询现在会
@@ -180,7 +180,7 @@ class UniqueViolation(IndexError):
 
     判定在两处进行：
 
-    - `SessionRepository.insert(...)` / `update(...)`：只检查本地 IdentityMap，同一事务内
+    - `SessionRepository.insert(...)` / `update(...)`：只检查本事务的缓存，同一事务内
       两行写入相同 unique 值时立即抛出（0 往返）；
     - `commit()`（`async with session` 退出、`SystemCaller` 提交、`ctx.session_commit()`）：
       由后端原子检查主键与 unique 索引（本事务删除的行不算冲突）。数据库已有同值记录、且
@@ -738,6 +738,19 @@ def normalize_int_bounds_(
     return int(lo), int(hi)
 
 
+def commit_seq_update_error_(comp_name: str, field: str, row_id: int) -> ValueError:
+    """
+    绕过 repo 的写入改了提交序号列、或者把有号的行换了组，组装提交时（native/src/commit.cpp）报的错。号只能由提交脚本
+    写，有号的行搬到别的组会和那一组的号重复。repo 的 update 已经拦过
+    """
+    return ValueError(
+        _(
+            "{comp_name}.{field} 是 commit_seq 列：不能改它，有号的行也不能改"
+            "分组列（id={row_id}）"
+        ).format(comp_name=comp_name, field=field, row_id=row_id)
+    )
+
+
 def detach_rows_(batch: np.recarray) -> Iterator[np.record]:
     """
     内部方法：把一次解码的一批行逐行拷成互相独立的 record，给 `get_many` 用。直接交出整批
@@ -1018,7 +1031,7 @@ class BackendClient:
         self, table_ref: TableReference, row_ids: list[int]
     ) -> tuple[np.recarray, list[int]]:
         """
-        内部方法，事务里的 range 取行用：同 `get_many`，但读到的行按 `row_ids` 顺序一次解码
+        内部方法，`range` 取行用：同 `get_many`，但读到的行按 `row_ids` 顺序一次解码
         成一个 recarray 直接返回，省掉逐行拆开再拼回去；另返回读不到的 id。
         """
         raise NotImplementedError
@@ -1151,10 +1164,10 @@ class BackendClient:
         """
         raise NotImplementedError
 
-    def native_pool_(self) -> Any | None:
+    def read_pool_(self) -> Any | None:
         """
-        内部方法：C++ 内核的连接池（`core.Pool`），`ctx.repo` 的读由内核直接在上面做。None 是用不了
-        内核，由 `SessionRepository` 经本类的方法读
+        内部方法：`ctx.repo` 每次读之前调。返回内核的连接池（`core.Pool`），由内核直接在上面收发；返回 None 就由内核
+        调本客户端的 `zrange_bylex_` / `hgetall_many_` / `zlexcount_` 来读
         """
         return None
 
@@ -1202,53 +1215,6 @@ class BackendClient:
         """
         raise NotImplementedError
 
-    async def range_read_(
-        self,
-        table_ref: TableReference,
-        index_name: str,
-        left: int | float | str | bytes | bool,
-        right: int | float | str | bytes | bool | None,
-        limit: int,
-        desc: bool,
-        *,
-        group: Mapping[str, Any] | None = None,
-    ) -> tuple[list[int], RangeObservation]:
-        """
-        内部方法，事务里的 range 读用：执行与 `range(..., RowFormat.ID_LIST)` 相同的查询，
-        同时返回这次读取的观察。之后 `commit` 据此校验同样的查询是否仍返回这些行（防幻读，
-        见 `SessionRepository.range`）。`limit` 不能为 0。
-        观察里的 `members` 是读到的各行的排序键，`query` 是这次查询匹配的排序键闭区间（见
-        `index_sort_keys_`）。
-        """
-        raise NotImplementedError
-
-    async def range_count_(
-        self,
-        table_ref: TableReference,
-        index_name: str,
-        left: int | float | str | bytes | bool,
-        right: int | float | str | bytes | bool | None,
-        *,
-        group: Mapping[str, Any] | None = None,
-    ) -> tuple[int, RangeObservation]:
-        """
-        内部方法，事务里的 count 用：数索引区间里有几行，不读行，一次往返。区间、group 的规则
-        同 `range`，空区间返回 0、不访问数据库。
-        同时返回这次读取的观察：`count` 是数到的数，`ids` / `members` 为空，`query` 同
-        `range_read_`。commit 据此校验区间里的行数没变（见 `SessionRepository.count`）。
-        """
-        raise NotImplementedError
-
-    def index_sort_keys_(
-        self, table_ref: TableReference, index_name: str, rows: np.ndarray
-    ) -> list[bytes]:
-        """
-        内部方法：`rows` 这些行在 `index_name` 索引上的排序键。range 按排序键的字节序返回行
-        （desc 时倒序），与 `range_read_` 观察里的 `members` / `query` 是同一套键。事务里的
-        range 用它把本事务的改动按数据库的规则合并进结果（见 `SessionRepository.range`）。
-        """
-        raise NotImplementedError
-
     def index_query_keys_(
         self,
         table_ref: TableReference,
@@ -1259,27 +1225,16 @@ class BackendClient:
         group: Mapping[str, Any] | None = None,
     ) -> tuple[bytes, bytes]:
         """
-        内部方法：一次 range 查询匹配的排序键闭区间 (lo, hi)，同 `range_read_` 观察里的
-        `query`，不访问数据库；区间为空时 lo > hi。事务里的 range 在读之前用它数本事务删改的
-        行有几行原值在区间里（数据库会读到它们，要多读这么多行）
-        """
-        raise NotImplementedError
-
-    def shrink_observation_(
-        self, obs: RangeObservation, last_key: bytes, desc: bool
-    ) -> None:
-        """
-        内部方法：把 `range_read_` 得到的观察收到排序键 `last_key` 为止（含），只留之前读到的
-        行；`last_key` 不在观察范围内时不动。事务里的 range 合并了本事务的行再截断时用：看到
-        的最后一行之后的库里行没取，提交时不用校验。`desc` 与读取时相同。
+        内部方法：一次 range 查询匹配的排序键闭区间 (lo, hi)，不访问数据库；区间为空时 lo > hi。
+        range 按排序键的字节序返回行（desc 时倒序）
         """
         raise NotImplementedError
 
     async def commit(
-        self, idmap: IdentityMap
+        self, idmap: core.SessionCore
     ) -> dict[type[BaseComponent], dict[int, int]]:
         """
-        使用事务，向数据库提交IdentityMap中的所有数据修改
+        使用事务，向数据库提交事务缓存（`Session.idmap`）中的所有数据修改
 
         Returns
         -------

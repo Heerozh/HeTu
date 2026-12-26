@@ -12,6 +12,7 @@ enum class State : std::uint8_t {
     Created,   // 还没有人 await
     Running,   // 正在 Op 的 start()、resume() 里
     Waiting,   // 在等 fut
+    Inner,     // 在等 inner，见 Op::await_on
     Ready,     // 做完了，等 Task 回来取结果
     Done,      // 结果已经取走，或者被取消、关闭
 };
@@ -26,8 +27,22 @@ struct AwaitableObject {
     PyObject_HEAD
     Op* op;  // 到对象回收时才删：close() 可能是在 Op 自己的回调里被间接调到的
     PyObject* fut;
+    PyObject* inner;  // 在等的 Python 对象的迭代器
     PyObject* qualname;
     State state;
+
+    // inner 推进了一步。返回 true：它做完了，结果交给了 op；false：还要等，got 是它要 Task 等的东西
+    bool settle_inner(PySendResult sent, PyObject* got) {
+        if (sent == PYGEN_NEXT) {
+            state = State::Inner;
+            return false;
+        }
+        Ref result = Ref::steal(got);
+        Ref::steal(std::exchange(inner, nullptr)).reset();
+        if (sent == PYGEN_ERROR) throw PyError{};
+        op->awaited(std::move(result));
+        return true;
+    }
 };
 
 namespace {
@@ -42,10 +57,47 @@ Ref new_future() {
     return fut;
 }
 
+// 出错了：操作到此为止，异常留着
+void give_up(AwaitableObject* a) {
+    a->state = State::Done;
+    PyObject* error = PyErr_GetRaisedException();
+    Ref::steal(std::exchange(a->inner, nullptr)).reset();
+    a->op->cancel();
+    PyErr_SetRaisedException(error);
+}
+
+// 从 Running 往下跑，直到要等什么，或者做完。返回值同 resume
+PySendResult run(AwaitableObject* a, bool first, PyObject** out) {
+    for (;;) {
+        a->state = State::Running;
+        if (std::exchange(first, false) ? a->op->start() : a->op->resume()) break;
+        if (a->inner) {
+            PyObject* got = nullptr;
+            const PySendResult sent = PyIter_Send(a->inner, Py_None, &got);
+            if (a->settle_inner(sent, got)) continue;
+            *out = got;
+            return PYGEN_NEXT;
+        }
+        if (a->state != State::Ready) Ref::steal(std::exchange(a->fut, new_future().release()));
+        if (a->state == State::Ready) continue;  // 还没开始等就做完了
+        a->state = State::Waiting;
+        *out = Py_NewRef(a->fut);
+        return PYGEN_NEXT;
+    }
+    a->state = State::Done;
+    *out = a->op->result().release();
+    return PYGEN_RETURN;
+}
+
 // 推进一步。PYGEN_NEXT：*out 是要等的 Future；PYGEN_RETURN：*out 是结果。返回的都是新引用
 PySendResult resume(PyObject* self, PyObject* value, PyObject** out) noexcept {
     AwaitableObject* a = cast(self);
     *out = nullptr;
+    if (a->state == State::Running) {
+        // 在它自己执行的途中又来了。不能走下面的 give_up：那会把外层正在进行的这次放弃掉
+        PyErr_SetString(PyExc_ValueError, "coroutine already executing");
+        return PYGEN_ERROR;
+    }
     try {
         bool first = false;
         switch (a->state) {
@@ -54,36 +106,28 @@ PySendResult resume(PyObject* self, PyObject* value, PyObject** out) noexcept {
                 first = true;
                 break;
             case State::Running:
-                raise(PyExc_ValueError, "coroutine already executing");
+                break;
             case State::Waiting:
                 // Task 只会在 fut 完成后才回来，提前来的是别的人
                 raise(PyExc_RuntimeError, "coroutine is being awaited already");
+            case State::Inner: {
+                a->state = State::Running;
+                PyObject* got = nullptr;
+                const PySendResult sent = PyIter_Send(a->inner, value, &got);
+                if (a->settle_inner(sent, got)) break;
+                *out = got;
+                return PYGEN_NEXT;
+            }
             case State::Ready:
                 break;
             case State::Done:
                 raise(PyExc_RuntimeError, "cannot reuse already awaited coroutine");
         }
-        for (;;) {
-            a->state = State::Running;
-            if (std::exchange(first, false) ? a->op->start() : a->op->resume()) break;
-            if (a->state != State::Ready) Ref::steal(std::exchange(a->fut, new_future().release()));
-            if (a->state == State::Ready) continue;  // 还没开始等就做完了
-            a->state = State::Waiting;
-            *out = Py_NewRef(a->fut);
-            return PYGEN_NEXT;
-        }
-        a->state = State::Done;
-        *out = a->op->result().release();
-        return PYGEN_RETURN;
+        return run(a, first, out);
     } catch (...) {
         translate_exception();
-        if (a->state == State::Running) {
-            // start()、resume() 失败，或者开始等了却没造出 Future
-            a->state = State::Done;
-            PyObject* error = PyErr_GetRaisedException();
-            a->op->cancel();
-            PyErr_SetRaisedException(error);
-        }
+        // start()、resume()、等的东西失败，或者开始等了却没造出 Future
+        if (a->state == State::Running) give_up(a);
         return PYGEN_ERROR;
     }
 }
@@ -110,23 +154,76 @@ PyObject* awaitable_next(PyObject* self) {
     return nullptr;
 }
 
-PyObject* awaitable_send(PyObject* self, PyObject* value) {
-    PyObject* out;
-    if (resume(self, value, &out) != PYGEN_RETURN) return out;
+// 协程的 send()、throw() 返回什么
+PyObject* sent_result(PySendResult sent, PyObject* out) {
+    if (sent != PYGEN_RETURN) return out;
     set_stop_iteration(out);
     Py_DECREF(out);
     return nullptr;
 }
 
-// 等的人不等了。正在执行时不行，和协程一样报错
+PyObject* awaitable_send(PyObject* self, PyObject* value) {
+    PyObject* out;
+    const PySendResult sent = resume(self, value, &out);
+    return sent_result(sent, out);
+}
+
+// 调 inner 的 throw / close。没有这个方法的返回 false
+bool call_inner(AwaitableObject* a, const char* method, PyObject* arg, Ref& result) {
+    PyObject* found;
+    check(PyObject_GetOptionalAttrString(a->inner, method, &found));
+    Ref bound = Ref::steal(found);
+    if (!bound) return false;
+    result = Ref::steal(arg ? PyObject_CallOneArg(bound.get(), arg) : PyObject_CallNoArgs(bound.get()));
+    return true;
+}
+
+// 等的人不等了。正在执行时不行，和协程一样报错。返回 false 是设好了异常：在等的东西收尾时抛的也算
 bool abandon(AwaitableObject* a) {
     if (a->state == State::Running) {
         PyErr_SetString(PyExc_ValueError, "coroutine already executing");
         return false;
     }
     const State old = std::exchange(a->state, State::Done);
-    if (old == State::Waiting || old == State::Ready) a->op->cancel();
-    return true;
+    bool closed = true;
+    if (old == State::Inner) {
+        try {
+            Ref result;
+            closed = !call_inner(a, "close", nullptr, result) || result;
+        } catch (const PyError&) {
+            closed = false;
+        }
+        Ref::steal(std::exchange(a->inner, nullptr)).reset();
+    }
+    if (old != State::Created && old != State::Done) {
+        PyObject* error = PyErr_GetRaisedException();
+        a->op->cancel();
+        PyErr_SetRaisedException(error);
+    }
+    return closed;
+}
+
+// 异常先交给在等的东西：它可以接住、接着等，也可以就此给出结果，都和 yield from 一样
+PyObject* throw_inner(AwaitableObject* a, PyObject* error) noexcept {
+    PyObject* out = nullptr;
+    try {
+        a->state = State::Running;
+        Ref got;
+        if (!call_inner(a, "throw", error, got)) PyErr_SetRaisedException(Py_NewRef(error));
+        if (got) {
+            a->state = State::Inner;
+            return got.release();
+        }
+        if (!PyErr_ExceptionMatches(PyExc_StopIteration)) throw PyError{};
+        got = Ref::checked(PyObject_GetAttrString(take_error().get(), "value"));
+        a->settle_inner(PYGEN_RETURN, got.release());
+        const PySendResult sent = run(a, false, &out);
+        return sent_result(sent, out);
+    } catch (...) {
+        translate_exception();
+        if (a->state == State::Running) give_up(a);
+        return nullptr;
+    }
 }
 
 PyObject* awaitable_throw(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
@@ -149,6 +246,7 @@ PyObject* awaitable_throw(PyObject* self, PyObject* const* args, Py_ssize_t narg
         return PyErr_Format(PyExc_TypeError, "exceptions must be classes or instances deriving from BaseException, not %s", Py_TYPE(type)->tp_name);
     }
     if (a->state == State::Done) return PyErr_Format(PyExc_RuntimeError, "cannot reuse already awaited coroutine");
+    if (a->state == State::Inner && !PyErr_GivenExceptionMatches(error.get(), PyExc_GeneratorExit)) return throw_inner(a, error.get());
     if (!abandon(a)) return nullptr;
     PyErr_SetRaisedException(error.release());
     return nullptr;
@@ -165,13 +263,15 @@ int awaitable_traverse(PyObject* self, visitproc visit, void* arg) {
     AwaitableObject* a = cast(self);
     Py_VISIT(Py_TYPE(self));
     Py_VISIT(a->fut);
+    Py_VISIT(a->inner);
     Py_VISIT(a->qualname);
     return a->op ? a->op->traverse(visit, arg) : 0;
 }
 
 int awaitable_clear(PyObject* self) {
-    // 只断开 fut 就够了：等待时的环是 Task → 本对象 → fut → Task
+    // 断开在等的东西就够了：等待时的环是 Task → 本对象 → fut（或者 inner → … → 它等的 Future）→ Task
     Py_CLEAR(cast(self)->fut);
+    Py_CLEAR(cast(self)->inner);
     return 0;
 }
 
@@ -183,7 +283,7 @@ void awaitable_finalize(PyObject* self) {
         a->state = State::Done;
         if (PyErr_WarnFormat(PyExc_RuntimeWarning, 1, "coroutine '%U' was never awaited", a->qualname) < 0) PyErr_WriteUnraisable(self);
     } else if (!abandon(a)) {
-        PyErr_Clear();
+        PyErr_WriteUnraisable(self);
     }
     PyErr_SetRaisedException(pending);
 }
@@ -193,6 +293,7 @@ void awaitable_dealloc(PyObject* self) {
     if (a->state != State::Done && PyObject_CallFinalizerFromDealloc(self) < 0) return;
     PyObject_GC_UnTrack(self);
     delete a->op;
+    Py_XDECREF(a->inner);
     Py_XDECREF(a->fut);
     Py_XDECREF(a->qualname);
     PyTypeObject* type = Py_TYPE(self);
@@ -245,12 +346,19 @@ void Op::wake() noexcept {
     }
 }
 
+void Op::await_on(Ref o) {
+    const PyAsyncMethods* methods = Py_TYPE(o.get())->tp_as_async;
+    if (!methods || !methods->am_await) raise(PyExc_TypeError, "'%s' object can't be awaited", Py_TYPE(o.get())->tp_name);
+    self_->inner = Ref::checked(methods->am_await(o.get())).release();
+}
+
 Ref make_awaitable(std::unique_ptr<Op> op, PyObject* qualname) {
     AwaitableObject* a = PyObject_GC_New(AwaitableObject, awaitable_type);
     if (!a) throw PyError{};
     op->self_ = a;
     a->op = op.release();
     a->fut = nullptr;
+    a->inner = nullptr;
     a->qualname = Py_NewRef(qualname);
     a->state = State::Created;
     PyObject_GC_Track(a);

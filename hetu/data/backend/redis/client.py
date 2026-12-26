@@ -160,17 +160,17 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         self._check_loop()
         return random.choice(self._async_ios)
 
-    def read_pool_(self) -> Any:
-        """内部方法：内核里的 `ctx.repo` 读之前用它取连接池。关闭之后报的错同别的读方法"""
+    @override
+    def read_pool_(self) -> Any | None:
+        """见基类。关闭之后报的错同别的读方法"""
         if not self._ios:
             raise ConnectionError(_("连接已关闭，已调用过close"))
         return self.native_pool_()
 
-    @override
     def native_pool_(self) -> Any | None:
         """
-        内部方法：随机返回一个地址的 C++ 连接池（`core.Pool`），用不了内核时返回 None、照旧走 redis-py。原因见
-        `native.why_unsupported`，会打一条日志。
+        内部方法：随机返回一个地址的内核连接池（`core.Pool`）。原生集群、`rediss://` 等内核连不了的返回 None，收发走
+        redis-py。原因见 `native.why_unsupported`，会打一条日志。
 
         它和 redis-py 的池各管各的连接，上限都是 `max_connections`。连接池绑在第一次用到时的事件循环上，同 `aio`
         """
@@ -190,12 +190,12 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
             if reason:
                 logger.info(
                     _(
-                        "ℹ️ [💾Redis] {url} 的读写不走 C++ 内核，改用纯 Python 实现"
+                        "ℹ️ [💾Redis] {url} 的收发走 redis-py，C++ 内核连不了它"
                         "（结果一样，只是慢一些）：{reason}"
                     ).format(url=url, reason=reason)
                 )
             else:
-                logger.info(_("✅ [💾Redis] {url} 的读写走 C++ 内核").format(url=url))
+                logger.info(_("✅ [💾Redis] {url} 的收发走 C++ 内核").format(url=url))
         if reason:
             return []
         return [

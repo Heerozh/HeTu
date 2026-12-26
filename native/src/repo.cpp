@@ -1,8 +1,11 @@
-// ctx.repo 的热路径：SessionRepository（hetu/data/backend/repo.py）的 get / range / count / insert / update / upsert /
-// delete。规则、每一步为什么要这样做，都写在那边，这里只写和它不一样的考虑。
+// ctx.repo：SessionRepository（hetu/data/backend/repo.py）的 get / range / count / insert / update / upsert / delete。
+// 给用户的约定写在那边的文档里，怎么做到、为什么这样做写在这里。
 //
-// 只收常见的写法，别的「拒收」，整个调用交给 SessionRepository 的原方法，它跑在同一份缓存、同一套收发上。读在调用的当时就能
-// 判断收不收，拒收就直接返回原方法的协程。写要到 await 时才知道会不会报错，那时再把原方法跑一遍，它里面没有真正要等的地方。
+// 参数只收常见的写法。别的「拒收」，交给 SessionRepository 的 *_slow_：由它核对、报错，或者换算成这里收的条件，再调
+// get_at_ / range_at_ 这几个方法回来。所以读写的规则只有这里一份。写入要报的错由这里判定，文案要翻译，在 refuse_write_ 里。
+//
+// 读库有两条路：客户端有内核连接池的（单机 Redis、代理）直接在上面收发；没有的（SQLite、原生集群、rediss://……）等它的三个
+// Python 方法 zrange_bylex_ / hgetall_many_ / zlexcount_。
 //
 // 和协程一样，第一次被 await 时才开始做事，事务的状态以那一刻为准。读库期间事务可能已经结束、换了新的缓存：一次操作从头到尾拿着
 // 开始时的那份（Txn），读回来的放进它，混不进新的事务。
@@ -26,8 +29,9 @@ std::size_t z(int i) { return static_cast<std::size_t>(i); }
 
 // ============ 用到的 Python 名字 ============
 
-PyObject *s_entered, *s_idmap, *s_private_idmap, *s_explicit_ids_only, *s_master_or_servant, *s_read_pool, *s_comp_cls, *s_new_row;
-PyObject *s_limit, *s_desc, *s_phantom_check;
+PyObject *s_entered, *s_idmap, *s_private_idmap, *s_explicit_ids_only, *s_master_or_servant, *s_comp_cls, *s_new_row;
+PyObject *s_read_pool, *s_zrange_bylex, *s_hgetall_many, *s_zlexcount;
+PyObject *s_limit, *s_desc, *s_phantom_check, *s_row, *s_row_id;
 // 方法自己的其余参数名，用了就拒收
 PyObject* reserved_names[5];
 // 忘了 await 时报的名字，同 Python 版
@@ -38,23 +42,70 @@ Ref attr(PyObject* o, PyObject* name) { return Ref::checked(PyObject_GetAttr(o, 
 // 关键字参数的名字一般是驻留过的，比指针就行
 bool same_name(PyObject* a, PyObject* b) { return a == b || (PyUnicode_CheckExact(a) && PyUnicode_Compare(a, b) == 0); }
 
-// ============ SessionRepository 的原方法 ============
-
-enum Method { kGet, kGetById, kRange, kCount, kInsert, kUpdate, kUpsert, kDelete, kMethods };
-
 using Args = PyObject* const*;
 
-Ref call_python(Method method, PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames) {
-    static constexpr const char* names[kMethods] = {"get", "get_by_id", "range", "count", "insert", "update", "upsert", "delete"};
-    static PyObject* functions[kMethods];
-    if (!functions[method]) {
+template <class... Values>
+Ref call_method(PyObject* o, PyObject* name, const Values&... values) {
+    PyObject* args[] = {o, values.get()...};
+    return Ref::checked(PyObject_VectorcallMethod(name, args, sizeof...(values) + 1, nullptr));
+}
+
+Ref integer(std::int64_t v) { return Ref::checked(PyLong_FromLongLong(v)); }
+Ref boolean(bool b) { return Ref::borrow(b ? Py_True : Py_False); }
+
+// ============ SessionRepository 在 Python 里的部分 ============
+
+enum Helper { kGetSlow, kGetByIdSlow, kRangeSlow, kCountSlow, kUpsertSlow, kRefuseWrite, kRefuseUpsert, kHelpers };
+
+Ref call_python(Helper helper, PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames = nullptr) {
+    static constexpr const char* names[kHelpers] = {"get_slow_", "get_by_id_slow_", "range_slow_", "count_slow_", "upsert_slow_", "refuse_write_", "refuse_upsert_"};
+    static PyObject* functions[kHelpers];
+    if (!functions[helper]) {
         Ref cls = import_attr("hetu.data.backend.repo", "SessionRepository");
-        functions[method] = Ref::checked(PyObject_GetAttrString(cls.get(), names[method])).release();
+        functions[helper] = Ref::checked(PyObject_GetAttrString(cls.get(), names[helper])).release();
     }
     const Py_ssize_t total = nargs + (kwnames ? PyTuple_GET_SIZE(kwnames) : 0);
     std::vector<PyObject*> all{self};
     all.insert(all.end(), args, args + total);
-    return Ref::checked(PyObject_Vectorcall(functions[method], all.data(), static_cast<std::size_t>(nargs + 1), kwnames));
+    return Ref::checked(PyObject_Vectorcall(functions[helper], all.data(), static_cast<std::size_t>(nargs + 1), kwnames));
+}
+
+// 调 refuse_write_ / refuse_upsert_，它一定会抛异常
+template <class... Values>
+[[noreturn]] void refuse(Helper helper, PyObject* self, const Values&... values) {
+    PyObject* args[] = {values.get()...};
+    call_python(helper, self, args, sizeof...(values));
+    raise(PyExc_SystemError, "the refused call did not raise");
+}
+
+// ============ 客户端的 Python 方法给的回复 ============
+// 换成和网络上收到的一样的元素。指针指进这些 bytes，o 活着才有效
+
+void push_bulk(std::vector<Elem>& out, PyObject* item) {
+    if (!PyBytes_Check(item)) raise(PyExc_TypeError, "expected bytes from the backend, got %s", Py_TYPE(item)->tp_name);
+    out.push_back({Elem::Bulk, PyBytes_GET_SIZE(item), PyBytes_AS_STRING(item)});
+}
+
+// [bytes, …]
+std::vector<Elem> bulk_list(PyObject* o) {
+    if (!PyList_Check(o)) raise(PyExc_TypeError, "expected a list from the backend, got %s", Py_TYPE(o)->tp_name);
+    std::vector<Elem> out;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(o); i++) push_bulk(out, PyList_GET_ITEM(o, i));
+    return out;
+}
+
+// hgetall_many_ 的第 i 行 {字段名: 文本}，没有这一行是空的
+std::vector<Elem> row_pairs(PyObject* rows, std::size_t i) {
+    const auto at_row = static_cast<Py_ssize_t>(i);
+    PyObject* row = PyList_Check(rows) && at_row < PyList_GET_SIZE(rows) ? PyList_GET_ITEM(rows, at_row) : nullptr;
+    if (!row || !PyDict_Check(row)) raise(PyExc_TypeError, "expected a list of dicts from the backend");
+    std::vector<Elem> out;
+    PyObject *name, *text;
+    for (Py_ssize_t at = 0; PyDict_Next(row, &at, &name, &text);) {
+        push_bulk(out, name);
+        push_bulk(out, text);
+    }
+    return out;
 }
 
 // ============ core.Repo ============
@@ -122,7 +173,7 @@ Observation new_observation(Table& table, const Query& q) {
     const Index& ix = table.schema.indexes[z(q.index)];
     Observation seen;
     seen.index = q.index;
-    // 索引数据所在的 zset，复合索引每组一个，见 RedisModelClient.index_zset_key_
+    // 索引数据所在的 zset，复合索引每组一个，同 RedisModelClient.index_zset_key_
     seen.key = table.key_prefix();
     seen.key += ":index:";
     seen.key += ix.name8;
@@ -139,11 +190,15 @@ Observation new_observation(Table& table, const Query& q) {
     return seen;
 }
 
-// 读空了。是 unique 列的点查就登记读空记录，带上这次读的观察，见 RangeObservation.absent_snapshot
+// 读空了。是 unique 列的点查就登记读空记录：之后 get 这个值直接返回 None；插入这个值撞车时判竞态，而不是
+// UniqueViolation，"先查没有再写"的写法才会重试。区间查询不登记：里面的值数不过来，由提交时的区间校验管。
+// 带上这次读的观察：range / count 关掉 phantom_check 时不登记它，之后 get 靠这条记录返回 None 时补登记，提交时照样校验
 void note_absent(Table& table, const Query& q, const Observation& seen) {
     if (!q.point || !table.schema.indexes[z(q.index)].unique) return;
     const Table::Absent* known = table.find_absent(q.index, q.key);
     if (known && known->seen) return;  // 留第一次的
+    // 读到的行照抄。get 读到的全是本事务删掉、改走的行时也算读空，提交时它们还在库里：清空成"库里没有行"的话，补登记之后对不上，
+    // 每次重试都一样，永远提交不了
     auto snapshot = std::make_unique<Observation>(seen);
     if (seen.ids.empty()) {
         // 库里读空。range 合并本事务的行时可能收窄过，读空记录说的却是整个点
@@ -154,19 +209,24 @@ void note_absent(Table& table, const Query& q, const Observation& seen) {
     snapshot->point = true;
     snapshot->value = q.key;
     snapshot->rows_only = false;
-    snapshot->count = -1;
+    snapshot->count = -1;  // 数到 0 和读空是一回事，这样同一个点的读空观察都一样，只留一条
     snapshot->absent = true;
     table.mark_absent(q.index, q.key, std::move(snapshot));
 }
 
 // ============ 一次索引读 ============
 
-// 见 SessionRepository._range_read：查索引，按本事务的改动修正、截到 limit，再取缓存里没有的行。两步用同一个节点：各自随机选的
-// 话，节点间的复制进度不同，提交时核对读取一致性会把这种滞后误判成竞态。
+// 查索引，按本事务的改动修正、截到 limit，再取缓存里没有的行。两步用同一个节点：各自随机选的话，节点间的复制进度不同，提交时
+// 核对读取一致性会把这种滞后误判成竞态。
+//
+// 按本事务的改动修正：拿掉删掉的、改走了的行，放进 insert 的、改进区间的行（按当前值），按排序键合并。排序键就是索引里的
+// member，所以区间匹配、先后和数据库完全一致。先合并出要返回哪些行，再只取其中库里的行：被本事务的行挤出 limit 的不取，观察也收到
+// 看到的最后一行为止，别的事务改它们不算冲突。区间校验只针对库里的行：提交时它们没变，加上本事务自己的改动，读到的结果就还成立。
 //
 // 等回复的时候，同一事务的别的协程可能在改同一批行（asyncio.gather）。所以本事务改过这个索引的，回到 Task 里再合并
 // （resume），取行是另一趟；没改过的（绝大多数）收到索引就接着取行，只等一次。各行的内容都到最后交回去时（settle）才从缓存里
-// 拿：交回旧的，调用方改完 update 回去就把别人的修改盖掉了
+// 拿：交回旧的，调用方改完 update 回去就把别人的修改盖掉了。缓存里那份和读回的版本不同也用缓存的：版本号分不出新旧，提交时它的
+// VER 照常校验。结果里是哪些行不保证：别的协程在读的期间改了查询列的话，可能有不满足查询条件的行
 class IndexRead {
 public:
     IndexRead(std::int64_t limit, bool desc, bool own_rows) : limit_(limit), desc_(desc), own_rows_(own_rows) {}
@@ -180,6 +240,7 @@ public:
         if (local_ && !local_->placed() && !local_->moved()) local_ = nullptr;  // 写过这张表，但没碰这个索引
         read_limit_ = limit_;
         if (local_ && limit_ > 0 && local_->moved()) {
+            // 本事务删掉、改走的行在库的索引里还占着原来的位置，在区间里的有几行就多读几行，剩下的才够 limit 行
             const auto more = static_cast<std::int64_t>(local_->moved() <= kCountAllMovedUpTo ? local_->moved() : local_->moved_between(q.lo, q.hi));
             read_limit_ = limit_ > INT64_MAX - more ? -1 : limit_ + more;
         }
@@ -221,7 +282,30 @@ public:
         return fetch(out);
     }
 
-    // 收完一趟、回到 Task 里了。返回 true：还要再上网取行
+    // 由客户端的 Python 方法代读时，这一趟接下来要等什么，空的是收齐了
+    Ref ask(PyObject* client, const Ref& table_ref) {
+        if (asked_ == Asked::Nothing) {
+            asked_ = Asked::Index;
+            const Ref lo = to_bytes("[" + query_->lo), hi = to_bytes("[" + query_->hi);
+            return call_method(client, s_zrange_bylex, to_str(seen.key), desc_ ? hi : lo, desc_ ? lo : hi, boolean(desc_), integer(read_limit_));
+        }
+        if (asked_ == Asked::Rows || (local_ && !merged_) || wanted_.empty()) return {};
+        asked_ = Asked::Rows;
+        Ref ids = Ref::checked(PyList_New(0));
+        for (const int i : wanted_) check(PyList_Append(ids.get(), integer(ids_[z(i)]).get()));
+        return call_method(client, s_hgetall_many, table_ref, ids);
+    }
+
+    void answer(PyObject* got) {
+        if (asked_ == Asked::Rows) {
+            for (std::size_t i = 0; i < wanted_.size(); i++) on_row(z(wanted_[i]), row_pairs(got, i));
+            return;
+        }
+        on_members(bulk_list(got));
+        if (!local_) plan();
+    }
+
+    // 收完一趟、回到 Task 里了。返回 true：还要再读一趟，取行
     bool resume() {
         if (!local_ || std::exchange(merged_, true)) return false;
         plan();
@@ -264,7 +348,8 @@ public:
     int traverse(visitproc visit, void* arg) const { return visit_ref(bad_row_, visit, arg); }
 
 private:
-    // 本事务删掉、改走的行不超过这么多时全算进多读的行数，见 repo.py 的 _COUNT_ALL_MOVED_UPTO
+    // 本事务删掉、改走的行不超过这么多时全算进多读的行数，不细算哪些原值在区间里：在 master 上多读十几个索引项约 0.6 µs。
+    // 多了才细算，免得删了几千行之后每次 range 都多读几千项
     static constexpr std::size_t kCountAllMovedUpTo = 16;
     // 一轮最多发几条 HGETALL，同 RedisBackendClient.RANGE_PIPELINE_CHUNK
     static constexpr std::size_t kRowsPerRound = 1000;
@@ -329,7 +414,7 @@ private:
         for (const Item& item : merged) ids_.push_back(item.id);
     }
 
-    // 观察收到看到的最后一行为止，见 RedisModelClient.shrink_observation_
+    // 观察收到看到的最后一行为止，和库里直接读到 limit 行时一样
     void shrink(std::string last) {
         std::size_t keep = 0;
         if (desc_) {
@@ -384,7 +469,10 @@ private:
     const Query* query_ = nullptr;
     LocalIndex* local_ = nullptr;
 
+    enum class Asked : std::uint8_t { Nothing, Index, Rows };  // 由 Python 代读时，问到哪了
+
     std::int64_t read_limit_ = 0;
+    Asked asked_ = Asked::Nothing;
     bool reading_index_ = false;
     bool index_empty_ = false;
     bool merged_ = false;  // 合并过了，之后上网只取行
@@ -405,6 +493,7 @@ public:
     int traverse(visitproc visit, void* arg) override {
         if (int r = NetOp::traverse(visit, arg)) return r;
         if (int r = visit_ref(repo_, visit, arg)) return r;
+        if (int r = visit_ref(client_, visit, arg)) return r;
         return visit_ref(txn_.owner, visit, arg);
     }
 
@@ -414,20 +503,21 @@ protected:
     RepoObject* repo() const { return repo_of(repo_.get()); }
     Table& table() const { return *txn_.table; }
 
-    // 选一个节点上网
+    // 选一个节点读。它没有内核连接池的话，不调 use()，由它的 Python 方法代读
     bool go_online() {
-        Ref client = attr(repo()->session, s_master_or_servant);
-        use(pool_from(Ref::checked(PyObject_CallMethodNoArgs(client.get(), s_read_pool)).get()));
+        client_ = attr(repo()->session, s_master_or_servant);
+        Ref pool = call_method(client_.get(), s_read_pool);
+        if (pool.get() != Py_None) use(pool_from(pool.get()));
         return true;
     }
 
     const Schema& schema_;  // 归组件类所有
     Ref repo_;
+    Ref client_;
     Txn txn_;
 };
 
-struct UpsertObject;
-// 见 UpsertContext.__aenter__。found 是查到的那一行，没有是 nullptr
+// upsert 查完了。found 是查到的那一行，没有是 nullptr。返回交给用户改的行
 Ref enter_upsert(PyObject* upsert, const char* found);
 
 // 读一行：get，或者 upsert 的查询
@@ -454,7 +544,7 @@ private:
     Ref upsert_;  // 空的就是 get
 };
 
-// 见 SessionRepository._get_by_id
+// 按 id 读一行：缓存（含本事务新 insert 的）→ 读空记录 → 库。读空登记读空记录，提交时确认它仍然不存在
 class GetByIdOp : public PointOp {
 public:
     GetByIdOp(RepoObject* repo, std::int64_t id, PyObject* upsert = nullptr) : PointOp(repo, upsert), id_(id) {}
@@ -471,14 +561,22 @@ private:
         return 1;
     }
     int on_reply(const Reply& reply, CommandWriter&) override {
-        const auto pairs = bulk_array(reply);
-        if (pairs.empty()) return 0;
-        fetched_.resize(schema_.row_size);
-        schema_.decode_row(pairs.data(), pairs.size(), fetched_.data());
+        on_row(bulk_array(reply));
         return 0;
     }
+    Ref ask() override {
+        if (std::exchange(asked_, true)) return {};
+        return call_method(client_.get(), s_hgetall_many, table().ref, Ref::checked(PyTuple_Pack(1, integer(id_).get())));
+    }
+    void answer(Ref got) override { on_row(row_pairs(got.get(), 0)); }
+
+    void on_row(std::span<const Elem> pairs) {
+        if (pairs.empty()) return;
+        fetched_.resize(schema_.row_size);
+        schema_.decode_row(pairs.data(), pairs.size(), fetched_.data());
+    }
     const char* settle() override {
-        // 读库期间，同一事务的别的协程可能已经读到、改了这一行：以本事务里已有的为准
+        // 读库期间，同一事务的别的协程可能已经读到、改了这一行：以本事务里已有的为准，和顺序执行时后一个读命中缓存一样
         if (const auto row = known()) return *row;
         if (fetched_.empty()) {
             table().mark_absent_id(id_);
@@ -489,7 +587,7 @@ private:
         return fetched_.data();
     }
 
-    // 本事务里已有的答案，没有答案是 nullopt。见 SessionRepository._cached_by_id
+    // 本事务里已有的答案，没有答案是 nullopt。本事务删掉的行算没有
     std::optional<const char*> known() {
         Table& t = table();
         if (const int e = t.find(id_); e >= 0) return t.entry(e).state == RowState::Delete ? nullptr : t.current(e);
@@ -500,10 +598,11 @@ private:
     }
 
     const std::int64_t id_;
+    bool asked_ = false;
     std::vector<char> fetched_;
 };
 
-// 按别的索引读一行，见 SessionRepository.get
+// 按别的索引读一行。先在缓存里找（含本事务新 insert 的，所以要先于读空记录），再看是不是读空过，都没有才读库
 class GetByIndexOp : public PointOp {
 public:
     GetByIndexOp(RepoObject* repo, Query q) : PointOp(repo, nullptr), own_(std::move(q)), q_(own_) {}
@@ -519,12 +618,18 @@ private:
     bool prepare() override {
         txn_ = open_txn(repo());
         Table& t = table();
+        // 不是点查，是查的值放不进列里（1.5 查整数列、超过列宽的字符串），没有行会等于它。照样去读，读到的是空的
+        if (q_.point && known(t)) return false;
+        return read_.begin(t, q_) && go_online();
+    }
+    // 不用读库就有答案
+    bool known(Table& t) {
         const Index& ix = schema_.indexes[z(q_.index)];
         for (const int r : t.match(q_.index, q_.probe.data())) {
             // 提交序号列：本事务 insert 的行还没有号，不在这个索引上
             if (ix.commit_seq && !t.clean(t.entry_of(r))) continue;
             cached_ = r;
-            return false;
+            return true;
         }
         if (ix.unique) {
             // 读空过。那次读可能关掉了 phantom_check、没有登记观察，这里靠它返回 None，要补上
@@ -532,14 +637,16 @@ private:
             if (absent && absent->seen) {
                 observe(txn_, *absent->seen);
                 absent_ = true;
-                return false;
+                return true;
             }
         }
-        return read_.begin(t, q_) && go_online();
+        return false;
     }
     bool more() override { return read_.resume(); }
     int send(CommandWriter& out) override { return read_.send(out); }
     int on_reply(const Reply& reply, CommandWriter& out) override { return read_.on_reply(reply, out); }
+    Ref ask() override { return read_.ask(client_.get(), table().ref); }
+    void answer(Ref got) override { read_.answer(got.get()); }
 
     const char* settle() override {
         if (absent_) return nullptr;
@@ -548,7 +655,8 @@ private:
         const bool found = read_.count() > 0;
         // 读到的都是本事务删掉、改走了的行时也是读空。这时索引里有行，上面没有登记
         if (!found) note_absent(table(), q_, read_.seen);
-        // 命中只保护返回的这一行；读空要校验这个值上仍然没有别的行
+        // 命中只保护返回的这一行（get 的约定是"返回一行匹配的"），不校验有没有同值的新行排到它前面，省一次区间校验；
+        // 读空要校验这个值上仍然没有别的行
         read_.seen.rows_only = found;
         observe(txn_, std::move(read_.seen));
         return found ? read_.rows() : nullptr;
@@ -586,6 +694,8 @@ private:
     bool more() override { return read_.resume(); }
     int send(CommandWriter& out) override { return read_.send(out); }
     int on_reply(const Reply& reply, CommandWriter& out) override { return read_.on_reply(reply, out); }
+    Ref ask() override { return read_.ask(client_.get(), table().ref); }
+    void answer(Ref got) override { read_.answer(got.get()); }
 
     Ref value() override {
         if (!hit_.empty()) return schema_.make_rows(hit_.data(), hit_.size() / schema_.row_size);
@@ -594,7 +704,10 @@ private:
         return schema_.make_rows(read_.rows(), read_.count());
     }
 
-    // 点查 unique 列，本事务从库里读过、这一列没改过的行就是结果，见 SessionRepository._unique_point_hit
+    // 点查 unique 列，本事务从库里读过、这一列没改过的行就是结果，不用读库。提交时这一行的 VER 加 unique 检查保证它仍是
+    // 这个值上唯一的一行，不用登记区间观察。本事务写成这个值的行（insert 的、update 改成这个值的）不算：提交前它可能又
+    // 离开这个值，库里也可能本来就有同值的行，要去读。
+    // 命中了两行，只会是先后读进来、中间被别的事务改过，提交时 VER 会判竞态
     bool hit() {
         Table& t = table();
         const Query& q = args_.q;
@@ -615,7 +728,8 @@ private:
     std::vector<char> hit_;
 };
 
-// 见 SessionRepository.count
+// 数区间里有几行：库里的数 - 本事务删掉、改走的行里原值在区间里的 + insert、改进来的行里当前值在区间里的。读库之后再算，读库
+// 期间同一事务别的协程的写入也算上
 class CountOp : public ReadOp {
 public:
     CountOp(RepoObject* repo, RangeArgs args) : ReadOp(repo), args_(std::move(args)) {}
@@ -635,6 +749,14 @@ private:
         seen_.count = reply[0].n;
         return 0;
     }
+    Ref ask() override {
+        if (std::exchange(asked_, true)) return {};
+        return call_method(client_.get(), s_zlexcount, to_str(seen_.key), to_bytes("[" + seen_.lo), to_bytes("[" + seen_.hi));
+    }
+    void answer(Ref got) override {
+        seen_.count = PyLong_AsLongLong(got.get());
+        if (seen_.count == -1 && PyErr_Occurred()) throw PyError{};
+    }
     Ref value() override {
         Table& t = table();
         const Query& q = args_.q;
@@ -647,6 +769,9 @@ private:
         if (LocalIndex* local = t.local_index(q.index); local && (local->placed() || local->moved())) {
             if (local->moved()) result -= static_cast<std::int64_t>(local->moved_between(q.lo, q.hi));
             if (local->placed()) result += static_cast<std::int64_t>(local->placed_between(q.lo, q.hi).size());
+            // 删改的行按缓存里的原值减。缓存里的行读自较新的节点、这次读的副本落后（还没有这一行，或者还不在区间里）时会
+            // 少算，极端时是负数，不往外交。phantom_check 时提交能发现：删改的行有 VER，CNT 再确认库里的数没变，两者都对上，
+            // 提交那一刻的结果就是返回的数
             result = std::max<std::int64_t>(0, result);
         }
         if (args_.phantom_check) observe(txn_, std::move(seen_));
@@ -654,66 +779,86 @@ private:
     }
 
     const RangeArgs args_;
+    bool asked_ = false;
     Observation seen_;
 };
 
 // ============ 写 ============
 
-// 下面两个返回 false 是拒收：会报错的，或者要查提交序号列的
-bool insert_row(RepoObject* repo, PyObject* row) {
-    const Schema& schema = schema_of_repo(repo);
-    const char* data = schema.record_data_if_match(row);
-    if (!data || schema.row_version(data) != 0) return false;
-    if (schema.seq_index >= 0) {
-        std::int64_t seq;
-        std::memcpy(&seq, data + schema.fields[z(schema.indexes[z(schema.seq_index)].field)].offset, sizeof seq);
-        if (seq != 0) return false;
-    }
-    const std::int64_t id = schema.row_id(data);
-    const Txn txn = open_txn(repo);
-    if (id == 0 && attr(repo->session, s_explicit_ids_only).get() != Py_False) return false;
-    if (txn.table->find(id) >= 0 || txn.table->unique_conflict(data, nullptr) >= 0) return false;
-    txn.core->join(*txn.table);
-    txn.table->add_insert(data);
-    return true;
+// 写入只进缓存，不上网：unique 只和本事务里的行比，和库里的冲突由提交脚本判定。
+
+// 不能写的原因，refuse_write_ 按它报错
+struct Refusal {
+    const char* why = nullptr;  // 空的是可以写
+    int index = -1;             // 和本事务里的哪个 unique 索引撞了
+};
+
+// 一行的数据。是数组时返回空（常见的错：把 range 的结果整个传进来），不是这个组件的行抛异常
+const char* row_of(const Schema& schema, PyObject* row) {
+    if (PyArray_Check(row) && PyArray_NDIM(reinterpret_cast<PyArrayObject*>(row)) != 0) return nullptr;
+    return schema.record_data(row);
 }
 
-bool update_row(RepoObject* repo, PyObject* row) {
+std::int64_t seq_number(const Schema& schema, const char* row) {
+    std::int64_t n;
+    std::memcpy(&n, row + schema.fields[z(schema.indexes[z(schema.seq_index)].field)].offset, sizeof n);
+    return n;
+}
+
+Refusal insert_row(RepoObject* repo, PyObject* row) {
+    const Schema& schema = schema_of_repo(repo);
+    const char* data = row_of(schema, row);
+    if (!data) return {"array"};
+    if (schema.row_version(data) != 0) return {"version"};
+    if (schema.seq_index >= 0 && seq_number(schema, data) != 0) return {"seq"};
+    const std::int64_t id = schema.row_id(data);
+    const Txn txn = open_txn(repo);
+    Table& t = *txn.table;
+    if (id == 0 && attr(repo->session, s_explicit_ids_only).get() != Py_False) return {"id"};
+    // 删掉的行不能用同一个 id 再 insert：放行的话缓存里会有两行同 id，事务内按 id 读到的是删掉的旧行，提交时也不会先删
+    // 再插，只会报主键冲突
+    if (const int e = t.find(id); e >= 0) return {t.entry(e).state == RowState::Delete ? "deleted" : "exists"};
+    if (const int index = t.unique_conflict(data, nullptr); index >= 0) return {"unique", index};
+    txn.core->join(t);
+    t.add_insert(data);
+    return {};
+}
+
+Refusal update_row(RepoObject* repo, PyObject* row) {
     const Schema& schema = schema_of_repo(repo);
     const Txn txn = open_txn(repo);
-    const char* data = schema.record_data_if_match(row);
-    if (!data) return false;
+    const char* data = row_of(schema, row);
+    if (!data) return {"array"};
     Table& t = *txn.table;
     const int e = t.find(schema.row_id(data));
-    if (e < 0 || t.entry(e).state == RowState::Delete) return false;
+    if (e < 0 || t.entry(e).state == RowState::Delete) return {"missing"};
     const char* old = t.current(e);
     bool changed = false;
     for (int f = 0; f < static_cast<int>(schema.fields.size()); f++) {
         if (!schema.field_changed(f, data, old)) continue;
-        if (f == schema.version_field) return false;
+        if (f == schema.version_field) return {"version"};
         changed = true;
-        for (const int i : schema.fields[z(f)].indexes) {
-            if (i == schema.seq_index) return false;
-        }
     }
-    if (!changed || t.unique_conflict(data, old) >= 0) return false;
+    if (!changed) return {"unchanged"};
+    if (schema.seq_index >= 0) {
+        const Index& ix = schema.indexes[z(schema.seq_index)];
+        if (schema.field_changed(ix.field, data, old)) return {"seq"};
+        // 有号的行不能换组：搬到别的组会和那一组的号重复。和库里的值比，不和缓存比：本事务 insert 的行没有数据库态，号在
+        // 提交时按最终的组发；库里的号 <= 0 是没有号的历史行，可以换
+        const char* stored = t.clean(e);
+        const auto moved = [&](int g) { return schema.field_changed(g, data, stored); };
+        if (stored && seq_number(schema, stored) > 0 && std::ranges::any_of(ix.groups, moved)) return {"seq group"};
+    }
+    if (const int index = t.unique_conflict(data, old); index >= 0) return {"unique", index};
     t.update(e, data);
-    return true;
-}
-
-// 原方法里没有真正要等的地方，一步就跑完
-void run_python(Method method, PyObject* self, PyObject* row) {
-    Ref coro = call_python(method, self, &row, 1, nullptr);
-    PyObject* out = nullptr;
-    const PySendResult sent = PyIter_Send(coro.get(), Py_None, &out);
-    Ref result = Ref::steal(out);
-    if (sent == PYGEN_ERROR) throw PyError{};
-    if (sent == PYGEN_NEXT) raise(PyExc_RuntimeError, "a write should not wait");
+    return {};
 }
 
 void write_row(PyObject* repo, PyObject* row, bool insert) {
-    if (insert ? insert_row(repo_of(repo), row) : update_row(repo_of(repo), row)) return;
-    run_python(insert ? kInsert : kUpdate, repo, row);
+    const Refusal no = insert ? insert_row(repo_of(repo), row) : update_row(repo_of(repo), row);
+    if (!no.why) return;
+    const Ref index = no.index < 0 ? Ref::borrow(Py_None) : schema_of_repo(repo_of(repo)).indexes[z(no.index)].name;
+    refuse(kRefuseWrite, repo, boolean(insert), to_str(no.why), Ref::borrow(row), index);
 }
 
 class WriteOp : public Op {
@@ -743,6 +888,7 @@ struct Upsert {
     bool by_id;
     std::int64_t id = 0;
     Query q;
+    Ref anchor;  // 用户给的原样，报错用
     // 查完之后才有
     Ref row;
     bool insert = false;
@@ -767,15 +913,19 @@ Ref enter_upsert(PyObject* object, const char* found) {
         u.row = schema.make_record(found);
         return u.row;
     }
-    Ref comp_cls = attr(repo_of(u.repo.get())->ref, s_comp_cls);
+    const RepoObject* repo = repo_of(u.repo.get());
+    Ref comp_cls = attr(repo->ref, s_comp_cls);
     if (u.by_id) {
-        Ref id = Ref::checked(PyLong_FromLongLong(u.id));
-        u.row = Ref::checked(PyObject_CallMethodOneArg(comp_cls.get(), s_new_row, id.get()));
+        // 新行直接用锚定的值做 id，不发雪花号，也就不依赖 SnowflakeID 初始化
+        u.row = call_method(comp_cls.get(), s_new_row, integer(u.id));
         return u.row;
     }
-    u.row = Ref::checked(PyObject_CallMethodNoArgs(comp_cls.get(), s_new_row));
-    char* data = const_cast<char*>(schema.record_data(u.row.get()));
     const Index& ix = schema.indexes[z(u.q.index)];
+    // 不能新建的：这个 Session 不发雪花号；或者锚定的值放不进列里，存进去就不是它了，之后拿它永远查不到这一行，下次又读空、
+    // 去插入，撞上这一行
+    if (!u.q.point || attr(repo->session, s_explicit_ids_only).get() != Py_False) refuse(kRefuseUpsert, u.repo.get(), ix.name, u.anchor);
+    u.row = call_method(comp_cls.get(), s_new_row);
+    char* data = const_cast<char*>(schema.record_data(u.row.get()));
     const auto fill = [&](int field) {
         const Field& f = schema.fields[z(field)];
         std::memcpy(data + f.offset, u.q.probe.data() + f.offset, f.size);
@@ -785,7 +935,8 @@ Ref enter_upsert(PyObject* object, const char* found) {
     return u.row;
 }
 
-// 见 UpsertContext.__aexit__
+// 写回去。锚定的值读空过、登记了读空记录：提交前被别的事务插入的话判 RaceCondition，重试后查得到，转为更新；别的 unique 列冲突
+// 仍是 UniqueViolation。没改过的行不更新，提交时按只读过校验版本
 class ExitOp : public Op {
 public:
     explicit ExitOp(PyObject* upsert) : upsert_(Ref::borrow(upsert)) {}
@@ -831,7 +982,7 @@ PyObject* upsert_exit(PyObject* self, Args args, Py_ssize_t nargs) noexcept {
     });
 }
 
-// 查完之前都是 None，同 UpsertContext
+// 查完之前都是 None
 PyObject* upsert_insert(PyObject* self, void*) {
     const Upsert& u = upsert_of(self);
     return Py_NewRef(!u.row ? Py_None : u.insert ? Py_True : Py_False);
@@ -856,6 +1007,7 @@ int upsert_traverse(PyObject* self, visitproc visit, void* arg) {
     const Upsert* u = reinterpret_cast<UpsertObject*>(self)->impl;
     if (!u) return 0;
     if (int r = visit_ref(u->repo, visit, arg)) return r;
+    if (int r = visit_ref(u->anchor, visit, arg)) return r;
     return visit_ref(u->row, visit, arg);
 }
 
@@ -927,7 +1079,7 @@ bool put_groups(const Schema& schema, const Kwargs& kw, bool has_field, Query& q
     });
 }
 
-// get / upsert 的 字段=值：是哪个索引。对不上，或者对上了几个，都是 -1。见 SessionRepository._point_kwargs
+// get / upsert 的 字段=值：是哪个索引。给出的字段要正好是它的本字段和全部分组列，对不上，或者对上了几个，都是 -1
 int point_index(const Schema& schema, const Kwargs& kw, bool unique_only) {
     int found = -1;
     for (int i = 0; i < kw.n; i++) {
@@ -970,7 +1122,7 @@ bool parse_point(RepoObject* repo, const Kwargs& kw, PyObject* name, PyObject* v
 
 bool parse_range(RepoObject* repo, Args args, Py_ssize_t nargs, PyObject* kwnames, bool counting, RangeArgs& out) {
     const Schema& schema = schema_of_repo(repo);
-    // 位置参数：index_name, _left, _right[, limit, desc, phantom_check]
+    // 位置参数：index_name, _left, _right[, limit, desc, phantom_check]。只给一个索引名的由 Python 报错
     if (nargs == 1 || nargs > (counting ? 3 : 6)) return false;
     PyObject* const name = nargs ? args[0] : nullptr;
     PyObject* const limit_by_position = nargs > 3 ? args[3] : nullptr;
@@ -1014,6 +1166,35 @@ bool parse_range(RepoObject* repo, Args args, Py_ssize_t nargs, PyObject* kwname
     return put_groups(schema, kw, !name, out.q) && set_range(schema, left, right, out.q);
 }
 
+// 只有一个参数的方法，可以按名字给
+PyObject* only_argument(const char* method, PyObject* name, Args args, Py_ssize_t nargs, PyObject* kwnames) {
+    const Py_ssize_t named = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    if (nargs + named != 1) raise(PyExc_TypeError, "%s() takes exactly one argument (%zd given)", method, nargs + named);
+    if (named && !same_name(PyTuple_GET_ITEM(kwnames, 0), name)) {
+        raise(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", method, PyTuple_GET_ITEM(kwnames, 0));
+    }
+    return args[0];
+}
+
+// *_at_ 的前四个参数：索引名、lo、hi、填好分组值和点查的值的一行，见 set_keys
+Query query_of(const Schema& schema, Args args) {
+    const int index = PyUnicode_Check(args[0]) ? schema.find_index(args[0]) : -1;
+    if (index < 0 || !PyBytes_Check(args[1]) || !PyBytes_Check(args[2])) raise(PyExc_TypeError, "expected (index_name, lo, hi, row)");
+    Query q;
+    set_keys(schema, index, bytes_view(args[1]), bytes_view(args[2]), schema.record_data(args[3]), q);
+    return q;
+}
+
+void expect_arguments(const char* method, Py_ssize_t expected, Py_ssize_t nargs) {
+    if (nargs != expected) raise(PyExc_TypeError, "%s() takes %zd arguments, got %zd", method, expected, nargs);
+}
+
+bool flag(PyObject* o) {
+    const int yes = PyObject_IsTrue(o);
+    check(yes);
+    return yes == 1;
+}
+
 // ============ core.Repo 的方法 ============
 
 PyObject* repo_get(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
@@ -1030,7 +1211,7 @@ PyObject* repo_get(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwname
             return parse_point(repo, kw, nargs ? args[0] : nullptr, nargs ? args[1] : nullptr, false, point);
         };
         Point point;
-        if (!parse(point)) return call_python(kGet, self, args, nargs, kwnames);
+        if (!parse(point)) return call_python(kGetSlow, self, args, nargs, kwnames);
         if (point.by_id) return make_awaitable(std::make_unique<GetByIdOp>(repo, point.id), q_get);
         return make_awaitable(std::make_unique<GetByIndexOp>(repo, std::move(point.q)), q_get);
     });
@@ -1038,8 +1219,9 @@ PyObject* repo_get(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwname
 
 PyObject* repo_get_by_id(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
     return guarded([&] {
+        PyObject* const row_id = only_argument("get_by_id", s_row_id, args, nargs, kwnames);
         std::int64_t id;
-        if (nargs != 1 || kwnames || !plain_int(args[0], id)) return call_python(kGetById, self, args, nargs, kwnames);
+        if (!plain_int(row_id, id)) return call_python(kGetByIdSlow, self, args, 1);
         return make_awaitable(std::make_unique<GetByIdOp>(repo_of(self), id), q_get_by_id);
     });
 }
@@ -1047,7 +1229,7 @@ PyObject* repo_get_by_id(PyObject* self, Args args, Py_ssize_t nargs, PyObject* 
 PyObject* repo_range(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
     return guarded([&] {
         RangeArgs range;
-        if (!parse_range(repo_of(self), args, nargs, kwnames, false, range)) return call_python(kRange, self, args, nargs, kwnames);
+        if (!parse_range(repo_of(self), args, nargs, kwnames, false, range)) return call_python(kRangeSlow, self, args, nargs, kwnames);
         return make_awaitable(std::make_unique<RangeOp>(repo_of(self), std::move(range)), q_range);
     });
 }
@@ -1055,61 +1237,101 @@ PyObject* repo_range(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwna
 PyObject* repo_count(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
     return guarded([&] {
         RangeArgs range;
-        if (!parse_range(repo_of(self), args, nargs, kwnames, true, range)) return call_python(kCount, self, args, nargs, kwnames);
+        if (!parse_range(repo_of(self), args, nargs, kwnames, true, range)) return call_python(kCountSlow, self, args, nargs, kwnames);
         return make_awaitable(std::make_unique<CountOp>(repo_of(self), std::move(range)), q_count);
     });
 }
 
 PyObject* repo_insert(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
     return guarded([&] {
-        if (nargs != 1 || kwnames) return call_python(kInsert, self, args, nargs, kwnames);
-        return make_awaitable(std::make_unique<WriteOp>(self, args[0], true), q_insert);
+        return make_awaitable(std::make_unique<WriteOp>(self, only_argument("insert", s_row, args, nargs, kwnames), true), q_insert);
     });
 }
 
 PyObject* repo_update(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
     return guarded([&] {
-        if (nargs != 1 || kwnames) return call_python(kUpdate, self, args, nargs, kwnames);
-        return make_awaitable(std::make_unique<WriteOp>(self, args[0], false), q_update);
+        return make_awaitable(std::make_unique<WriteOp>(self, only_argument("update", s_row, args, nargs, kwnames), false), q_update);
     });
+}
+
+Ref new_upsert(PyObject* repo, Point point, PyObject* anchor) {
+    auto impl = std::make_unique<Upsert>(Upsert{Ref::borrow(repo), point.by_id, point.id, std::move(point.q), Ref::borrow(anchor), Ref(), false, {}});
+    UpsertObject* o = PyObject_GC_New(UpsertObject, upsert_type);
+    if (!o) throw PyError{};
+    o->impl = impl.release();
+    PyObject_GC_Track(o);
+    return Ref::steal(reinterpret_cast<PyObject*>(o));
 }
 
 PyObject* repo_upsert(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
     return guarded([&]() -> Ref {
-        RepoObject* repo = repo_of(self);
-        const auto parse = [&](Point& point) {
-            if (nargs != 0 || !kwnames) return false;
-            Kwargs kw;
-            for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(kwnames); i++) {
-                if (!kw.add(PyTuple_GET_ITEM(kwnames, i), args[i])) return false;
-            }
-            if (!parse_point(repo, kw, nullptr, nullptr, true, point)) return false;
-            // 不发雪花号的 Session 只能锚定主键新建，别的到时候可能要报错
-            return point.by_id || attr(repo->session, s_explicit_ids_only).get() == Py_False;
-        };
+        if (nargs != 0) raise(PyExc_TypeError, "upsert() takes keyword arguments only");
+        const Py_ssize_t named = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+        Kwargs kw;
+        bool taken = named > 0;
+        for (Py_ssize_t i = 0; i < named; i++) taken = taken && kw.add(PyTuple_GET_ITEM(kwnames, i), args[i]);
         Point point;
-        if (!parse(point)) return call_python(kUpsert, self, args, nargs, kwnames);
-        auto impl = std::make_unique<Upsert>(Upsert{Ref::borrow(self), point.by_id, point.id, std::move(point.q), Ref(), false, {}});
-        UpsertObject* o = PyObject_GC_New(UpsertObject, upsert_type);
-        if (!o) throw PyError{};
-        o->impl = impl.release();
-        PyObject_GC_Track(o);
-        return Ref::steal(reinterpret_cast<PyObject*>(o));
+        if (!taken || !parse_point(repo_of(self), kw, nullptr, nullptr, true, point)) return call_python(kUpsertSlow, self, args, 0, kwnames);
+        const Schema& schema = schema_of_repo(repo_of(self));
+        const int index = point.by_id ? repo_of(self)->id_index : point.q.index;
+        PyObject* const anchor = kw.find(schema.indexes[z(index)].name.get());
+        return new_upsert(self, std::move(point), anchor);
     });
 }
 
 PyObject* repo_delete(PyObject* self, Args args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
     return guarded([&] {
+        PyObject* const row_id = only_argument("delete", s_row_id, args, nargs, kwnames);
+        Table& t = *open_txn(repo_of(self)).table;
         std::int64_t id;
-        if (nargs == 1 && !kwnames && plain_int(args[0], id)) {
-            Table& t = *open_txn(repo_of(self)).table;
-            const int e = t.find(id);
-            if (e >= 0 && t.entry(e).state != RowState::Delete) {
-                t.mark_deleted(e);
-                return Ref::borrow(Py_None);
-            }
-        }
-        return call_python(kDelete, self, args, nargs, kwnames);
+        const int e = to_row_id(row_id, id) ? t.find(id) : -1;
+        if (e < 0 || t.entry(e).state == RowState::Delete) raise(PyExc_LookupError, "Row not existing: not in cache or already deleted.");
+        t.mark_deleted(e);
+        return Ref::borrow(Py_None);
+    });
+}
+
+// ---- repo.py 换算好条件之后调的 ----
+
+// get_at_(索引名, lo, hi, 行)
+PyObject* repo_get_at(PyObject* self, Args args, Py_ssize_t nargs) noexcept {
+    return guarded([&] {
+        expect_arguments("get_at_", 4, nargs);
+        RepoObject* repo = repo_of(self);
+        return make_awaitable(std::make_unique<GetByIndexOp>(repo, query_of(schema_of_repo(repo), args)), q_get);
+    });
+}
+
+// range_at_(索引名, lo, hi, 行, limit, desc, phantom_check)
+PyObject* repo_range_at(PyObject* self, Args args, Py_ssize_t nargs) noexcept {
+    return guarded([&] {
+        expect_arguments("range_at_", 7, nargs);
+        RepoObject* repo = repo_of(self);
+        RangeArgs range{query_of(schema_of_repo(repo), args), 0, flag(args[5]), flag(args[6])};
+        if (!plain_int(args[4], range.limit) || range.limit == 0) raise(PyExc_ValueError, "the limit must be a non-zero int64");
+        return make_awaitable(std::make_unique<RangeOp>(repo, std::move(range)), q_range);
+    });
+}
+
+// count_at_(索引名, lo, hi, 行, phantom_check)
+PyObject* repo_count_at(PyObject* self, Args args, Py_ssize_t nargs) noexcept {
+    return guarded([&] {
+        expect_arguments("count_at_", 5, nargs);
+        RepoObject* repo = repo_of(self);
+        RangeArgs range;
+        range.q = query_of(schema_of_repo(repo), args);
+        range.phantom_check = flag(args[4]);
+        return make_awaitable(std::make_unique<CountOp>(repo, std::move(range)), q_count);
+    });
+}
+
+// upsert_at_(索引名, lo, hi, 行, 用户给的锚定值)
+PyObject* repo_upsert_at(PyObject* self, Args args, Py_ssize_t nargs) noexcept {
+    return guarded([&] {
+        expect_arguments("upsert_at_", 5, nargs);
+        Point point;
+        point.q = query_of(schema_of_repo(repo_of(self)), args);
+        return new_upsert(self, std::move(point), args[4]);
     });
 }
 
@@ -1158,6 +1380,10 @@ PyMethodDef repo_methods[] = {
     {"update", as_function(repo_update), METH_FASTCALL | METH_KEYWORDS, nullptr},
     {"upsert", as_function(repo_upsert), METH_FASTCALL | METH_KEYWORDS, nullptr},
     {"delete", as_function(repo_delete), METH_FASTCALL | METH_KEYWORDS, nullptr},
+    {"get_at_", as_function(repo_get_at), METH_FASTCALL, nullptr},
+    {"range_at_", as_function(repo_range_at), METH_FASTCALL, nullptr},
+    {"count_at_", as_function(repo_count_at), METH_FASTCALL, nullptr},
+    {"upsert_at_", as_function(repo_upsert_at), METH_FASTCALL, nullptr},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -1212,6 +1438,11 @@ void init_repo(PyObject* module) {
     s_explicit_ids_only = intern("explicit_ids_only");
     s_master_or_servant = intern("master_or_servant");
     s_read_pool = intern("read_pool_");
+    s_zrange_bylex = intern("zrange_bylex_");
+    s_hgetall_many = intern("hgetall_many_");
+    s_zlexcount = intern("zlexcount_");
+    s_row = intern("row");
+    s_row_id = intern("row_id");
     s_comp_cls = intern("comp_cls");
     s_new_row = intern("new_row");
     s_limit = intern("limit");
@@ -1225,12 +1456,13 @@ void init_repo(PyObject* module) {
     q_count = intern("SessionRepository.count");
     q_insert = intern("SessionRepository.insert");
     q_update = intern("SessionRepository.update");
-    q_enter = intern("UpsertContext.__aenter__");
-    q_exit = intern("UpsertContext.__aexit__");
+    q_enter = intern("Upsert.__aenter__");
+    q_exit = intern("Upsert.__aexit__");
 
     Ref repo = Ref::checked(PyType_FromModuleAndSpec(module, &repo_spec, nullptr));
     check(PyModule_AddObjectRef(module, "Repo", repo.get()));
     upsert_type = reinterpret_cast<PyTypeObject*>(Ref::checked(PyType_FromModuleAndSpec(module, &upsert_spec, nullptr)).release());
+    check(PyModule_AddObjectRef(module, "Upsert", reinterpret_cast<PyObject*>(upsert_type)));
 }
 
 }  // namespace hetu

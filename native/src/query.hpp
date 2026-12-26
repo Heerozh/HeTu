@@ -1,7 +1,8 @@
 // 查询条件（get / range / count / upsert 的参数）→ 索引上的区间。
 //
-// 只收常见的写法：值的类型和列对得上、不用转换、放得下。别的一律「拒收」（返回 false，不设异常、没有副作用），由调用方把
-// 整个调用交给 SessionRepository 的原方法：少见写法的结果、报错自然和 Python 版一样，这里不用再写一遍。
+// 只收常见的写法：值的类型和列对得上、不用转换、放得下。别的一律「拒收」（返回 false，不设异常、没有副作用），由 repo.py 借
+// range_normalize_ 等函数核对、报错，或者换算成区间，再用 set_keys 填进来。那几个函数订阅、非事务的读也在用，两边的规则由
+// tests/test_native_query.py 比对。
 #pragma once
 
 #include "schema.hpp"
@@ -28,5 +29,9 @@ bool put_group_value(const Schema& schema, int field, PyObject* value, Query& q)
 bool set_point(const Schema& schema, PyObject* value, Query& q);
 // 区间：字符串开头的 ( / [ 是开、闭区间标记，规则同 range_normalize_。right 为 nullptr 或 None 时等于 left
 bool set_range(const Schema& schema, PyObject* left, PyObject* right, Query& q);
+
+// 换算好的：lo、hi 是排序键的闭区间，row 里填好了分组值，点查的话还有要查的值。区间正好是 row 自己的那个值，才算点查：
+// 要查的值放不进列里的（被截断了），按区间读，读到的是空的
+void set_keys(const Schema& schema, int index, std::string_view lo, std::string_view hi, const char* row, Query& q);
 
 }  // namespace hetu

@@ -887,12 +887,28 @@ void NetOp::use(Pool& pool) { pool_ = Ref::borrow(pool.object()); }
 
 bool NetOp::start() {
     if (!prepare()) return true;
+    if (!pool_) return ask_on();
     pool().submit(*this);
     return false;
 }
 
+// 由 Python 代读：问完一个再问一个。返回 true：做完了
+bool NetOp::ask_on() {
+    do {
+        if (Ref next = ask()) {
+            await_on(std::move(next));
+            return false;
+        }
+    } while (more());
+    return true;
+}
+
+Ref NetOp::ask() { raise(PyExc_SystemError, "no connection pool for this operation"); }
+
 bool NetOp::resume() {
-    if (error_ || !more()) return true;
+    if (error_) return true;
+    if (!pool_) return ask_on();
+    if (!more()) return true;
     pool().submit(*this);
     return false;
 }

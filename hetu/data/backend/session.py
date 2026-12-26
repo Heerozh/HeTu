@@ -14,16 +14,16 @@ from typing import TYPE_CHECKING
 from ...i18n import _
 from ...native import core
 from .base import RaceCondition
-from .idmap import IdentityMap
+from .repo import SessionRepository
 
 if TYPE_CHECKING:
     from hetu.data.component import BaseComponent
 
-    from . import Backend, BackendClient, SessionRepository
+    from . import Backend, BackendClient
 
 
 type CommitFn = Callable[
-    [IdentityMap], Awaitable[dict[type[BaseComponent], dict[int, int]]]
+    [core.SessionCore], Awaitable[dict[type[BaseComponent], dict[int, int]]]
 ]
 type CommitObserver = Callable[
     [Session, CommitFn], Awaitable[dict[type[BaseComponent], dict[int, int]]]
@@ -44,11 +44,6 @@ commit_observer: ContextVar[CommitObserver | None] = ContextVar(
 
 Commit hook used by the CLI (dry-run / write protection / write-set capture / audit).
 """
-
-
-def new_idmap_() -> IdentityMap:
-    """内部方法：新事务的缓存。有 C++ 内核时是 `core.SessionCore`，方法和 `IdentityMap` 完全一样"""
-    return IdentityMap() if core is None else core.SessionCore()
 
 
 class Session(AbstractAsyncContextManager):
@@ -79,7 +74,7 @@ class Session(AbstractAsyncContextManager):
         self.cluster_id = cluster_id
         self._backend = backend
         self._master = backend.master
-        self._idmap = new_idmap_()
+        self._idmap = core.SessionCore()
         self._entered = False
         self.only_master = False
         self.explicit_ids_only = False
@@ -95,11 +90,11 @@ class Session(AbstractAsyncContextManager):
 
     def clean(self):
         """清除Session缓存的数据状态"""
-        self._idmap = new_idmap_()
+        self._idmap = core.SessionCore()
         self._entered = False
 
     def using(self, comp_cls: type[BaseComponent]) -> SessionRepository:
-        return self._backend.repository_cls_()(self, comp_cls)
+        return SessionRepository(self, comp_cls)
 
     @property
     def master(self) -> BackendClient:
@@ -115,7 +110,8 @@ class Session(AbstractAsyncContextManager):
             return self._backend.master_or_servant
 
     @property
-    def idmap(self) -> IdentityMap:
+    def idmap(self) -> core.SessionCore:
+        """事务缓存：读过、写过的行，提交时按它组装检查和写入"""
         assert self._entered, "Session must be used in `async with` block"
         return self._idmap
 

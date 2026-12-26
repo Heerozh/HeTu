@@ -21,7 +21,6 @@ from ..common import Singleton, csharp_keyword
 from ..common.permission import Permission
 from ..common.snowflake_id import SnowflakeID
 from ..i18n import _
-from ..native import core
 from .rows import RowArray, row_dtype, schema_of
 
 logger = logging.getLogger("HeTu.root")
@@ -484,7 +483,7 @@ class BaseComponent:
         """从c-struct like的行数据转换为typed dict"""
         # 也会直接在 BaseComponent 上调（不管是哪个组件的行），它没有 dtypes
         dtypes = getattr(cls, "dtypes", None)
-        if core is not None and data.dtype == dtypes and not data.dtype.hasobject:
+        if data.dtype == dtypes and not data.dtype.hasobject:
             return schema_of(cls).to_dict(data)
         assert data.dtype.names
         return dict(zip(data.dtype.names, data.item()))

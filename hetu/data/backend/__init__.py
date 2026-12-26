@@ -45,8 +45,6 @@ import random
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from ...native import core
-
 if TYPE_CHECKING:
     from ..component import BaseComponent
     from ..sub import SubscriptionHub
@@ -56,10 +54,6 @@ class Backend:
     """
     管理master, servants连接。
     """
-
-    # repository_cls_ 的结论，和下结论时的事件循环
-    _repository_cls: type[SessionRepository] = SessionRepository
-    _repository_loop: asyncio.AbstractEventLoop | None = None
 
     def __init__(self, config: dict):
         """
@@ -174,26 +168,6 @@ class Backend:
         """
         first, *rest = self._servants
         return first.get_mq_client(*rest)
-
-    def repository_cls_(self) -> type[SessionRepository]:
-        """
-        内部方法：`Session.using` 用哪个类。每个节点都用得了 C++ 内核的连接池时是 `NativeRepository`，
-        否则是 `SessionRepository`。用不用得了和事件循环有关，换了循环要重新看
-        """
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return SessionRepository
-        if loop is not self._repository_loop:
-            self._repository_cls = SessionRepository
-            if core is not None and all(
-                client.native_pool_() is not None for client in self._all_clients
-            ):
-                from .native_repo import NativeRepository
-
-                self._repository_cls = NativeRepository
-            self._repository_loop = loop
-        return self._repository_cls
 
     def session(self, instance: str, cluster_id: int) -> Session:
         """

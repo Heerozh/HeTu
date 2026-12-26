@@ -27,7 +27,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from ....common.stats import STATS
 from ....i18n import _
-from ....native import core, why_not
+from ....native import core
 
 if TYPE_CHECKING:
     from redis.asyncio import Redis
@@ -60,8 +60,6 @@ def why_unsupported(urls: list[str], raw_clustering: bool) -> str:
     """
     连着这些地址的客户端，在当前事件循环上用不了内核的连接池的原因。空串是能用。
     """
-    if core is None:
-        return why_not
     if raw_clustering:
         return "raw_clustering"
     loop = asyncio.get_running_loop()
@@ -91,7 +89,6 @@ def _has_add_reader(loop: asyncio.AbstractEventLoop) -> bool:
 
 def open_pool(aio: Redis) -> Any:
     """按这个 redis-py 客户端的参数建 `core.Pool`，绑在当前事件循环上。连接用到时才建"""
-    assert core is not None
     pool = cast("HeTuConnectionPool", aio.connection_pool)
     # 借一条没连上的连接取参数：没写的选项，它按当前版本的 redis-py 补上了默认值
     params = cast(Connection, pool.make_connection())

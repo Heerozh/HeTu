@@ -13,7 +13,6 @@ SQLite 用 sqlite3 与它的 Python 版（`sqlite/commit.py`）。
 
 import itertools
 import math
-import random
 from collections.abc import Awaitable, Iterable, Mapping, Sequence
 from typing import (
     TYPE_CHECKING,
@@ -26,17 +25,15 @@ from typing import (
 )
 
 # from msgspec import msgpack  # 不支持关闭bin type，lua 的msgpack库7年没更新了
-import msgpack
 import numpy as np
 
 from ...i18n import _
 from ...native import core
 from ..rows import RowArray, schema_of
 from .base import (
-    COMMIT_SEQ_LIMIT,
     BackendClient,
+    COMMIT_SEQ_LIMIT,
     CommitSeqDiverged,
-    InconsistentRangeRead,
     RaceCondition,
     RowFormat,
     SeqReadResult,
@@ -56,26 +53,13 @@ from .base import (
     peel_bound_,
     resolve_group_,
     row_group_prefix_,
-    row_id_token_,
     sortable_token,
     to_sortable_bytes,
 )
-from .idmap import RangeObservation
 
 if TYPE_CHECKING:
     from ..component import BaseComponent
-    from .idmap import IdentityMap
     from .table import TableReference
-
-msg_packer = msgpack.Packer(use_bin_type=False)
-
-# 行的 _version 是 int32：改到上限后回绕到 1。版本校验只比相等，回绕不影响；改成 int64 的话
-# 每张表的结构都变了，所有表都得迁移
-MAX_VERSION = 2**31 - 1
-# 新插入的行版本号从 [1, 2^24] 里随机取，不从 1 开始：同一个 id 删掉又插回来时（显式 id、
-# upsert(id=)、按 key 的未来调用），读到旧行的事务提交时 VER 才不会把新行当成旧行（ABA）。
-# 范围不取大，给 int32 留足改动次数的余量
-FIRST_VERSION_SPAN = 1 << 24
 
 
 class CommitSeqScan:
@@ -432,7 +416,7 @@ class RedisModelClient(BackendClient):
         把 HGETALL 读回的多行一次解码成 recarray，顺序与传入一致。`row_decode_` 的 STRUCT
         格式就是它的单行特例，解码规则只写在这里。
         """
-        if core is not None and not comp_cls.dtypes.hasobject:  # 见 rows.row_dtype
+        if not comp_cls.dtypes.hasobject:  # 见 rows.row_dtype
             return schema_of(comp_cls).decode_rows(rows)
         # bytes 字段用原始字节：utf-8 解码会丢掉不合法的字节，非 ASCII 的 str 也存不进
         # S 类型。其余字段按 utf-8 容错解码成 str，交给 numpy 按 dtype 转换
@@ -565,35 +549,6 @@ class RedisModelClient(BackendClient):
         )
         empty = (b_left <= b_right) if desc else (b_right <= b_left)
         return cls.index_zset_key_(idx_key, prefix), b_left, b_right, empty
-
-    @staticmethod
-    def range_observation_(
-        index_name: str,
-        key: str,
-        members: list[bytes],
-        b_left: bytes,
-        b_right: bytes,
-        limit: int,
-        desc: bool,
-    ) -> tuple[list[int], RangeObservation]:
-        """
-        `range_read_` 的后半段：由 ZRANGE 读回的原样 member 与规范化后的两端，得到行 id 与这次读取的
-        观察（commit 时变成对 key 的 CNT 检查，见 `_range_checks`）。key 是读的那个 zset。
-        """
-        row_ids = [member_row_id_(vk) for vk in members]
-        # 观察区间给 ZLEXCOUNT 用，要按 min, max 排；desc 时 b_left 是上界
-        lo, hi = (b_right, b_left) if desc else (b_left, b_right)
-        # 两端都是 "[" 开头的闭区间，去掉 "[" 就是 member（排序键）的闭区间
-        query = (lo[1:], hi[1:])
-        if 0 < limit == len(members):
-            # 截断读只看到了前 limit 行，观察区间收到最后一个返回的 member 为止
-            if desc:
-                lo = b"[" + members[-1]
-            else:
-                hi = b"[" + members[-1]
-        return row_ids, RangeObservation(
-            index_name, row_ids, (lo, hi), members, query, key=key
-        )
 
     # ============ 读：两个后端共用，I/O 由子类的两个原语完成 ============
 
@@ -834,13 +789,14 @@ class RedisModelClient(BackendClient):
         if row_format == RowFormat.ID_LIST:
             return row_ids
 
-        comp_cls = table_ref.comp_cls
-        raw_rows = [row for row in await self.hgetall_many_(table_ref, row_ids) if row]
         if row_format == RowFormat.STRUCT:
-            return self.rows_decode_(comp_cls, raw_rows)
+            rows, _missing = await self.get_many_array_(table_ref, row_ids)
+            return rows
+        comp_cls = table_ref.comp_cls
         return [
             cast(dict[str, Any], self.row_decode_(comp_cls, row, row_format))
-            for row in raw_rows
+            for row in await self.hgetall_many_(table_ref, row_ids)
+            if row
         ]
 
     @override
@@ -1046,62 +1002,6 @@ class RedisModelClient(BackendClient):
         )
 
     @override
-    async def range_read_(
-        self,
-        table_ref: TableReference,
-        index_name: str,
-        left: int | float | str | bytes | bool,
-        right: int | float | str | bytes | bool | None,
-        limit: int,
-        desc: bool,
-        *,
-        group: Mapping[str, Any] | None = None,
-    ) -> tuple[list[int], RangeObservation]:
-        """见基类"""
-        members, key, b_left, b_right = await self._zrange_members(
-            table_ref, index_name, left, right, limit, desc, group
-        )
-        return self.range_observation_(
-            index_name, key, members, b_left, b_right, limit, desc
-        )
-
-    @override
-    async def range_count_(
-        self,
-        table_ref: TableReference,
-        index_name: str,
-        left: int | float | str | bytes | bool,
-        right: int | float | str | bytes | bool | None,
-        *,
-        group: Mapping[str, Any] | None = None,
-    ) -> tuple[int, RangeObservation]:
-        """见基类。ZLEXCOUNT 查的 zset 与两端同 range：复合索引是 group 那一组的 key"""
-        key, lo, hi, empty = self.zrange_args_(
-            table_ref, index_name, left, right, False, group
-        )
-        # 两端交叉或相等就是空区间（传反的已在 range_normalize_ 里报错），不用去查
-        count = 0 if empty else await self.zlexcount_(key, lo, hi)
-        # 两端都是 "[" 开头的闭区间：原样是 CNT 的两端，去掉 "[" 是排序键的闭区间
-        obs = RangeObservation(
-            index_name, [], (lo, hi), [], (lo[1:], hi[1:]), key=key, count=count
-        )
-        return count, obs
-
-    @override
-    def index_sort_keys_(
-        self, table_ref: TableReference, index_name: str, rows: np.ndarray
-    ) -> list[bytes]:
-        """
-        见基类。排序键就是索引 member：值段（复合索引是组前缀加本字段的编码）+ 0x00 + id 段
-        （见 `ROW_ID_TOKEN_LEN`），与 commit 写索引时一致
-        """
-        values = index_value_bytes_list_(table_ref.comp_cls, index_name, rows)
-        return [
-            index_member_(value, row_id)
-            for value, row_id in zip(values, rows["id"].tolist())
-        ]
-
-    @override
     def index_query_keys_(
         self,
         table_ref: TableReference,
@@ -1121,505 +1021,7 @@ class RedisModelClient(BackendClient):
         )
         return lo[1:], hi[1:]
 
-    @override
-    def shrink_observation_(
-        self, obs: RangeObservation, last_key: bytes, desc: bool
-    ) -> None:
-        """见基类。观察区间是 ZLEXCOUNT 的两端，截断的一端（升序是上界、降序是下界）收到 last_key"""
-        lo, hi = obs.bounds
-        end = b"[" + last_key
-        members = obs.members
-        if desc:
-            if end <= lo:
-                return
-            obs.bounds = (end, hi)
-            keep = sum(1 for member in members if member >= last_key)
-        else:
-            if end >= hi:
-                return
-            obs.bounds = (lo, end)
-            keep = sum(1 for member in members if member <= last_key)
-        del obs.ids[keep:]
-        del members[keep:]
-
     # ============ 提交 ============
-
-    def _range_checks(self, idmap: IdentityMap) -> list[list[str | bytes | int]]:
-        """
-        把本事务的 range 观察变成 commit 的 CNT 检查（ZLEXCOUNT 观察区间 == 读到的行数）。
-
-        行数不变 + 读到的行 VER 不变，就说明区间里还是这些行；前提是读到的每一行，本事务
-        手里的数据（VER 钉住的那个版本）与读取时索引里的 member 一致。ZRANGE 与随后取行
-        不是原子的、还可能打到不同节点，中间有行被改走又有行插进来时行数可能不变，所以
-        这里先在 worker 上核对，对不上直接判竞态，不去 master。本事务新 insert 的行不核对，
-        主键冲突交给 NX 判定（否则盲插已存在的 id 会从 UniqueViolation 变成无限重试）。
-        unique 列点查已由 VER / UNIQ 保证不变的，不发 CNT（见 range_observations_to_check）；
-        同一查询读了几次的，被另一条包含的也不发（见 _drop_covered）。
-
-        count 读的观察只有 CNT：期望值是它数到的数（`RangeObservation.count`），没有读到的行
-        要核对，只校验数目。
-        """
-        if located := idmap.inconsistent_range():
-            raise InconsistentRangeRead(*located)
-        for ref, observations in idmap.range_observations().items():
-            comp_cls = ref.comp_cls
-            # 同一个 member 在几次读里都读到时只核对一次（比如"取一行、删一行"的循环，每次
-            # 读都带着之前删掉的整段前缀）
-            checked: set[tuple[str, bytes]] = set()
-            for obs in observations:
-                for row_id, member in zip(obs.ids, obs.members):
-                    if (obs.index_name, member) in checked:
-                        continue
-                    checked.add((obs.index_name, member))
-                    row = idmap.db_row(ref, row_id)
-                    if row is None:
-                        continue
-                    # 按整个值段比：复合索引只比本字段的话，读取期间被挪到别的组（本字段没变）
-                    # 的行会被放过
-                    value = index_value_bytes_(comp_cls, obs.index_name, row)
-                    if value != member_value_(member):
-                        raise InconsistentRangeRead(
-                            comp_cls.name_, obs.index_name, row_id
-                        )
-        checks: list[list[str | bytes | int]] = []
-        # 内容相同的 CNT 只发一条：同一个区间的 count 观察和 range 观察（去重键不同，比如同一个
-        # 点先后被 count、range 读空，get 又补登记了读空记录里的那条）查的是同一件事
-        sent: set[tuple[str, bytes, bytes, int]] = set()
-        for ref, observations in idmap.range_observations_to_check().items():
-            for obs in self._drop_covered(observations):
-                lo, hi = obs.bounds
-                assert obs.key, "range 观察缺 key（应由 range_observation_ 生成）"
-                if (signature := (obs.key, lo, hi, obs.expected_rows)) in sent:
-                    continue
-                sent.add(signature)
-                label = f"{ref.comp_cls.name_}.{obs.index_name}"
-                if obs.absent:
-                    # get 靠读空记录返回的 None 被推翻了：和区间读的冲突分开，看日志的人不会
-                    # 据此去关 range 的 phantom_check（见 SystemCaller 的重试日志）
-                    label += " observed absent"
-                # 读的那个 zset：复合索引是这一组的 key
-                checks.append(["CNT", obs.key, lo, hi, obs.expected_rows, label])
-        return checks
-
-    @staticmethod
-    def _covers(outer: RangeObservation, inner: RangeObservation) -> bool:
-        """
-        outer 的区间包含 inner 的，且 outer 在 inner 区间里读到的 member 就是 inner 读到的：
-        outer 的 CNT 加上读到的行的 VER 保证 outer 区间里还是那些行，inner 区间也就没变
-        """
-        (outer_lo, outer_hi), (inner_lo, inner_hi) = outer.bounds, inner.bounds
-        if not (outer_lo <= inner_lo and inner_hi <= outer_hi):
-            return False
-        # 两端都是 "[" 开头的闭区间
-        lo, hi = inner_lo[1:], inner_hi[1:]
-        inside = {member for member in outer.members if lo <= member <= hi}
-        return inside == set(inner.members)
-
-    @classmethod
-    def _drop_covered(
-        cls, observations: list[RangeObservation]
-    ) -> list[RangeObservation]:
-        """
-        同一查询读了几次（比如本事务写入前后各读一次，截断读收到的位置不同）：被另一条包含的
-        观察不用单独发 CNT。只在同一索引、同一查询的观察之间比，几次读之间库里的行变了的
-        （有并发写入）对不上，都留着。
-
-        count 读的观察不参与比较，各发一条：包含判断按 members 比，count 的观察没有
-        members。拿它当被包含的一方，range 读空、count 数到 n > 0（两次读之间有并发写入）时
-        会把它丢掉，提交前数目又变回去就漏判了；它也不能当包含的一方，它只保证数目、不保证
-        是哪些行。
-        """
-        if len(observations) < 2:
-            return observations
-        groups: dict[tuple, list[RangeObservation]] = {}
-        counted: list[RangeObservation] = []
-        for obs in observations:
-            if obs.count is not None:
-                counted.append(obs)
-            else:
-                groups.setdefault((obs.index_name, obs.query), []).append(obs)
-        if len(groups) + len(counted) == len(observations):
-            return observations
-        kept_all: list[RangeObservation] = []
-        for group in groups.values():
-            kept: list[RangeObservation] = []
-            for obs in group:
-                if any(cls._covers(other, obs) for other in kept):
-                    continue
-                kept = [other for other in kept if not cls._covers(obs, other)]
-                kept.append(obs)
-            kept_all.extend(kept)
-        return kept_all + counted
-
-    def build_commit_payload_(
-        self, idmap: IdentityMap
-    ) -> tuple[list[str], list, list[tuple[type[BaseComponent], list[int]]]]:
-        """
-        把 IdentityMap 里的修改组装成提交脚本的输入：返回 (keys, payload, seq_rows)，payload 为
-        `[checks, pushes, deleted, table_pubs, value_chans, seq_allocs]`（格式见
-        `redis/commit_v2.lua`），没有号要发时不带最后的 `seq_allocs`。
-
-        提交序号列（commit_seq）的组件，insert 的 HSET 换成 HSETSEQ：号由提交脚本在检查都通过
-        之后发（`seq_allocs` 是这次每个计数器要发几个），写进这一行、拼出这一行在这个索引上的
-        member（见 `seq_counter_key_`、设计稿 docs/superpowers/specs/2026-11-09-commit-seq-design.md）。
-
-        seq_rows 和 seq_allocs 一一对应：(组件类, 这个计数器发号的行 id，按 HSETSEQ 的顺序)。
-        提交脚本按这个顺序发号，返回各计数器发完之后的值，`commit` 据此算出每一行拿到的号。
-
-        C++ 版是 native/src/commit.cpp，每条检查、写入的内容和先后都和这里一样。改一边要一起改
-        另一边，tests/test_native_session.py 会比对。
-        """
-
-        def _key_must_not_exist(_key: str, _race: bool, _label: str):
-            """
-            添加key must not exist的检查（insert 主键、按 id 读空过的行）；_race 表示本事务曾
-            get 观察其不存在
-            """
-            (race_checks if _race else strict_checks).append(
-                ["NX", _key, "RACE" if _race else "UNIQUE", _label]
-            )
-
-        def _version_must_match(_key: str, _old_version):
-            """添加version match的检查，恒为竞态类"""
-            race_checks.append(["VER", _key, _old_version])
-
-        def _unique_meet(_idx_key: str, _value: bytes, _race: bool, _label: str):
-            """
-            添加unique索引检查：_value 是索引值段（复合索引带组前缀），这个值上已有别的行即冲突。
-            _race 表示本事务曾观察该值不存在，冲突判竞态(RACE)，否则判确定性冲突(UNIQUE)
-            """
-            (race_checks if _race else strict_checks).append(
-                [
-                    "UNIQ",
-                    _idx_key,
-                    b"[" + _value + b"\x00",
-                    b"[" + _value + b"\x00\xff",
-                    "RACE" if _race else "UNIQUE",
-                    _label,
-                ]
-            )
-
-        def _index_label(_comp_cls, _index_name: str) -> str:
-            """冲突信息里的索引名，复合索引带上分组列。只在发 UNIQ 时才拼"""
-            _groups = _comp_cls.index_groups_[_index_name]
-            if not _groups:
-                return f"{_comp_cls.name_}.{_index_name}"
-            return f"{_comp_cls.name_}.{_index_name}({','.join(_groups)})"
-
-        def _enter_channel(_comp_cls, _index_name: str, _idx_key: str, _value: bytes):
-            """
-            单列 point_sub 索引登记"进入"的值频道（insert 的值、update 后的新值）。离开（delete、
-            改走）由订阅者订着的行频道发现，不用发。同一频道一个事务只发一条。复合索引不发：每组
-            一个 zset，按组订阅订这一组 key 的 keyspace 通知
-            """
-            if (
-                _index_name in _comp_cls.point_subs_
-                and not _comp_cls.index_groups_[_index_name]
-            ):
-                value_chans[self.value_channel_(_idx_key, _value)] = None
-
-        def _hset_args(_old_version, _update: dict[str, str | bytes]) -> list:
-            """hset 的字段参数：_version 加一（到上限回绕，见 MAX_VERSION）在前，接着是要写的字段"""
-            _ver = int(_old_version) + 1
-            if _ver > MAX_VERSION:
-                _ver = 1
-            _update.pop("_version", None)  # 无视用户传入的_version字段
-            return [
-                "_version",
-                str(_ver),
-                *itertools.chain.from_iterable(_update.items()),
-            ]
-
-        def _hset_key(_key, _old_version, _update: dict[str, str | bytes]):
-            """添加hset的push命令"""
-            pushes.append(["HSET", _key, *_hset_args(_old_version, _update)])
-
-        def _hsetseq_key(
-            _key: str,
-            _update: dict[str, str | bytes],
-            _seq_name: str,
-            _counter_key: str,
-            _zset_key: str,
-            _prefix: bytes,
-            _b_row_id: bytes,
-            _comp_cls: type[BaseComponent],
-            _row_id: int,
-        ):
-            """
-            添加 HSETSEQ：提交脚本按 seq_allocs 的第 _slot 项发号，写进这一行（号放在 HSET 的最后
-            一对，中间要是还留着 0 也会被它盖掉），再把 P + 号的编码 + 0x00 + id 段 ZADD 到组 key
-            """
-            # 下标按第一次出现的顺序从 1 起（Lua 数组从 1 开始），和 seq_allocs 的顺序一致
-            _alloc = seq_allocs.get(_counter_key)
-            if _alloc is None:
-                _alloc = seq_allocs[_counter_key] = (len(seq_allocs) + 1, _comp_cls, [])
-            _slot = _alloc[0]
-            _alloc[2].append(_row_id)
-            _update.pop(_seq_name, None)  # 行里的 0 不写，号由提交脚本填
-            _args = _hset_args(random.randrange(FIRST_VERSION_SPAN), _update)
-            pushes.append(
-                [
-                    "HSETSEQ",
-                    _slot,
-                    _zset_key,
-                    _prefix,
-                    _b_row_id,
-                    _key,
-                    *_args,
-                    _seq_name,
-                    "",
-                ]
-            )
-
-        def _del_key(_key):
-            """添加del的push命令"""
-            pushes.append(["DEL", _key])
-
-        dirties, read_versions = idmap.get_commit_rows()
-        if not dirties:
-            raise ValueError(_("没有脏数据需要提交"))
-
-        first_ref = idmap.first_reference()
-        assert first_ref is not None, "typing检查"
-        # 本事务曾 get 观察"不存在"的 unique 列：{ref: {row_id: {field}}}，决定冲突判 RACE 还是 UNIQUE
-        absent_by_ref = idmap.get_absent_unique_fields()
-        # range 读的区间校验（防幻读）；读取本身就不一致的，这里直接抛 RaceCondition
-        range_checks = self._range_checks(idmap)
-
-        # 组合成checks/pushes命令表，减少lua脚本的复杂度
-        # checks有exists/unique/version/区间行数，分两组：竞态类在前（VER、带 RACE 标记的
-        # NX/UNIQ，最后是区间的 CNT），确定性类在后。Lua 首个失败即返回 → 同时存在两类冲突
-        # 时 RACE 优先（保住 upsert 锚定列与其他 unique 列同时撞车时"重试后转 update"的
-        # 语义；基于过时区间做的决定撞上 unique 也该重试）。CNT 排在其他竞态检查之后，
-        # 同时冲突时报出的仍是原来的信息
-        # pushes有hset/zadd/zrem/del
-        race_checks: list[list[str | bytes]] = []
-        strict_checks: list[list[str | bytes]] = []
-        pushes: list[list[str | bytes | int]] = []
-        # 本事务删掉的行：{id 段: True}，id 段同索引 member 末尾的（见 ROW_ID_TOKEN_LEN）
-        deleted: dict[bytes, bool] = {}
-        # 主动 PUBLISH 的通知只有两种，都只给声明了的组件/索引发（PUBLISH 很贵，见
-        # benchmark/redis_publish_cost_result.md；tests/test_arch_publish.py 守门，别往这里
-        # 加新通知、也别往消息里塞内容）：
-        # - 表频道 [channel, msgpack(row_id列表)]：table_sub 组件，一个事务一张表一条
-        # - 值频道 channel（消息为空串）：point_sub 索引的"进入"，一个事务每个 (索引, 值) 一条
-        table_pubs: list[list[str | bytes]] = []
-        value_chans: dict[str, None] = {}  # 有序去重
-        # 提交序号列这次要发的号：计数器 key → (下标, 组件类, 这个计数器发号的行 id)，按第一次
-        # 出现的顺序，下标从 1 起，HSETSEQ 按下标取号。最后变成 payload 的 seq_allocs
-        # [[计数器 key, 个数], …] 和返回的 seq_rows
-        seq_allocs: dict[str, tuple[int, type[BaseComponent], list[int]]] = {}
-
-        for ref, (inserts, (old_rows, new_rows), deletes) in dirties.items():
-            cluster_prefix = self.cluster_prefix(ref)
-            id_prefix = cluster_prefix + ":id:"
-            idx_prefix = cluster_prefix + ":index:"
-            comp_cls = ref.comp_cls
-            unique_fields = comp_cls.uniques_
-            indexes = comp_cls.indexes_
-            column_indexes = comp_cls.column_indexes_
-            comp_name = comp_cls.name_
-            absent_rows = absent_by_ref.get(ref, {})
-            dtype_map = comp_cls.dtype_map_
-            index_groups = comp_cls.index_groups_
-            seq_name = comp_cls.commit_seq_
-            # 索引全部转换为bytes索引（score统一用0，不需要score排序），测试下来lex和score
-            # 排序性能是一样的。member 是值段 + 0x00 + id 段（定宽，见 ROW_ID_TOKEN_LEN），值段见
-            # index_value_bytes_；单列索引的值段就是本字段的编码，热路径上直接编码。复合索引每组
-            # 一个 zset，ZADD / ZREM / UNIQ 都发到行所在组的 key（见 composite_entry_）
-            # insert
-            for insert in inserts:
-                row_id = str(insert["id"])
-                key = id_prefix + row_id
-                absent = absent_rows.get(int(row_id), set())
-                _key_must_not_exist(
-                    key, "id" in absent, f"{comp_name}.id id={row_id} insert"
-                )
-                entries: list[tuple[str, str, bytes]] = []  # (索引名, zset key, 值段)
-                for name in indexes:
-                    if name == seq_name:
-                        continue  # 号由提交脚本发，member 由 HSETSEQ 拼
-                    if index_groups[name]:
-                        idx_key, value = self.composite_entry_(
-                            comp_cls, idx_prefix + name, name, insert
-                        )
-                    else:
-                        idx_key = idx_prefix + name
-                        value = to_sortable_bytes(dtype_map[name].type(insert[name]))
-                    entries.append((name, idx_key, value))
-                for name, idx_key, value in entries:
-                    if name in unique_fields:
-                        _unique_meet(
-                            idx_key,
-                            value,
-                            name in absent,
-                            f"{_index_label(comp_cls, name)} id={row_id} insert",
-                        )
-                b_row_id = row_id_token_(int(row_id))
-                if seq_name is None:
-                    # 版本号随机起步（见 FIRST_VERSION_SPAN）
-                    _hset_key(key, random.randrange(FIRST_VERSION_SPAN), insert)
-                else:
-                    seq_prefix = (
-                        row_group_prefix_(comp_cls, seq_name, insert)
-                        if index_groups[seq_name]
-                        else b""
-                    )
-                    _hsetseq_key(
-                        key,
-                        insert,
-                        seq_name,
-                        self.seq_counter_key_(cluster_prefix, comp_cls, seq_prefix),
-                        self.index_zset_key_(idx_prefix + seq_name, seq_prefix),
-                        seq_prefix,
-                        b_row_id,
-                        comp_cls,
-                        int(row_id),
-                    )
-                for name, idx_key, value in entries:
-                    _enter_channel(comp_cls, name, idx_key, value)
-                    pushes.append(["ZADD", idx_key, "0", value + b"\x00" + b_row_id])
-            # update：new_row 只含改了的字段。受影响的索引是改动列用到的索引（复合索引改了
-            # 分组列也算），值段变了才写：ZREM 旧 member、ZADD 新 member、unique 查新值。按值段
-            # 判断而不是按字段判断，NaN 变号这种编码不变的改动不会撞上自己
-            for old_row, new_row in zip(old_rows, new_rows):
-                row_id = str(old_row["id"])
-                key = id_prefix + row_id
-                old_version = old_row["_version"]
-                _version_must_match(key, old_version)
-                touched = {
-                    name for col in new_row for name in column_indexes.get(col, ())
-                }
-                if seq_name in touched and (
-                    seq_name in new_row or int(old_row[seq_name]) > 0
-                ):
-                    # repo 的 update 已经拦过，这里防绕过 repo 的写入：号只能由提交脚本写，有号的
-                    # 行搬到别的组会和那一组的号重复。库里号 ≤ 0（没有号）的历史行可以换组
-                    raise ValueError(
-                        _(
-                            "{comp_name}.{field} 是 commit_seq 列：不能改它，有号的行也不能改"
-                            "分组列（id={row_id}）"
-                        ).format(comp_name=comp_name, field=seq_name, row_id=row_id)
-                    )
-                # 复合索引的新值段要用合成后的整行（旧值上覆盖改动列），用到时才合成
-                merged = new_row
-                # (索引名, 旧 zset key, 旧值段, 新 zset key, 新值段)：复合索引换组时新旧 key 不同
-                changes: list[tuple[str, str, bytes, str, bytes]] = []
-                if touched:
-                    for name in indexes:
-                        if name not in touched:
-                            continue
-                        if index_groups[name]:
-                            if merged is new_row:
-                                merged = {**old_row, **new_row}
-                            old_key, old_value = self.composite_entry_(
-                                comp_cls, idx_prefix + name, name, old_row
-                            )
-                            new_key, new_value = self.composite_entry_(
-                                comp_cls, idx_prefix + name, name, merged
-                            )
-                        else:
-                            # 单列索引：touched 说明本字段改了，new_row 里有它
-                            dtype_type = dtype_map[name].type
-                            old_key = new_key = idx_prefix + name
-                            old_value = to_sortable_bytes(dtype_type(old_row[name]))
-                            new_value = to_sortable_bytes(dtype_type(new_row[name]))
-                        if old_value != new_value:
-                            changes.append(
-                                (name, old_key, old_value, new_key, new_value)
-                            )
-                absent = absent_rows.get(int(row_id), set())
-                for name, _old_key, _old_value, new_key, new_value in changes:
-                    if name in unique_fields:
-                        _unique_meet(
-                            new_key,
-                            new_value,
-                            name in absent,
-                            f"{_index_label(comp_cls, name)} id={row_id} update",
-                        )
-                _hset_key(key, old_version, new_row)
-                b_row_id = row_id_token_(int(row_id))
-                for _name, old_key, old_value, _new_key, _new_value in changes:
-                    pushes.append(["ZREM", old_key, old_value + b"\x00" + b_row_id])
-                for name, _old_key, _old_value, new_key, new_value in changes:
-                    _enter_channel(comp_cls, name, new_key, new_value)
-                    pushes.append(
-                        ["ZADD", new_key, "0", new_value + b"\x00" + b_row_id]
-                    )
-            # delete：按数据库里的原值清索引
-            for delete in deletes:
-                row_id = str(delete["id"])
-                b_row_id = row_id_token_(int(row_id))
-                # 传入删掉的行的 id 段：之后 unique 检查查到的 member 是这些行的，不算冲突
-                deleted[b_row_id] = True
-                key = id_prefix + row_id
-                old_version = delete["_version"]
-                _version_must_match(key, old_version)
-                for name in indexes:
-                    if index_groups[name]:
-                        idx_key, value = self.composite_entry_(
-                            comp_cls, idx_prefix + name, name, delete
-                        )
-                    else:
-                        idx_key = idx_prefix + name
-                        value = to_sortable_bytes(dtype_map[name].type(delete[name]))
-                    pushes.append(["ZREM", idx_key, value + b"\x00" + b_row_id])
-                _del_key(key)
-            # 变动的 row_id 只有表频道要用：没声明 table_sub 的组件（绝大多数）不收集
-            if comp_cls.table_sub_:
-                updated_ids = [row["id"] for row in old_rows]
-                if len(comp_cls.hidden_fields_) > 1:
-                    # 只改了 hidden 字段的行客户端看不出变化，不叫醒整表订阅（new_row 只含改了
-                    # 的字段）。RLS 判定用的字段例外：改了它行会对订阅者变得可见 / 不可见
-                    quiet = set(comp_cls.hidden_fields_)
-                    if comp_cls.rls_compare_:
-                        quiet.discard(comp_cls.rls_compare_[1])
-                    updated_ids = [
-                        old_row["id"]
-                        for old_row, new_row in zip(old_rows, new_rows)
-                        if not new_row.keys() <= quiet
-                    ]
-                touched_ids = [
-                    *(row["id"] for row in inserts),
-                    *updated_ids,
-                    *(str(row["id"]) for row in deletes),
-                ]
-                if touched_ids:
-                    ids_msg: bytes = msg_packer.pack(touched_ids)  # type: ignore
-                    table_pubs.append([self.table_channel(ref), ids_msg])
-
-        # 对纯读行（含改了又改回原值的行）加版本检查，防止事务依赖的陈旧读：
-        # 事务读到的某行，在提交前若被其他事务修改，本事务应失败重试。
-        for ref, row_versions in read_versions.items():
-            clean_id_prefix = self.cluster_prefix(ref) + ":id:"
-            for row_id, old_version in row_versions.items():
-                _version_must_match(clean_id_prefix + str(row_id), old_version)
-        # 按 id 读空过的行（get(id=) / get_by_id）：确认仍然不存在。读空之后被别的事务插入了，
-        # 或者读空读到的是落后的副本，判竞态。本事务 insert 了的 id 不在这里（insert 的主键检查
-        # 就是这一条）；按 unique 列读空的由那次读空的区间观察的 CNT 校验（get 靠读空记录返回
-        # None 时补登记它，见 IdentityMap.absent_observation）
-        for ref, absent_ids in idmap.absent_ids_to_check().items():
-            absent_id_prefix = self.cluster_prefix(ref) + ":id:"
-            comp_name = ref.comp_cls.name_
-            for row_id in absent_ids:
-                _key_must_not_exist(
-                    absent_id_prefix + str(row_id),
-                    True,
-                    f"{comp_name}.id id={row_id} observed absent",
-                )
-
-        checks = race_checks + range_checks + strict_checks
-        # 添加一个带cluster id的key，指明lua脚本执行的集群
-        keys = [self.row_key(first_ref, 1)]
-        payload: list[Any] = [checks, pushes, deleted, table_pubs, list(value_chans)]
-        seq_rows: list[tuple[type[BaseComponent], list[int]]] = []
-        if seq_allocs:
-            # 没有号要发时不带这一段：提交脚本读到 nil，就不建发号用的表、不进发号的循环
-            payload.append(
-                [[key, len(ids)] for key, (_slot, _cls, ids) in seq_allocs.items()]
-            )
-            seq_rows = [(cls, ids) for _slot, cls, ids in seq_allocs.values()]
-        return keys, payload, seq_rows
 
     @staticmethod
     def raise_for_commit_response_(resp: bytes | list) -> Never:
@@ -1645,7 +1047,7 @@ class RedisModelClient(BackendClient):
         self, keys: list[str], args: list[bytes]
     ) -> Awaitable[bytes | list]:
         """
-        原子执行一次提交：`args[0]` 是 msgpack 打包的 payload（见 `build_commit_payload_`），返回
+        原子执行一次提交：`args[0]` 是 msgpack 打包的 payload（格式见 `redis/commit_v2.lua`），返回
         的 awaitable 结果是：成功时 `b"committed"`，有号要发（payload 带 seq_allocs）时是
         `[b"committed", 各计数器发完之后的值, …]`（顺序同 seq_allocs）；失败时是
         `b"RACE: …"` / `b"UNIQUE: …"` / `b"SEQ: …"`。Redis 是 `commit_v2.lua`，SQLite 是它的
@@ -1655,10 +1057,11 @@ class RedisModelClient(BackendClient):
 
     @override
     async def commit(
-        self, idmap: IdentityMap
+        self, idmap: core.SessionCore
     ) -> dict[type[BaseComponent], dict[int, int]]:
         """
-        使用事务，向数据库提交IdentityMap中的所有数据修改，返回提交序号列发出的号（见基类）
+        使用事务，向数据库提交事务缓存（`Session.idmap`）中的所有数据修改，返回提交序号列发出的号
+        （见基类）
 
         Exceptions
         --------
@@ -1671,14 +1074,10 @@ class RedisModelClient(BackendClient):
 
         """
         assert not self.is_servant, _("从节点不允许提交事务")
-        # C++ 的缓存自己组装。返回 None 是有东西要报错、或者少见的情况，交给下面的 Python 版：读的是同
-        # 一份缓存，结果一样
-        native = core is not None and type(idmap) is core.SessionCore
-        if native and (built := idmap.build_commit()) is not None:  # type: ignore
-            keys, packed, seq_rows = built
-        else:
-            keys, payload, seq_rows = self.build_commit_payload_(idmap)
-            packed = cast(bytes, msg_packer.pack(payload))
+        built = idmap.build_commit()  # native/src/commit.cpp
+        if built is None:
+            raise ValueError(_("没有脏数据需要提交"))
+        keys, packed, seq_rows = built
         resp = await self.commit_script_(keys, [packed])
         if not seq_rows:
             if resp == b"committed":

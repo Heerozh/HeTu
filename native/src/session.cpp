@@ -188,7 +188,7 @@ void LocalIndex::sync() {
 
     const Schema& schema = table_.schema;
     const Index& ix = schema.indexes[static_cast<std::size_t>(index_)];
-    // 复合索引按值段比，单列索引按值比：两者只在 NaN 上不同，都照 Python 版
+    // 复合索引按值段比，单列索引按值比：两者只在 NaN 上不同
     std::string old_value, new_value;
     const auto has_moved = [&](const char* clean, const char* current) {
         if (ix.groups.empty()) return differs(schema, ix.field, clean, current);
@@ -219,36 +219,7 @@ void LocalIndex::sync() {
     }
 }
 
-std::vector<std::string> LocalIndex::encode(const std::vector<const char*>& rows, PyObject* sort_keys) const {
-    const Schema& schema = table_.schema;
-    std::vector<std::string> keys;
-    keys.reserve(rows.size());
-    if (!sort_keys) {
-        for (const char* row : rows) {
-            std::string& key = keys.emplace_back();
-            schema.append_index_value(index_, row, key);
-            key += '\0';
-            append_row_id_token(schema.row_id(row), key);
-        }
-        return keys;
-    }
-    std::string data;
-    data.reserve(rows.size() * schema.row_size);
-    for (const char* row : rows) data.append(row, schema.row_size);
-    Ref encoded = Ref::checked(PyObject_CallOneArg(sort_keys, schema.make_rows(data.data(), rows.size()).get()));
-    Ref list = Ref::checked(PySequence_Fast(encoded.get(), "sort_keys must return a list of bytes"));
-    if (static_cast<std::size_t>(PySequence_Fast_GET_SIZE(list.get())) != rows.size()) {
-        raise(PyExc_ValueError, "sort_keys returned a wrong number of keys");
-    }
-    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(list.get()); i++) {
-        PyObject* key = PySequence_Fast_GET_ITEM(list.get(), i);
-        if (!PyBytes_Check(key)) raise(PyExc_TypeError, "sort_keys must return a list of bytes");
-        keys.emplace_back(bytes_view(key));
-    }
-    return keys;
-}
-
-void LocalIndex::add_sort_keys(Group& group, Mark Item::* mark, PyObject* sort_keys) {
+void LocalIndex::add_sort_keys(Group& group, Mark Item::* mark) {
     // 拿掉又放回来的登记过几次
     std::ranges::sort(group.unkeyed);
     group.unkeyed.erase(std::unique(group.unkeyed.begin(), group.unkeyed.end()), group.unkeyed.end());
@@ -267,14 +238,18 @@ void LocalIndex::add_sort_keys(Group& group, Mark Item::* mark, PyObject* sort_k
         else table_.each_row_of(e, [&](int r) { add_row(table_.row_data(r)); });
     }
     if (!rows.empty()) {
-        std::vector<std::string> keys = encode(rows, sort_keys);
+        const Schema& schema = table_.schema;
         const auto before = [this](int a, int b) { return sort_key(a) < sort_key(b); };
         // 和 remove 一样：加得少就逐个二分插，加得多就整个重排
         const bool few = rows.size() * 8 < group.order.size();
         for (std::size_t k = 0; k < rows.size(); k++) {
             Item& item = items_[static_cast<std::size_t>(items[k])];
             const int key = static_cast<int>(keys_.size());
-            keys_.push_back({std::move(keys[k]), item.id});
+            std::string member;
+            schema.append_index_value(index_, rows[k], member);
+            member += '\0';
+            append_row_id_token(schema.row_id(rows[k]), member);
+            keys_.push_back({std::move(member), item.id});
             (item.*mark).key = key;
             group.order.insert(few ? std::ranges::upper_bound(group.order, key, before) : group.order.end(), key);
         }
@@ -283,8 +258,8 @@ void LocalIndex::add_sort_keys(Group& group, Mark Item::* mark, PyObject* sort_k
     group.unkeyed.clear();
 }
 
-std::span<const int> LocalIndex::between(Group& group, Mark Item::* mark, std::string_view lo, std::string_view hi, PyObject* sort_keys) {
-    if (!group.unkeyed.empty()) add_sort_keys(group, mark, sort_keys);
+std::span<const int> LocalIndex::between(Group& group, Mark Item::* mark, std::string_view lo, std::string_view hi) {
+    if (!group.unkeyed.empty()) add_sort_keys(group, mark);
     const auto from = std::partition_point(group.order.begin(), group.order.end(), [&](int k) { return std::string_view(sort_key(k).bytes) < lo; });
     const auto to = std::partition_point(from, group.order.end(), [&](int k) { return std::string_view(sort_key(k).bytes) <= hi; });
     return {from, to};
@@ -364,7 +339,7 @@ void Table::add_insert(const char* row) {
         entries_.push_back({id, static_cast<int>(rows_.size()), -1, RowState::Insert, false});
         dirty_++;
     } else {
-        // 删掉的行又用同一个 id insert。SessionRepository 不让这么做，IdentityMap 不管
+        // 删掉的行又用同一个 id insert。repo 不让这么做，这里不管
         Entry& entry = entries_[static_cast<std::size_t>(e)];
         if (entry.state == RowState::Clean) dirty_++;
         entry.state = RowState::Insert;
@@ -401,7 +376,7 @@ void Table::mark_deleted(int e) {
         entry.state = RowState::Delete;
         return;
     }
-    // 数据库里没有的行直接忘掉。按有没有数据库态判断、不按 INSERT 状态，原因见 IdentityMap.mark_deleted
+    // 按有没有数据库态判断、不按 INSERT 状态：删掉库里的行再用同一个 id insert，状态也是 INSERT，忘掉就把那行的删除也丢了
     dirty_--;
     for (std::size_t r = static_cast<std::size_t>(entry.row); r < rows_.size(); r++) {
         if (rows_[r].entry != e) continue;
@@ -566,12 +541,6 @@ void Table::mark_absent_id(std::int64_t id) {
     absent_ids_.push_back(id);
 }
 
-void Table::mark_odd_absent_id(PyObject* id) {
-    if (!odd_absent_ids) odd_absent_ids = Ref::checked(PySet_New(nullptr));
-    check(PySet_Add(odd_absent_ids.get(), id));
-    note_absent_id();
-}
-
 std::vector<int> Table::absent_indexes(int e) const {
     std::vector<int> found;
     if (absents_.empty()) return found;
@@ -584,7 +553,7 @@ std::vector<int> Table::absent_indexes(int e) const {
             schema.append_index_value(i, row_data(r), value);
             if (find_absent(i, value)) here.push_back(i);
         }
-        // 同一个 id 有几行时，算最后一个有读空列的，同 Python 版按 id 存、后面的盖掉前面的
+        // 同一个 id 有几行时，算最后一个有读空列的
         if (!here.empty()) found = std::move(here);
     });
     return found;
@@ -671,8 +640,6 @@ int Table::traverse(visitproc visit, void* arg) const {
     Py_VISIT(instance.get());
     Py_VISIT(cluster.get());
     Py_VISIT(schema_object.get());
-    Py_VISIT(odd_absents.get());
-    Py_VISIT(odd_absent_ids.get());
     for (const Absent& a : absents_) {
         if (a.seen) Py_VISIT(a.seen->py.get());
     }

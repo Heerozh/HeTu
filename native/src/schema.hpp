@@ -80,22 +80,24 @@ public:
     Ref make_dict(const char* row) const;
     // 这个 dtype 的行是不是组件整行的布局。不能只看行类型，见 records.cpp 开头
     bool same_layout(PyArray_Descr* descr) const;
-    // np.record（或长度为 1 的结构化标量）的数据。dtype 对不上抛 AssertionError，报错同 IdentityMap
+    // np.record（或长度为 1 的结构化标量）的数据。dtype 对不上抛 AssertionError
     const char* record_data(PyObject* record) const;
     // 同上，但 dtype 对不上、不是行对象时返回 nullptr。副本组件的行类型和主组件不同，dtype 等价，照收
     const char* record_data_if_match(PyObject* record) const;
-    // 两行之间值变了的字段，规则同 idmap.changed_fields：字节相同算没变，0.0 与 -0.0 也算没变
+    // 两行之间这个字段的值变没变。先按字节比，相同就算没变，所以没动过的 NaN 不算改动（按值比 NaN != NaN，没改的行也会发一次
+    // 更新）；字节不同再比值，0.0 与 -0.0 也算没变
     bool field_changed(int field, const char* a, const char* b) const;
 
-    // ---- 提交用的文本，规则同 _row_to_db（whole_row）与 get_commit_rows 里 update 的字段 ----
-    // 两者只有 float32 不同：整行经 row.item()，写的是转成 double 之后的 repr；单个字段是 str(np.float32)
+    // ---- 提交用的文本，就是 numpy 的 str() ----
+    // whole_row（insert 的行）与否（update 改了的字段）只有 float32 不同：前者写的是转成 double 之后的 repr，同 str(row.item()[i])；
+    // 后者是 str(np.float32)
     void append_text(int field, const char* row, bool whole_row, std::string& out) const;
 
     // ---- 索引编码，规则见 base.py ----
     void append_sortable(int field, const char* row, std::string& out) const;      // to_sortable_bytes
     void append_group_prefix(int index, const char* row, std::string& out) const;  // row_group_prefix_
     void append_index_value(int index, const char* row, std::string& out) const;   // index_value_bytes_
-    // append_index_value 的反过来：值段 → unique_key_of_query_ 形式的值（单列索引是值，复合索引是 (分组值…, 值)）。
+    // append_index_value 的反过来：值段 → 值，单列索引是 python 原生值，复合索引是 (分组值…, 值)。
     // 有 Kind::Other 的列返回空
     Ref index_value_key(int index, std::string_view value) const;
 
