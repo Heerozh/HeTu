@@ -686,8 +686,11 @@ async def test_pool_bounded(open_pool, fake):
     pool = open_pool(fake.url, max_connections=2)
     calls = [asyncio.create_task(pool.execute("GET", str(i))) for i in range(50)]
 
+    both = asyncio.Barrier(2)
+
     async def serve() -> None:
         peer = await fake.accept()
+        await both.wait()  # 机器忙时，第一条可能在第二条连上之前就把 50 次都做完了
         while True:
             _get, key = await peer.command()
             peer.reply(b"$%d\r\n%s\r\n" % (len(key), key))

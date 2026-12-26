@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from typing import Any, Callable, cast
 
 import pytest
+import redis
 from fixtures.server_harness import ServerHarness, routine_timeout_for
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
@@ -36,8 +37,12 @@ def ws_redis_url(ses_redis_service) -> str:
     return ses_redis_service[0]
 
 
-@pytest.fixture
+@pytest.fixture(params=["ERROR", "DEBUG"], ids=["直通", "走Python"])
 def test_server(request, ws_redis_url):
+    """RPC 由 C++ 内核直接做完、都由 Python 处理（开着回放日志就是这样），各跑一遍"""
+    # 用户 id 都是写死的，上一遍留下的数据会串过来
+    with redis.Redis.from_url(ws_redis_url) as client:
+        client.flushall()
     SystemClusters()._clear()
     EndpointDefines()._clear()
     # webext 注册表按 模块名.函数名 记路由：别的测试 `import app` 过之后再以 HeTuApp 之名 exec
@@ -46,8 +51,13 @@ def test_server(request, ws_redis_url):
     webext.clear()
 
     app_file = os.path.join(os.path.dirname(__file__), "app.py")
-    logging_cfg = DEFAULT_LOGGING_CONFIG
-    logging_cfg["loggers"]["HeTu.replay"]["level"] = logging.DEBUG
+    # 只换掉改的这一层，别动到共用的默认配置
+    loggers = DEFAULT_LOGGING_CONFIG["loggers"]
+    replay = {**loggers["HeTu.replay"], "level": request.param}
+    logging_cfg = {
+        **DEFAULT_LOGGING_CONFIG,
+        "loggers": {**loggers, "HeTu.replay": replay},
+    }
     harness = ServerHarness(
         {
             "APP_FILE": app_file,
@@ -1019,9 +1029,9 @@ async def test_failed_sub_replies_are_all_retrieved():
 
 async def test_push_queue_counts_placeholders():
     """PushQueue 记着排在里面的订阅回复占位（future）有几个，别的回复、哨兵不算"""
-    from hetu.server.websocket import PUSH_UPDATES, PushQueue
+    from hetu.server.websocket import PUSH_UPDATES
 
-    queue = PushQueue(8)
+    queue = _push_queue(8)
     placeholder = asyncio.get_running_loop().create_future()
     for item in (["rsp", "ok"], placeholder, PUSH_UPDATES):
         queue.put_nowait(item)
@@ -1043,6 +1053,13 @@ class _FakeSendWs:
         self.on_send = on_send
         self.delay = delay
         self.failed: list[tuple[int, str]] = []
+        self.unsent_replies = 0
+
+    def try_reply(self, message) -> bool:
+        return False  # 都排队，由发送循环发
+
+    async def drain(self) -> None:
+        pass
 
     async def send(self, frame) -> None:
         self.frames.append(frame)
@@ -1052,6 +1069,12 @@ class _FakeSendWs:
 
     def fail(self, code: int, reason: str) -> None:
         self.failed.append((code, reason))
+
+
+def _push_queue(maxsize: int):
+    from hetu.server.websocket import PushQueue
+
+    return PushQueue(cast(Any, _FakeSendWs()), maxsize)
 
 
 class _FakeOutbox:
@@ -1191,7 +1214,7 @@ async def test_send_loop_drained_flushes_pushes_then_goes_away(monkeypatch):
     断开。不看发送额度：是服务端要关，这是最后一批
     """
     from hetu.server.receiver import PUSH_DRAINED
-    from hetu.server.websocket import PushQueue, send_loop
+    from hetu.server.websocket import send_loop
 
     # 推送不会被回复压住太久、在普通轮次里先发出去（机器忙时两轮之间可能隔得久），测的是 PUSH_DRAINED 那一轮
     monkeypatch.setattr(websocket_server, "PUSH_MAX_HOLD", 60)
@@ -1200,7 +1223,7 @@ async def test_send_loop_drained_flushes_pushes_then_goes_away(monkeypatch):
     outbox = _FakeOutbox(
         {"sub_1": {"1": {"v": 1}}, "sub_2": {"2": {"v": 2}}}, synced=[7]
     )
-    queue = PushQueue(8)
+    queue = _push_queue(8)
     queue.put_nowait(["rsp", "ok"])
     queue.put_nowait(PUSH_DRAINED)
     budget = _FakeBudget(tokens=0)
@@ -1232,12 +1255,12 @@ async def test_send_loop_counts_frames_in_stats(monkeypatch):
 
     from hetu.common.stats import STATS
     from hetu.server.receiver import PUSH_DRAINED
-    from hetu.server.websocket import PushQueue, send_loop
+    from hetu.server.websocket import send_loop
 
     monkeypatch.setattr(websocket_server, "PUSH_MAX_HOLD", 60)
     ws = _FakeSendWs()
     outbox = _FakeOutbox({"sub_1": {"1": {"v": 1}}}, synced=[7])
-    queue = PushQueue(8)
+    queue = _push_queue(8)
     queue.put_nowait(["rsp", "ok"])
     queue.put_nowait(PUSH_DRAINED)
     STATS.drain()
@@ -1262,7 +1285,7 @@ async def test_send_loop_drained_takes_pushes_and_syncs_together():
     sync），这个 tick 的推送不发，它的 sync 也不能发，否则客户端会以为那次调用引起的推送都到了
     """
     from hetu.server.receiver import PUSH_DRAINED
-    from hetu.server.websocket import PushQueue, send_loop
+    from hetu.server.websocket import send_loop
 
     outbox = _FakeOutbox({"sub_1": {"1": {"v": 1}}}, synced=[7])
 
@@ -1272,7 +1295,7 @@ async def test_send_loop_drained_takes_pushes_and_syncs_together():
             outbox.sync(8)
 
     ws = _FakeSendWs(on_send=new_tick)
-    queue = PushQueue(8)
+    queue = _push_queue(8)
     queue.put_nowait(PUSH_DRAINED)
     await asyncio.wait_for(
         send_loop(
@@ -1294,9 +1317,8 @@ async def test_send_loop_does_not_hold_pushes_behind_replies_forever():
     推送协程，推送与回复在队列里按先后交错；发送循环直接取待发区之后，推送会一直发不出去）。队列里没有订阅
     回复的占位时，推送被回复压住一阵就插一轮；在那之前回复照样先发
     """
-    from hetu.server.websocket import PushQueue
 
-    queue = PushQueue(1024)
+    queue = _push_queue(1024)
     calls = itertools.count(1)
 
     def client_keeps_calling(frame) -> None:
@@ -1317,9 +1339,8 @@ async def test_send_loop_never_pushes_ahead_of_a_queued_sub_reply():
     推送只在队列里没有订阅回复的占位时才插到排着的回复前面：新订阅 X 的回复占位还排着（X 已登记，它的
     更新已交到待发区），前面的回复发了再久也不能先推 X 的更新，SDK 会把它当作不认识的订阅丢掉
     """
-    from hetu.server.websocket import PushQueue
 
-    queue = PushQueue(1024)
+    queue = _push_queue(1024)
     for i in range(10):
         queue.put_nowait(["rsp", i])  # 每帧 20ms，这些回复要发 200ms
     placeholder = asyncio.get_running_loop().create_future()
@@ -1337,9 +1358,8 @@ async def test_send_loop_never_pushes_ahead_of_a_queued_sub_reply():
 
 async def test_send_loop_waits_for_the_sub_reply_it_is_holding():
     """发送循环在等订阅回复的占位时不插推送（占位是哪个订阅的还不知道），回复发出之后再推"""
-    from hetu.server.websocket import PushQueue
 
-    queue = PushQueue(1024)
+    queue = _push_queue(1024)
     placeholder = asyncio.get_running_loop().create_future()
     queue.put_nowait(placeholder)
     ws = _FakeSendWs()
@@ -1355,9 +1375,8 @@ async def test_send_loop_waits_for_the_sub_reply_it_is_holding():
 
 async def test_send_loop_sends_sync_after_updates():
     """等推送的调用的 sync 帧和推送同一次从待发区取：先发推送，再发 sync"""
-    from hetu.server.websocket import PushQueue
 
-    queue = PushQueue(1024)
+    queue = _push_queue(1024)
     ws = _FakeSendWs()
     await _run_send_loop(
         ws,
@@ -1370,9 +1389,9 @@ async def test_send_loop_sends_sync_after_updates():
 
 async def test_send_loop_wakes_for_sync_alone():
     """只有 sync、没有推送：门面叫醒空闲的发送循环后照样发出"""
-    from hetu.server.websocket import PUSH_UPDATES, PushQueue
+    from hetu.server.websocket import PUSH_UPDATES
 
-    queue = PushQueue(1024)
+    queue = _push_queue(1024)
     outbox = _FakeOutbox({})
     ws = _FakeSendWs()
 
@@ -1387,9 +1406,8 @@ async def test_send_loop_wakes_for_sync_alone():
 
 async def test_send_loop_never_sends_sync_ahead_of_a_queued_sub_reply():
     """sync 与推送同进同出：排着订阅回复的占位时，前面的回复发了再久也不先发 sync"""
-    from hetu.server.websocket import PushQueue
 
-    queue = PushQueue(1024)
+    queue = _push_queue(1024)
     for i in range(10):
         queue.put_nowait(["rsp", i])  # 每帧 20ms，这些回复要发 200ms
     placeholder = asyncio.get_running_loop().create_future()
@@ -1410,9 +1428,8 @@ async def test_send_loop_replies_and_syncs_do_not_spend_budget():
     只有推送用发送额度（SERVER_SEND_LIMITS）：回复、sync 都和客户端的请求一一对应，客户端那一侧已经限过频
     （设计稿 2026-12-10-push-throttle §3.1）
     """
-    from hetu.server.websocket import PushQueue
 
-    queue = PushQueue(1024)
+    queue = _push_queue(1024)
     queue.put_nowait(["rsp", "ok"])
     budget = _FakeBudget()
     ws = _FakeSendWs()
@@ -1429,9 +1446,8 @@ async def test_send_loop_replies_and_syncs_do_not_spend_budget():
 
 async def test_send_loop_sync_held_behind_replies_goes_out_with_pushes():
     """客户端连着发 RPC 时，被回复压住的 sync 和推送一样，压住一阵就插一轮发出，不会等到队列空"""
-    from hetu.server.websocket import PushQueue
 
-    queue = PushQueue(1024)
+    queue = _push_queue(1024)
     calls = itertools.count(1)
 
     def client_keeps_calling(frame) -> None:
@@ -2373,12 +2389,11 @@ async def test_send_loop_sends_only_what_the_budget_allows():
     额度不够发完待发区：按开始等的先后发几帧，剩下的留在待发区等额度，连接不断开；等额度时告诉门面它在等额度
     （交来推送不用叫醒它）
     """
-    from hetu.server.websocket import PushQueue
 
     outbox = _FakeOutbox({sid: {1: {"v": sid}} for sid in ("A", "B", "C", "D")})
     budget = _FakeBudget(tokens=2)
     ws = _FakeSendWs()
-    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    task = _start_send_loop(ws, outbox, _push_queue(8), budget)
     try:
         await _until(lambda: (True, True) in outbox.idle_calls)
         assert [f[1] for f in ws.frames] == ["A", "B"]
@@ -2393,9 +2408,8 @@ async def test_send_loop_sends_only_what_the_budget_allows():
 
 async def test_send_loop_replies_go_out_while_waiting_for_budget():
     """推送在等额度：回复照样随到随发，不排在推送后面，连接不断开"""
-    from hetu.server.websocket import PushQueue
 
-    queue = PushQueue(8)
+    queue = _push_queue(8)
     outbox = _FakeOutbox({"A": {1: {"v": 1}}, "B": {1: {"v": 1}}})
     budget = _FakeBudget(tokens=1)
     budget.WAIT = 60  # 等额度要等很久：回复不能等它
@@ -2414,13 +2428,12 @@ async def test_send_loop_replies_go_out_while_waiting_for_budget():
 
 async def test_send_loop_sync_waits_for_throttled_pushes():
     """sync 排在它等的推送后面：那些推送在等额度，sync 跟着等；栅栏之后才来的推送不等"""
-    from hetu.server.websocket import PushQueue
 
     outbox = _FakeOutbox({"A": {1: {"v": 1}}, "B": {1: {"v": 1}}}, synced=[7])
     outbox.put("C", {1: {"v": 1}})  # 栅栏之后才来
     budget = _FakeBudget(tokens=1)
     ws = _FakeSendWs()
-    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    task = _start_send_loop(ws, outbox, _push_queue(8), budget)
     try:
         await _until(lambda: (True, True) in outbox.idle_calls)
         assert ws.frames == [["updt", "A", {1: {"v": 1}}]]
@@ -2437,13 +2450,12 @@ async def test_send_loop_counts_throttled_pushes_in_stats():
     周期统计的 throttle：等过额度的推送发出时记一帧和它等了多久（取走时刻 − 开始等的时刻）；额度够、一来就发的不算
     """
     from hetu.common.stats import STATS
-    from hetu.server.websocket import PushQueue
 
     outbox = _FakeOutbox({"A": {1: {"v": 1}}, "B": {1: {"v": 1}}})
     budget = _FakeBudget(tokens=1)
     ws = _FakeSendWs()
     STATS.drain()
-    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    task = _start_send_loop(ws, outbox, _push_queue(8), budget)
     try:
         await _until(lambda: (True, True) in outbox.idle_calls)
         assert STATS.throttle[0] == 0, "A 一来就发了，不算延后"
@@ -2459,13 +2471,12 @@ async def test_send_loop_counts_throttled_pushes_in_stats():
 
 async def test_send_loop_reports_backlog_while_waiting():
     """等额度时把待发区的积压（最早那条等了多久、几条、几行）交给额度，由它决定记不记警告"""
-    from hetu.server.websocket import PushQueue
 
     outbox = _FakeOutbox({})
     outbox.put("A", {1: {"v": 1}, 2: {"v": 1}}, since=time.monotonic() - 20)
     budget = _FakeBudget(tokens=0)
     ws = _FakeSendWs()
-    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    task = _start_send_loop(ws, outbox, _push_queue(8), budget)
     try:
         await _until(lambda: budget.backlogs)
     finally:
@@ -2481,15 +2492,13 @@ async def test_send_loop_paces_pushes_with_real_budget():
     """
     from fixtures.contexts import make_ctx
 
-    from hetu.server.websocket import PushQueue
-
     ctx = make_ctx()
     ctx.configure([], [[1, 0.1]], 0, 0)
     outbox = _FakeOutbox({sid: {1: {"v": sid}} for sid in ("A", "B", "C", "D")})
     ws = _FakeSendWs()
     loop = asyncio.get_running_loop()
     start = loop.time()
-    task = _start_send_loop(ws, outbox, PushQueue(8), connection.PushBudget(ctx))
+    task = _start_send_loop(ws, outbox, _push_queue(8), connection.PushBudget(ctx))
     try:
         await _until(lambda: len(ws.frames) == 4)
     finally:
@@ -2508,9 +2517,8 @@ async def test_send_loop_counts_pushes_delayed_while_replies_keep_coming():
     等额度补回才发出的推送也算延后。额度补回之后，它压住一阵（PUSH_MAX_HOLD）就插到排着的回复前面
     """
     from hetu.common.stats import STATS
-    from hetu.server.websocket import PushQueue
 
-    queue = PushQueue(1024)
+    queue = _push_queue(1024)
     calls = itertools.count(1)
 
     def client_keeps_calling(frame) -> None:
@@ -2549,13 +2557,12 @@ async def test_send_loop_sends_a_ready_sync_without_budget():
     """
     一帧的额度都没有，但有可发的 sync（它等的推送都已发出，待发区里的是栅栏之后才来的）：sync 照发，推送接着等额度
     """
-    from hetu.server.websocket import PushQueue
 
     outbox = _FakeOutbox({}, synced=[7])
     outbox.put("A", {1: {"v": 1}})  # 栅栏之后才来
     budget = _FakeBudget(tokens=0)
     ws = _FakeSendWs()
-    task = _start_send_loop(ws, outbox, PushQueue(8), budget)
+    task = _start_send_loop(ws, outbox, _push_queue(8), budget)
     try:
         await _until(lambda: ["sync", 7] in ws.frames)
         await _until(lambda: (True, True) in outbox.idle_calls)

@@ -31,6 +31,10 @@ class EndpointDefine:
     guards: list = field(default_factory=list, kw_only=True)  # 调用前守卫链
 
 
+# (函数, 最少几个参数, 最多几个参数, 要不要登录)，参数个数不算 ctx。见 EndpointDefines.direct_calls
+type DirectEndpoint = tuple[AsyncHandler, int, int, bool]
+
+
 class EndpointDefines(metaclass=Singleton):
     """
     储存所有Endpoint定义的信息。Endpoint是供客户端SDK远程调用的函数接口。
@@ -47,9 +51,12 @@ class EndpointDefines(metaclass=Singleton):
         self._global_endpoint_map: dict[str, EndpointDefine] = {}
         # 方便快速访问主namespace的endpoint定义
         self._main_namespace: str = ""
+        # direct_calls 给出去的表，按 namespace。连接一直拿着它，定义变了就地更新
+        self._direct: dict[str, dict[str, DirectEndpoint]] = {}
 
     def _clear(self):
         self._endpoint_map = {}
+        self._refresh_direct()
 
     def get_endpoint(self, namespace: str, endpoint_name: str) -> EndpointDefine | None:
         """namespace 下的 Endpoint，namespace 自己没有就找 global 的。
@@ -67,6 +74,33 @@ class EndpointDefines(metaclass=Singleton):
         All endpoints callable in ``namespace``, global ones included (a copy).
         """
         return {**self._global_endpoint_map, **self._endpoint_map.get(namespace, {})}
+
+    def direct_calls(self, namespace: str) -> dict[str, DirectEndpoint]:
+        """
+        namespace 能调用的 Endpoint 里，C++ 内核可以直接调的（native/src/rpc.cpp）：没有守卫、权限是 EVERYBODY 或
+        USER。其余的由 `EndpointExecutor` 照完整的规则处理。每个 namespace 一张，各连接共用，之后的定义会反映进去。
+
+        The endpoints of ``namespace`` that the native core may call by itself. The
+        table is shared and kept up to date.
+        """
+        table = self._direct.get(namespace)
+        if table is None:
+            table = self._direct[namespace] = {}
+            self._refresh_direct()
+        return table
+
+    def _refresh_direct(self) -> None:
+        for namespace, table in self._direct.items():
+            table.clear()
+            for name, ep in self.get_endpoints(namespace).items():
+                if ep.guards or ep.permission not in (
+                    Permission.EVERYBODY,
+                    Permission.USER,
+                ):
+                    continue
+                most = ep.arg_count - 1  # 不算 ctx
+                needs_login = ep.permission is Permission.USER
+                table[name] = (ep.func, most - ep.defaults_count, most, needs_login)
 
     def namespaces(self) -> set[str]:
         """登记过 Endpoint 的 namespace，含 "global"
@@ -117,6 +151,7 @@ class EndpointDefines(metaclass=Singleton):
 
         if namespace == "global":
             self._global_endpoint_map[func.__name__] = sub_map[func.__name__]
+        self._refresh_direct()
 
 
 def define_endpoint(

@@ -148,5 +148,7 @@ void init_query(PyObject* module);
 void init_net(PyObject* module);
 void init_session(PyObject* module);
 void init_repo(PyObject* module);
+void init_pipeline(PyObject* module);
+void init_ws(PyObject* module);
 
 }  // namespace hetu

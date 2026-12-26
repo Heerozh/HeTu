@@ -1286,6 +1286,35 @@ def _recv_until_flood(checker, ctx, n_max=100_000) -> int:
 TEMPLATE_LIMITS = [[10, 1], [27, 5], [100, 50], [300, 300]]
 
 
+def test_admit_counts_a_message_only_once():
+    """
+    C++ 内核直通时用的 admit 和逐条记的是同一套桶：先问 admit，不放行的再走 recv_limit_reached，和全都走后者在同一条
+    上判超限，一条都不会记两遍。没配上限就都放行
+    """
+    direct, ctx, set_time = _flood_checker(client_limits=TEMPLATE_LIMITS)
+    plain, plain_ctx, set_plain_time = _flood_checker(client_limits=TEMPLATE_LIMITS)
+
+    def tripped() -> bool:
+        if direct.admit(ctx):
+            return False
+        direct.received()
+        return direct.recv_limit_reached(ctx, "test")
+
+    received = 0
+    for i in range(200):
+        set_time(1000 + i * 0.15)
+        set_plain_time(1000 + i * 0.15)
+        plain.received()
+        want = plain.recv_limit_reached(plain_ctx, "test")
+        assert tripped() is want
+        received = i
+        if want:
+            break
+    assert 20 < received < 199
+    unlimited, ctx, _ = _flood_checker()
+    assert all(unlimited.admit(ctx) for _ in range(1000))
+
+
 def test_recv_limit_reached_in_any_tier():
     """任何一档透支就判为超限：每秒收 10 条，第一档每秒都补满，第二档每秒只补回 6 个，净亏 4 个，第 7 秒透支"""
     checker, ctx, set_time = _flood_checker(client_limits=[[10, 1], [30, 5]])

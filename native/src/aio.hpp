@@ -6,6 +6,7 @@
 
 #include "common.hpp"
 
+#include <limits>
 #include <memory>
 
 namespace hetu {
@@ -41,6 +42,8 @@ protected:
     // 调完就返回 false。它抛的异常就是这次操作的异常；取消、throw()、close() 都先交给它，和 await 一样
     void await_on(Ref o);
     virtual void awaited(Ref /*result*/) {}
+    // 等的东西抛了异常，已经设好，包括取消。缺省就是这次操作的异常；要自己接住的，取走异常再返回，之后照常调 resume()
+    virtual void failed() { throw PyError{}; }
 
 private:
     friend struct AwaitableObject;
@@ -61,6 +64,55 @@ inline Ref take_error() { return Ref::steal(PyErr_GetRaisedException()); }
     PyErr_SetRaisedException(error.release());
     throw PyError{};
 }
+
+// 析构、收尾时要调 Python 代码，先把正在传的异常放一边
+class SavedError {
+public:
+    SavedError() : error_(PyErr_GetRaisedException()) {}
+    ~SavedError() { PyErr_SetRaisedException(error_); }
+    SavedError(const SavedError&) = delete;
+    SavedError& operator=(const SavedError&) = delete;
+
+private:
+    PyObject* error_;
+};
+
+// 收尾用的调用，出错也不管：事件循环可能已经关了
+inline void call_quietly(PyObject* o, PyObject* method, PyObject* arg = nullptr) noexcept {
+    if (Ref r = Ref::steal(PyObject_CallMethodObjArgs(o, method, arg, nullptr)); !r) PyErr_Clear();
+}
+
+// 正在跑的事件循环，没有就抛 RuntimeError
+Ref running_loop();
+
+// 单调时钟，秒
+double now() noexcept;
+constexpr double kNever = std::numeric_limits<double>::infinity();
+// uvloop 的定时器按毫秒取整，会早到一点。差这么多就算到点了，免得空转
+constexpr double kTimerSlack = 0.001;
+
+// 事件循环上的一个定时器，定在几个期限里最早的那个上。到点调 callback，由它去看哪些到期了、再定下一次
+class Timer {
+public:
+    // owner 是包着它的 Python 对象。定时器只弱引用它，免得没人用的对象要等到点才能回收：callback 的 self 是个弱引用
+    Timer(PyObject* owner, PyMethodDef* callback) : owner_(owner), callback_(callback) {}
+
+    // 最晚在 when 时跑一次，已经定了更早的就不动。t 是现在
+    void wake_at(PyObject* loop, double when, double t) noexcept;
+    // callback 一进来就调
+    void fired() noexcept;
+    // 不要了，之后的 wake_at 也不理
+    void stop() noexcept;
+
+    int traverse(visitproc visit, void* arg) const;
+
+private:
+    PyObject* const owner_;
+    PyMethodDef* const callback_;
+    Ref handle_;
+    double at_ = kNever;
+    bool stopped_ = false;
+};
 
 // 给 traverse 用：visit 一个 Ref
 inline int visit_ref(const Ref& r, visitproc visit, void* arg) { return r.get() ? visit(r.get(), arg) : 0; }

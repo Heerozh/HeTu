@@ -2,7 +2,7 @@
 aiohttp 适配：跑 HeTu 的服务（设计稿 docs/superpowers/specs/2026-11-14-aiohttp-migration-design.md
 §5.4、§5.7），由 `hetu start`（hetu/cli/start.py）调用。
 
-- `AiohttpWsConnection`：把 aiohttp 的 WebSocketResponse 包成 `WsConnection`；
+- `AiohttpWsConnection`：一条 ws 连接，收发在 C++ 内核里，字节走 aiohttp 的 transport；
 - `AiohttpServer`：一次开服到关服，`hetu start` 和测试 harness 共用；
 - `run()`：单进程运行，处理关服信号；
 - `run_worker()`：多进程时每个 worker 里跑的，由管理进程（hetu/server/supervisor.py）经控制管道通知停服。
@@ -25,17 +25,18 @@ import signal
 import socket
 import sys
 from collections.abc import Callable, Mapping
-from typing import Any, Protocol
+from typing import Any, Protocol, override
 
-from aiohttp import WebSocketError, WSCloseCode, WSMsgType, web
+from aiohttp import WSCloseCode, web
 
 import hetu
 
 from ... import webext
 from ...endpoint import connection
 from ...i18n import _
+from ...native import core
 from ..config import DEFAULTS, HeTuConfig, listen_backlog
-from ..conn import ConnectionClosed, Draining, next_conn_id
+from ..conn import next_conn_id
 from ..forwarded import client_ip
 from ..receiver import close_connection
 from ..runtime import (
@@ -50,8 +51,7 @@ from ..websocket import serve_connection
 
 logger = logging.getLogger("HeTu.root")
 
-# 关闭握手时等对端回 close 帧的时间（秒）。aiohttp 默认等 10 秒。等不到就 transport.close()，写缓冲里
-# 剩下的数据（包括 close 帧）照常发完
+# 关闭握手时等对端回 close 帧的时间（秒）。等不到就 transport.close()，写缓冲里剩下的数据（包括 close 帧）照常发完
 CLOSE_TIMEOUT = 2.0
 # 开始关闭之后，最多再过多久直接 abort（秒），同原来 Sanic 的 close_timeout。abort 会丢掉写缓冲里还没发出的
 # 数据，太短的话链路慢、积压多的客户端收不到 close 帧（比如顶号的 4001）
@@ -89,241 +89,77 @@ class WorkerControl(Protocol):
         ...
 
 
-# fail() 起的关闭任务：asyncio 只弱引用 task，连接对象没了之后由这里持有，直到关完
-_closing_tasks: set[asyncio.Task] = set()
+class AiohttpWsConnection(core.WsConn):
+    """
+    一条升级完的 ws 连接，`WsConnection`（契约见 hetu/server/conn.py）在 aiohttp 上的实现。收发、心跳、关闭都在
+    C++ 里（native/src/ws.cpp），这里只是把 aiohttp 的 transport 交给它，再带上连接的编号和来路。
 
+    A WebSocket connection served through an aiohttp transport.
+    """
 
-def _discard_closing_task(task: asyncio.Task) -> None:
-    _closing_tasks.discard(task)
-    if not task.cancelled():
-        task.exception()  # close() 自己出的错不用管，别在 gc 时报 "never retrieved"
+    __slots__ = ("client_ip", "conn_id", "request")
+
+    def __init__(
+        self, request: web.BaseRequest, client_ip: str, options: Mapping[str, Any]
+    ) -> None:
+        super().__init__(
+            request.transport,
+            request.protocol,
+            request.writer.drain,
+            close_timeout=CLOSE_TIMEOUT,
+            abort_timeout=ABORT_TIMEOUT,
+            **options,
+        )
+        self.conn_id = next_conn_id()
+        self.client_ip = client_ip
+        self.request = request
 
 
 class HeTuWebSocketResponse(web.WebSocketResponse):
     """
-    close() 一进来就挂上 abort 兜底（`arm_abort`）。aiohttp 自己发起的关闭（收到协议错误的帧、对端的
-    close 帧、handler 返回时的 write_eof）也在 ABORT_TIMEOUT 内断开：aiohttp 的 close() 等 drain 不受
-    任何超时约束，心跳也已经停了，对端不读数据时会一直卡着。
+    用 aiohttp 做 HTTP 升级（校验请求头、回 101），之后的收发换成 `AiohttpWsConnection`。
 
-    A WebSocketResponse whose close() always arms an abort fallback.
+    - `_post_start`：aiohttp 回完 101 在这里装上自己的帧解析、起心跳，改成把连接对象装到那个位置
+      （`protocol.set_parser`）：之后来了数据 aiohttp 调它的 `feed_data`，断线时调 `feed_eof`；
+    - `write_eof`：处理函数返回时 aiohttp 用它关连接。连接由我们自己关，什么也不做。
+
+    `_post_start` 是 aiohttp 的私有方法，它的签名、这里依赖的约定由
+    tests/test_aiohttp_adapter.py::test_aiohttp_parser_hook_contract 盯着。
+
+    Lets aiohttp do the HTTP upgrade, then hands the transport to `AiohttpWsConnection`.
     """
 
-    _hetu_request: web.BaseRequest | None = None
-    _hetu_abort: asyncio.TimerHandle | None = None
+    conn: AiohttpWsConnection
 
-    async def prepare(self, request: web.BaseRequest) -> Any:
-        self._hetu_request = request
-        return await super().prepare(request)
+    def __init__(self, client_ip: str, options: Mapping[str, Any]) -> None:
+        # 不协商 permessage-deflate：HeTu 自己有 zlib 层，浏览器又一定会请求压缩
+        super().__init__(compress=False)
+        self._hetu_args = client_ip, options
 
-    async def close(
-        self, *, code: int = WSCloseCode.OK, message: bytes = b"", drain: bool = True
-    ) -> bool:
-        self.arm_abort()
-        return await super().close(code=code, message=message, drain=drain)
+    @override
+    def _post_start(self, request: Any, protocol: Any, writer: Any) -> None:
+        self.conn = AiohttpWsConnection(request, *self._hetu_args)
+        request.protocol.set_parser(self.conn)
+        request.protocol.keep_alive(False)
 
-    def arm_abort(self) -> None:
-        """ABORT_TIMEOUT 秒后 abort 这条连接的 transport（已经断开的什么也不做）。重复调用只挂一次"""
-        if self._hetu_abort is None:
-            self._hetu_abort = asyncio.get_running_loop().call_later(
-                ABORT_TIMEOUT, self._abort_transport
-            )
-
-    def _abort_transport(self) -> None:
-        request = self._hetu_request
-        transport = request.transport if request is not None else None
-        if transport is not None:
-            transport.abort()
+    @override
+    async def write_eof(self, data: bytes = b"") -> None:
+        pass
 
 
-class AiohttpWsConnection:
+def ws_options(config: Mapping[str, Any]) -> dict[str, Any]:
     """
-    把 aiohttp 的 WebSocketResponse 包成 `WsConnection`（契约见 hetu/server/conn.py）。
+    建连接（`core.WsConn`）用的配置项：
 
-    - `recv` 把 aiohttp 的 CLOSE / CLOSING / CLOSED / ERROR 消息都转成 `ConnectionClosed`。ERROR 里的
-      `WebSocketError`（帧格式错、消息超长等）记成协议错误：aiohttp 不把它存进 `ws.exception()`。
-    - `fail` 按设计稿 §5.4.2：
-      - 同步置标记，之后的收发立即抛 `ConnectionClosed`；
-      - 关闭任务 eager 启动，带码的 close 帧在 fail 返回前就写出去，handler 返回时 aiohttp 的
-        `write_eof()` 不会把它盖成 1000；正在等的 recv 由 aiohttp 的 close() 塞一条 CLOSING 叫醒；
-      - `ABORT_TIMEOUT` 秒后 abort 兜底（见 `HeTuWebSocketResponse`）。abort 之后，卡住的 send、在等的
-        recv 都会醒来，都抛 `ConnectionClosed`。
-    - fail 不 pause_reading（和设计稿最初写的不同）：close() 要读对端回的 close 帧，暂停读取的话每次都
-      要等满 `CLOSE_TIMEOUT` 才关 TCP。fail 之后收到的消息不再交出去（recv 收到后再看一次标记）。
-    - `stop_receiving`（关服排空）：之后的 recv 抛 `Draining`；正在等的 recv 用取消叫醒，转成 `Draining`。
-      aiohttp 的读缓冲对取消是安全的：叫醒时刚到的消息留在缓冲里，不会交出去，也就不会执行。
-    - `wait_closed` 等到连接关了：被 fail 了，或者发现对端已经断开（recv 收到关闭、send 发现连接断了）。
-      关服排空按它判断排空完没有：对端已经断开的连接没有要发的东西了，不用等它跑完断线 System。
-
-    Adapts an aiohttp WebSocketResponse to `WsConnection`.
-    """
-
-    __slots__ = (
-        "_closed",
-        "_closed_event",
-        "_draining",
-        "_failed",
-        "_protocol_error",
-        "_receiving",
-        "_wakeup_pending",
-        "_ws",
-        "client_ip",
-        "close_code",
-        "conn_id",
-        "request",
-    )
-
-    def __init__(
-        self,
-        request: web.Request,
-        ws: HeTuWebSocketResponse,
-        conn_id: str,
-        client_ip: str,
-    ) -> None:
-        self.conn_id = conn_id
-        self.client_ip = client_ip
-        self.request = request
-        self.close_code: int | None = None
-        self._ws = ws
-        self._failed = False
-        # 连接关了：被 fail 了，或者发现对端已经断开。见 wait_closed
-        self._closed = False
-        self._closed_event: asyncio.Event | None = None
-        self._protocol_error: BaseException | None = None
-        # 关服排空：不再交出新消息
-        self._draining = False
-        # 正在 recv 里等着的 task，和 stop_receiving 为了叫醒它发的取消还没送到
-        self._receiving: asyncio.Task | None = None
-        self._wakeup_pending = False
-
-    async def recv(self, timeout: float | None = None) -> str | bytes | None:
-        if self._failed:
-            raise ConnectionClosed
-        if self._draining:
-            raise Draining
-        task = asyncio.current_task()
-        # 进来时的取消计数：叫醒用的取消撤销之后还比它多，就是同时还有别的取消请求（同 asyncio.timeout）
-        cancelling = task.cancelling() if task is not None else 0
-        self._receiving = task
-        try:
-            msg = await self._ws.receive(timeout)
-        except TimeoutError:
-            return None
-        except asyncio.CancelledError:
-            if not self._wakeup_pending:
-                raise
-            # stop_receiving 为了叫醒这里发的取消：不是真的取消，撤销掉。同时还有别的取消请求时照常抛
-            self._wakeup_pending = False
-            if task is not None and task.uncancel() > cancelling:
-                raise
-            raise Draining from None
-        finally:
-            self._receiving = None
-        if self._failed:
-            # 等的时候连接被 fail 了：之后才轮到的消息不再交出去
-            raise ConnectionClosed
-        if msg.type is WSMsgType.BINARY or msg.type is WSMsgType.TEXT:
-            return msg.data
-        if msg.type is WSMsgType.ERROR and isinstance(msg.data, WebSocketError):
-            self._protocol_error = msg.data
-        # 对端关了、连接断了、协议出错（aiohttp 已经在关 transport）：之后收不到也发不出了
-        self._mark_closed()
-        raise ConnectionClosed
-
-    async def send(self, data: str | bytes) -> None:
-        if self._failed or self._ws.closed:
-            self._mark_closed()
-            raise ConnectionClosed
-        try:
-            if isinstance(data, str):
-                await self._ws.send_str(data)
-            else:
-                await self._ws.send_bytes(data)
-        except ConnectionError as e:  # 含 aiohttp 的 ClientConnectionResetError
-            self._mark_closed()
-            raise ConnectionClosed from e
-        if self._failed:
-            # 卡在 drain 上的时候连接被 fail 了：abort 之后 drain 正常返回，这一帧多半没发出去
-            raise ConnectionClosed
-
-    def stop_receiving(self) -> None:
-        """
-        关服排空：不再收新消息。之后的 recv 抛 `Draining`；正在等的 recv 马上醒来抛它。发送不受影响。
-
-        Stop handing out messages; a pending recv raises Draining.
-        """
-        if self._draining:
-            return
-        self._draining = True
-        if self._receiving is not None and not self._wakeup_pending:
-            self._wakeup_pending = True
-            self._receiving.cancel()
-
-    async def wait_closed(self) -> None:
-        """
-        等到这条连接关了：被 fail 了，或者发现对端已经断开（已经关了就马上返回）。之后它不会再发出东西。
-
-        Wait until the connection is failed or found closed by the peer.
-        """
-        if self._closed:
-            return
-        if self._closed_event is None:
-            self._closed_event = asyncio.Event()
-        await self._closed_event.wait()
-
-    def _mark_closed(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if self._closed_event is not None:
-            self._closed_event.set()
-
-    def fail(self, code: int, reason: str) -> None:
-        if self._failed:
-            return
-        self._failed = True
-        if not self._closed:
-            # 对端先断开的（recv / send 已经发现了）不记：那是客户端断的，之后本端再 fail 只是收尾
-            self.close_code = code
-        self._mark_closed()
-        # ws 已经关了（对端关的、心跳超时直接关了 transport）也要挂 abort 兜底：transport.close() 会一直
-        # 等着把写缓冲发完
-        self._ws.arm_abort()
-        if not self._ws.closed:
-            # 用 Task 构造而不是 create_task(..., eager_start=True)：uvloop 的 create_task 不收这个参数
-            task = asyncio.Task(
-                self._ws.close(code=code, message=reason.encode()),
-                loop=asyncio.get_running_loop(),
-                eager_start=True,
-            )
-            _closing_tasks.add(task)
-            task.add_done_callback(_discard_closing_task)
-
-    def protocol_error(self) -> BaseException | None:
-        if self._protocol_error is not None:
-            return self._protocol_error
-        exc = self._ws.exception()
-        return exc if isinstance(exc, WebSocketError) else None
-
-
-def ws_response_options(config: Mapping[str, Any]) -> dict[str, Any]:
-    """
-    建 WebSocketResponse 的参数。aiohttp 和原来 Sanic 不一样的默认值都显式设置（设计稿 §5.4.2）：
-
-    - 不协商 permessage-deflate：HeTu 自己有 zlib 层，浏览器又一定会请求压缩；
-    - 消息上限是 `WEBSOCKET_MAX_SIZE`：aiohttp 判超限用的是 `>=`，所以加 1，刚好等于上限的消息能收；
-      超限以 1009 关闭。None 不限；0 和原来 Sanic 一样，只收空消息；
-    - 每 `WEBSOCKET_PING_INTERVAL` 秒发一次 ping，等 pong 的时间是它的一半，超时直接关 transport（不发
-      close 帧）。没配就不发；
-    - 关闭时等对端回 close 帧 `CLOSE_TIMEOUT` 秒。
+    - max_size：`WEBSOCKET_MAX_SIZE`，消息超过它以 1009 关闭，刚好等于的能收。None 不限；0 只收空消息；
+    - ping_interval：每 `WEBSOCKET_PING_INTERVAL` 秒没收到东西就发一次 ping，再过它的一半还没动静就断开（不发
+      close 帧）。没配就不发。
     """
     max_size = config.get("WEBSOCKET_MAX_SIZE")
     ping_interval = config.get("WEBSOCKET_PING_INTERVAL")
     return {
-        "compress": False,
-        "max_msg_size": int(max_size) + 1 if max_size is not None else 0,
-        "heartbeat": float(ping_interval) if ping_interval else None,
-        "autoping": True,
-        "timeout": CLOSE_TIMEOUT,
+        "max_size": int(max_size) if max_size is not None else None,
+        "ping_interval": float(ping_interval) if ping_interval else None,
     }
 
 
@@ -352,7 +188,7 @@ class AiohttpServer:
         self.connections: set[AiohttpWsConnection] = set()
         # 开始关服了：之后才登记的连接（停止监听之前接进来、还在握手的）由 handler 自己马上 fail
         self.stopping = False
-        self.ws_options = ws_response_options(config)
+        self.ws_options = ws_options(config)
         self.drain_timeout = float(config["SHUTDOWN_DRAIN_TIMEOUT"])
         # 排空的截止时刻（事件循环时间），第一次排空时定下
         self._drain_deadline: float | None = None
@@ -512,9 +348,9 @@ async def _websocket_handler(request: web.Request) -> web.StreamResponse:
             # 正文和短连接的 429 不同，运维能分清是哪个限制；要等的是这个 IP 的某个匿名连接登录或断开，算不出
             # 时间，不带 Retry-After
             return web.Response(status=429, text="Too Many Anonymous Connections")
-        ws = HeTuWebSocketResponse(**server.ws_options)
+        ws = HeTuWebSocketResponse(ip, server.ws_options)
         await ws.prepare(request)
-        conn = AiohttpWsConnection(request, ws, next_conn_id(), ip)
+        conn = ws.conn
         server.connections.add(conn)
         if server.stopping:
             # 停止监听之前接进来、这时才握完手：赶上关服了，收不到关服时的 fail，自己断开
@@ -527,15 +363,13 @@ async def _websocket_handler(request: web.Request) -> web.StreamResponse:
                 anonymous_slot=slot,
             )
         except Exception:
-            # serve_connection 不该抛异常。真抛了，aiohttp 走它的出错处理，不会再调 close()，客户端连
-            # close 帧都收不到：先给一个服务端出错的码（客户端可以重连）
+            # serve_connection 不该抛异常。真抛了，给一个服务端出错的码（客户端可以重连），不是下面的正常关闭
             close_connection(conn, connection.CLOSE_INTERNAL_ERROR)
             raise
         finally:
             server.connections.discard(conn)
-            # 不管连接怎么结束的，都保证 TCP 在 ABORT_TIMEOUT 内断开：fail 过的不会再来一次；没 fail 过的
-            # （对端关的、心跳超时的、关服排空时还没握完手的）这里补上 abort 兜底，对端不读数据时
-            # transport.close() 会一直等着把缓冲发完
+            # 还开着的（关服排空时还没握完手的）在这里关。已经关了的什么也不做。不管怎么关的，对端不读数据时最多
+            # ABORT_TIMEOUT 秒就强行断开
             conn.fail(WSCloseCode.GOING_AWAY if server.stopping else WSCloseCode.OK, "")
     return ws
 
