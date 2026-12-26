@@ -264,3 +264,16 @@ class Pool:
     def counts(self) -> dict[str, int]:
         """空闲、在用、在排空、在连接、在排队的各有几个"""
     def close(self) -> None: ...
+
+# ---------------- 连接的消息管道（pipeline.cpp） ----------------
+
+class Codec:
+    """一条连接的消息管道，经 `MessagePipeline.codec` 建"""
+
+    def __init__(
+        self, steps: Iterable[tuple[Any, ...]], max_decoded: int | None = None
+    ) -> None:
+        """steps 是各层的 `native_step_`；某一层解完超过 max_decoded 字节就抛 `DecodedTooLarge`"""
+    def encode(self, message: Any, /) -> bytes:
+        """编成要发的字节。压缩、加密都是按顺序的流，编出来的要马上发，中间不能再编别的"""
+    def decode(self, data: bytes, /) -> Any: ...

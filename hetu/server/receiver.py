@@ -18,8 +18,8 @@ from ..common.helper import brief
 from ..endpoint import connection
 from ..endpoint.response import RejectResponse, ResponseToClient
 from ..i18n import _
+from ..native import core
 from .conn import ConnectionClosed, Draining
-from .pipeline.pipeline import PipeContext, ServerMessagePipeline
 
 if TYPE_CHECKING:
     from ..data.sub import SubscriptionBroker
@@ -329,7 +329,7 @@ async def sub_call(
 
 async def client_handler(
     conn: WsConnection,
-    pipe_ctx: PipeContext,
+    codec: core.Codec,
     executor: EndpointExecutor,
     broker: SubscriptionBroker,
     push_queue: asyncio.Queue,
@@ -342,7 +342,6 @@ async def client_handler(
     关服排空时（recv 抛 Draining）不再收新消息：已经收到的这条照常执行完，在后台跑的订阅后半段等它们
     做完，再往 push_queue 塞 PUSH_DRAINED，由发送循环发完回复后断开。这时返回 True，其余情况返回 None
     """
-    pipe = ServerMessagePipeline()
     ctx = executor.context
     last_data = None
     cancelled = False
@@ -372,7 +371,7 @@ async def client_handler(
                 break  # if not byte frame, close connection
             # 转换消息到array
             try:
-                last_data = pipe.decode(pipe_ctx, message)
+                last_data = codec.decode(message)
             except Exception as e:  # 报文来自客户端，解不开都算格式错
                 raise ValueError(
                     f"Invalid message encoding: {type(e).__name__}:{e}"

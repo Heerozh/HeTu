@@ -199,6 +199,9 @@ async def _serve_connection(
             close_connection(conn, connection.CLOSE_REJECTED)
         return False
 
+    # 之后的消息都由内核编解码
+    codec = msg_pipe.codec(pipe_ctx)
+
     # 初始化Context，一个连接一个Context
     context = SystemContext(
         caller=0,
@@ -390,7 +393,7 @@ async def _serve_connection(
             # 如果关闭了replay，为了速度不执行下面的字符串序列化
             if replay.isEnabledFor(logging.DEBUG):
                 replay.debug(">>> " + str(reply))
-            return msg_pipe.encode(pipe_ctx, reply)
+            return codec.encode(reply)
 
         # 订阅推送不另开协程：hub 交到门面的待发区时，发送循环空闲就塞 PUSH_UPDATES 叫醒它，由它
         # 直接取走发送。队列满时不塞：那时发送循环不会等在 get() 上，发完队列会回来取待发区
@@ -406,7 +409,7 @@ async def _serve_connection(
         recv_task = runtime.tasks.spawn(
             client_handler(
                 conn,
-                pipe_ctx,
+                codec,
                 endpoint_executor,
                 broker,
                 push_queue,

@@ -1020,13 +1020,18 @@ async def test_setup_failure_closes_with_internal_error(monkeypatch, mod_runtime
 async def test_send_error_closes_with_internal_error(monkeypatch, mod_runtime):
     """发送循环出了意外的异常：以 CLOSE_INTERNAL_ERROR 断开（不留给框架按正常关闭 1000 断开）"""
 
-    def broken_encode(self, pipe_ctx, message, until=-1):
-        if pipe_ctx is not None:  # 握手的回复照常发
-            raise RuntimeError("encode boom")
-        return MessagePipeline.encode(self, pipe_ctx, message, until)
+    class BrokenCodec:
+        def __init__(self, codec):
+            self.decode = codec.decode
 
-    # 只换服务端的，客户端用的是 MessagePipeline
-    monkeypatch.setattr(ServerMessagePipeline, "encode", broken_encode)
+        def encode(self, message):
+            raise RuntimeError("encode boom")
+
+    # 握手的回复不经过它，照常发
+    make = ServerMessagePipeline.codec
+    monkeypatch.setattr(
+        ServerMessagePipeline, "codec", lambda self, ctx: BrokenCodec(make(self, ctx))
+    )
     client, task = await _connect(mod_runtime)
     client.send(["rpc", "report_ctx_timestamp"])
     await _finished(task, 5)

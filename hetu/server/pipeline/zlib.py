@@ -123,7 +123,23 @@ class ZlibLayer(MessageProcessLayer, alias="zlib"):
         try:
             return layer_ctx.decompressor.decompress(message, self.output_cap or 0)
         except Exception as e:
-            logger.exception(
-                f"❌ [📡Pipeline] [Zlib层] 解压失败，异常：{type(e).__name__}:{e}"
-            )
+            self.decode_failed_(message, e)
             raise
+
+    @override
+    def native_step_(self, layer_ctx: Any) -> tuple[Any, ...]:
+        if type(self) is not ZlibLayer or not layer_ctx:
+            return super().native_step_(layer_ctx)
+        return (
+            "zlib",
+            layer_ctx.compressor.compress,
+            layer_ctx.decompressor.decompress,
+            layer_ctx.compressor.flush,
+            self.decode_failed_,
+        )
+
+    def decode_failed_(self, message: Any, e: Exception) -> None:
+        logger.error(
+            f"❌ [📡Pipeline] [Zlib层] 解压失败，异常：{type(e).__name__}:{e}",
+            exc_info=e,
+        )

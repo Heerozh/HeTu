@@ -11,6 +11,7 @@ from typing import Any, ClassVar
 from ...common.helper import brief
 from ...common.singleton import Singleton
 from ...i18n import _
+from ...native import core
 
 logger = logging.getLogger("HeTu.root")
 replay = logging.getLogger("HeTu.replay")
@@ -97,6 +98,16 @@ class MessageProcessLayer:
         对消息进行逆向处理
         """
         raise NotImplementedError()
+
+    def native_step_(self, layer_ctx: Any) -> tuple[Any, ...]:
+        """
+        C++ 内核（`core.Codec`）怎么跑这一层：第一项是种类，后面是直接调的函数，各种类要给什么见
+        native/src/pipeline.cpp 的 `Codec::parse`。
+
+        缺省是调这一层自己的 encode / decode，自定义的层不用管它。内置的 jsonb、zlib、crypto 给出底下的库函数，省掉这两
+        层 Python 调用；继承它们再改写的子类要走缺省的，否则改写的方法就被绕过去了。
+        """
+        return ("python", self.encode, self.decode, layer_ctx)
 
 
 class MessagePipeline:
@@ -213,6 +224,23 @@ class MessagePipeline:
             "最终解码结果必须是JSON类型, 但实际得到: {decoded}"
         ).format(decoded=brief(decoded))
         return decoded
+
+    def codec(self, pipe_ctx: PipeContext) -> core.Codec:
+        """
+        握完手的连接用它收发，和 `encode` / `decode` 一样，由 C++ 内核来跑。交给它之后，这条连接就不能再调
+        `encode` / `decode` 了：压缩的流、加密的计数器两边各走各的，会错开。
+
+        The native codec of one connection. Use it instead of `encode` / `decode` once
+        the handshake is done.
+        """
+        steps = [
+            layer.native_step_(ctx)
+            for layer, disabled, ctx in zip(
+                self._layers, self._disabled, pipe_ctx, strict=True
+            )
+            if not disabled
+        ]
+        return core.Codec(steps, self.max_decoded_size)
 
 
 class ServerMessagePipeline(MessagePipeline, metaclass=Singleton):

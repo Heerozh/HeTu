@@ -56,9 +56,7 @@ class JSONBinaryLayer(MessageProcessLayer, alias="jsonb"):
             self.msg_encoder.encode_into(message, self.buffer)
             return bytes(self.buffer)
         except Exception as e:
-            logger.exception(
-                f"❌ [📡Pipeline] [JsonB层]  JSONB序列化失败，消息：{brief(message)}，异常：{type(e).__name__}:{e}"
-            )
+            self.encode_failed_(message, e)
             raise
 
     @override
@@ -71,7 +69,29 @@ class JSONBinaryLayer(MessageProcessLayer, alias="jsonb"):
         try:
             return self.msg_decoder.decode(message)
         except Exception as e:
-            logger.exception(
-                f"❌ [📡Pipeline] [JsonB层]  JSONB反序列化失败，消息：{brief(message)}，异常：{type(e).__name__}:{e}"
-            )
+            self.decode_failed_(message, e)
             raise
+
+    @override
+    def native_step_(self, layer_ctx: Any) -> tuple[Any, ...]:
+        if type(self) is not JSONBinaryLayer:
+            return super().native_step_(layer_ctx)
+        return (
+            "msgpack",
+            self.msg_encoder.encode,
+            self.msg_decoder.decode,
+            self.encode_failed_,
+            self.decode_failed_,
+        )
+
+    def encode_failed_(self, message: Any, e: Exception) -> None:
+        logger.error(
+            f"❌ [📡Pipeline] [JsonB层]  JSONB序列化失败，消息：{brief(message)}，异常：{type(e).__name__}:{e}",
+            exc_info=e,
+        )
+
+    def decode_failed_(self, message: Any, e: Exception) -> None:
+        logger.error(
+            f"❌ [📡Pipeline] [JsonB层]  JSONB反序列化失败，消息：{brief(message)}，异常：{type(e).__name__}:{e}",
+            exc_info=e,
+        )

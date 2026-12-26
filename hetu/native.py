@@ -15,7 +15,7 @@ Loads the C++ core: the transaction cache, `ctx.repo`, commits, row encoding and
 from .i18n import _
 
 # 和 native/src/module.cpp 的 kApiVersion 一起加一
-API_VERSION = 1
+API_VERSION = 2
 
 _REBUILD = _(
     "从源码安装的，要有 C++ 编译器，再重新编译：uv sync --reinstall-package hetudb"
