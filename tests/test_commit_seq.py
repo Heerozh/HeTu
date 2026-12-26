@@ -8,6 +8,7 @@ import asyncio
 import itertools
 import json
 import logging
+from typing import cast
 
 import numpy as np
 import pytest
@@ -21,12 +22,13 @@ from fixtures.backends import (
     use_redis_backend_only,
     use_redis_family_backend_only,
 )
+from fixtures.commit_payload import build_commit, pack_payload
 from fixtures.testdata import create_ref
 
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import Backend, RaceCondition, TableReference, UniqueViolation
 from hetu.data.backend.base import index_member_, to_sortable_bytes
-from hetu.data.backend.redis_model import RedisModelClient, msg_packer
+from hetu.data.backend.redis_model import RedisModelClient
 
 SnowflakeID().init(1, 0)
 
@@ -491,14 +493,15 @@ async def test_hsetseq_number_wins_over_stray_zero(log_ref, mod_auto_backend):
     async with backend.session("pytest", 1) as session:
         row = _log(comp, 7)
         await session.using(comp).insert(row)
-        keys, payload, seq_rows = master.build_commit_payload_(session.idmap)
+        keys, payload, seq_rows = build_commit(session.idmap)
         session.discard()
-    [cmd] = [cmd for cmd in payload[1] if cmd[0] == "HSETSEQ"]
-    assert "seq" not in cmd[6:-2:2]  # Python 已经把行里的 0 去掉了
-    cmd[6:6] = ["seq", "0"]  # 模拟漏删
-    assert payload[5] == [[raw_seq_counter_key(backend, log_ref, owner=7), 1]]
+    [cmd] = [cmd for cmd in payload[1] if cmd[0] == b"HSETSEQ"]
+    assert b"seq" not in cmd[6:-2:2]  # 组装时已经把行里的 0 去掉了
+    cmd[6:6] = [b"seq", b"0"]  # 模拟漏删
+    counter = raw_seq_counter_key(backend, log_ref, owner=7)
+    assert payload[4] == [[counter.encode(), 1]]
     assert seq_rows == [(comp, [int(row.id)])]
-    resp = await master.commit_script_(keys, [msg_packer.pack(payload)])  # type: ignore
+    resp = await master.commit_script_(keys, [pack_payload(payload)])
     # 有号要发时提交脚本返回各计数器发完之后的值
     assert resp == [b"committed", 1]
     await backend.wait_for_synced()
@@ -508,7 +511,7 @@ async def test_hsetseq_number_wins_over_stray_zero(log_ref, mod_auto_backend):
 async def test_payload_without_commit_seq_unchanged(
     new_component_env, mod_auto_backend
 ):
-    """没有提交序号列的组件，payload 照旧是普通的 HSET，第 6 段为空"""
+    """没有提交序号列的组件，提交内容照旧是普通的 HSET，不带发号的那一段"""
     from hetu.data import BaseComponent, define_component, property_field
 
     @define_component(namespace="pytest", force=True)
@@ -517,16 +520,14 @@ async def test_payload_without_commit_seq_unchanged(
 
     backend: Backend = mod_auto_backend()
     create_ref(Plain, backend)
-    master = backend.master
-    assert isinstance(master, RedisModelClient)
     async with backend.session("pytest", 1) as session:
         await session.using(Plain).insert(Plain.new_row())
-        _keys, payload, seq_rows = master.build_commit_payload_(session.idmap)
+        _keys, payload, seq_rows = build_commit(session.idmap)
         session.discard()
-    # 没有号要发时不带第 6 段：提交脚本读到 nil，不建发号用的表
-    assert len(payload) == 5
+    # 没有号要发时不带最后一段：提交脚本读到 nil，不建发号用的表
+    assert len(payload) == 4
     assert seq_rows == []
-    assert [cmd[0] for cmd in payload[1]] == ["HSET", "ZADD", "ZADD"]
+    assert [cmd[0] for cmd in payload[1]] == [b"HSET", b"ZADD", b"ZADD"]
 
 
 @pytest.mark.parametrize("backend_name", SQLITE_BACKENDS, indirect=True)
@@ -877,7 +878,7 @@ async def test_payload_rejects_seq_update_bypassing_repo(log_ref, mod_auto_backe
     backend: Backend = mod_auto_backend()
     comp = log_ref.comp_cls
     (row_id,) = await _insert(backend, comp, _log(comp, 7))
-    with pytest.raises(ValueError, match="commit_seq 列"):
+    with pytest.raises(ValueError, match="commit_seq"):
         async with backend.session("pytest", 1) as session:
             row = await session.using(comp).get(id=row_id)
             row.seq = 5
@@ -1529,8 +1530,36 @@ async def test_consumers_share_cursor_exactly_once(new_component_env, mod_auto_b
     assert await _done_seqs(backend, done) == list(range(1, total + 1))
 
 
+def _clients(backend: Backend) -> list[RedisModelClient]:
+    """backend 的 master 和各副本"""
+    return cast(list[RedisModelClient], [backend.master, *backend._servants])
+
+
+def _miss_row_once(monkeypatch, backend: Backend, comp, row_id: int) -> set[int]:
+    """
+    取行落到进度不同的副本：第一次要取 comp 的 row_id 这一行时，当作那个节点上还没有它。用例要带 client_reads；返回的集合
+    空了，说明确实漏读过
+    """
+    waiting = {row_id}
+
+    def patch_client(client: RedisModelClient) -> None:
+        fetch = client.hgetall_many_
+
+        async def hgetall_many_(ref, row_ids):
+            rows = await fetch(ref, row_ids)
+            if ref.comp_cls is comp and waiting.intersection(row_ids):
+                rows[list(row_ids).index(waiting.pop())] = {}
+            return rows
+
+        monkeypatch.setattr(client, "hgetall_many_", hgetall_many_)
+
+    for client in _clients(backend):
+        patch_client(client)
+    return waiting
+
+
 async def test_consumer_recovers_row_missed_by_fetch(
-    new_component_env, mod_auto_backend, monkeypatch
+    new_component_env, mod_auto_backend, monkeypatch, client_reads
 ):
     """
     取行落到进度不同的副本（这里模拟成取行时读不到中间那一行）：phantom_check=False 时 range 静默
@@ -1543,25 +1572,9 @@ async def test_consumer_recovers_row_missed_by_fetch(
     create_ref(cursor_comp, backend)
     create_ref(done, backend)
     ids = await _insert(backend, log, *(_log(log, 7) for _ in range(4)))
-    dropped = {ids[2]}  # 3 号
-
-    def drop_once(client):
-        original = client.get_many_array_
-
-        async def patched(ref, row_ids):
-            rows, missing = await original(ref, row_ids)
-            if ref.comp_cls is log and dropped & set(row_ids):
-                lost = dropped.pop()
-                rows = rows[rows["id"] != lost]
-                missing = [*missing, lost]
-            return rows, missing
-
-        monkeypatch.setattr(client, "get_many_array_", patched)
-
-    for client in {id(c): c for c in (backend.master, backend.servant)}.values():
-        drop_once(client)
+    missed = _miss_row_once(monkeypatch, backend, log, ids[2])  # 3 号
     assert await _consume_once(backend, log, cursor_comp, done, owner=7, limit=10) == 4
-    assert not dropped  # 确实漏读过一次
+    assert not missed  # 确实漏读过一次
     assert await _done_seqs(backend, done) == [1, 2, 3, 4]
 
 
@@ -1580,7 +1593,7 @@ async def test_consumer_skips_permanent_gap(new_component_env, mod_auto_backend)
 
 
 async def test_consumer_gap_confirm_on_lagging_replica_races(
-    new_component_env, mod_auto_backend, monkeypatch
+    new_component_env, mod_auto_backend, monkeypatch, client_reads
 ):
     """
     缺号确认这一步本身也可能落到落后的副本、读空，而 master 上其实有这一行：提交时的 CNT 对不上，
@@ -1588,47 +1601,39 @@ async def test_consumer_gap_confirm_on_lagging_replica_races(
     """
     backend: Backend = mod_auto_backend()
     log = def_log()
-    create_ref(log, backend)
+    log_ref = create_ref(log, backend)
     cursor_comp, done, _hot = _def_consumer_tables()
     create_ref(cursor_comp, backend)
     create_ref(done, backend)
     ids = await _insert(backend, log, *(_log(log, 7) for _ in range(4)))
-    dropped = {ids[2]}  # 第一次读取行时漏掉 3 号
-    stale = [True]  # 确认缺号的那次读，假装副本还没有 3 号
+    # 第一次读，取行时漏掉 3 号
+    missed = _miss_row_once(monkeypatch, backend, log, ids[2])
+    stale = [True]  # 确认缺号的那次读（不限行数），假装副本还没有 3 号
+    seq_index = RedisModelClient.index_key(log_ref, "seq")
 
-    def patch(client):
-        fetch, read = client.get_many_array_, client.range_read_
+    def patch_client(client: RedisModelClient) -> None:
+        read = client.zrange_bylex_
 
-        async def patched_fetch(ref, row_ids):
-            rows, missing = await fetch(ref, row_ids)
-            if ref.comp_cls is log and dropped & set(row_ids):
-                lost = dropped.pop()
-                rows, missing = rows[rows["id"] != lost], [*missing, lost]
-            return rows, missing
+        async def zrange_bylex_(idx_key, left, right, desc, limit):
+            members = await read(idx_key, left, right, desc, limit)
+            if idx_key.startswith(seq_index) and limit < 0 and stale and stale.pop():
+                return []
+            return members
 
-        async def patched_read(ref, index_name, left, right, limit, desc, **kwargs):
-            row_ids, obs = await read(
-                ref, index_name, left, right, limit, desc, **kwargs
-            )
-            if ref.comp_cls is log and limit == -1 and stale and stale.pop():
-                del obs.ids[:], obs.members[:]
-                row_ids = []
-            return row_ids, obs
+        monkeypatch.setattr(client, "zrange_bylex_", zrange_bylex_)
 
-        monkeypatch.setattr(client, "get_many_array_", patched_fetch)
-        monkeypatch.setattr(client, "range_read_", patched_read)
-
-    for client in {id(c): c for c in (backend.master, backend.servant)}.values():
-        patch(client)
+    for client in _clients(backend):
+        patch_client(client)
     with pytest.raises(RaceCondition):
         await _consume_once(backend, log, cursor_comp, done, owner=7, limit=10)
+    assert not missed and not stale  # 两次读都动过手脚
     assert await _done_seqs(backend, done) == []
     assert await _consume_once(backend, log, cursor_comp, done, owner=7, limit=10) == 4
     assert await _done_seqs(backend, done) == [1, 2, 3, 4]
 
 
 async def test_consumer_large_gap_is_one_read(
-    new_component_env, mod_auto_backend, monkeypatch
+    new_component_env, mod_auto_backend, watched_backend
 ):
     """
     头部裁掉一大段之后，新消费方（游标为 0）确认这一整段缺口只读一次：每段缺口一次闭区间读、提交时
@@ -1642,24 +1647,13 @@ async def test_consumer_large_gap_is_one_read(
     create_ref(done, backend)
     await _insert(backend, log, *(_log(log, 7) for _ in range(203)))
     await _delete_seqs(backend, log, 7, range(1, 201))  # 裁掉头部 1..200
-    calls = []
-
-    def count(client):
-        read = client.range_read_
-
-        async def counted(ref, *args, **kwargs):
-            if ref.comp_cls is log:
-                calls.append(args[:2])
-            return await read(ref, *args, **kwargs)
-
-        monkeypatch.setattr(client, "range_read_", counted)
-
-    for client in {id(c): c for c in (backend.master, backend.servant)}.values():
-        count(client)
+    watched, commands = watched_backend
     assert (
-        await _consume_once(backend, log, cursor_comp, done, owner=7, limit=10) == 203
+        await _consume_once(watched, log, cursor_comp, done, owner=7, limit=10) == 203
     )
-    assert len(calls) == 2  # 往后读一次、确认 1..200 这段缺口一次
+    index_reads = [c.args[1] for c in commands.log if c.name == "ZRANGE"]
+    # 往后读一次、确认 1..200 这段缺口一次
+    assert len([key for key in index_reads if b":Log:" in key]) == 2
     assert await _done_seqs(backend, done) == [201, 202, 203]
 
 
@@ -1689,7 +1683,7 @@ async def test_payload_rejects_group_move_bypassing_repo(log_ref, mod_auto_backe
     backend: Backend = mod_auto_backend()
     comp = log_ref.comp_cls
     (row_id,) = await _insert(backend, comp, _log(comp, 7))
-    with pytest.raises(ValueError, match="commit_seq 列"):
+    with pytest.raises(ValueError, match="commit_seq"):
         async with backend.session("pytest", 1) as session:
             row = await session.using(comp).get(id=row_id)
             row.owner = 8

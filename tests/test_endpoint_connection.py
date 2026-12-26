@@ -2,9 +2,11 @@ import asyncio
 import time
 
 import pytest
+from fixtures.repo_impl import shadow_client, use_client_reads, wrap_session_client
 
-import hetu.endpoint.connection as connection
 from hetu.common.snowflake_id import SnowflakeID
+from hetu.data.backend.redis_model import RedisModelClient
+from hetu.endpoint import connection
 from hetu.endpoint.executor import EndpointExecutor
 
 SnowflakeID().init(1, 0)
@@ -346,35 +348,27 @@ async def test_alive_checker_kicked_reads_replica(mod_test_app, tbl_mgr, new_ctx
 
 def _lag_connection_reads(monkeypatch, conn_id: int, misses: int) -> list[int]:
     """
-    模拟副本滞后：事务里按 id 读 Connection 表 conn_id 那一行时，前 misses 次返回空（副本还没同步到），之后
-    照常读。包的是 Session.master_or_servant 拿到的 client（事务读都经它），返回的列表每读一次记一个
+    模拟副本滞后：事务里取 Connection 表 conn_id 那一行时，前 misses 次读不到（副本还没同步到），之后照常读。
+    返回的列表每取一次记一个。只管事务里的读，调用前的顶号核查（servant_get）照常
     """
-    from hetu.data.backend.session import Session
-
-    original = Session.master_or_servant
+    use_client_reads(monkeypatch)
     state = {"misses": misses}
     reads: list[int] = []
 
-    class Lagging:
-        def __init__(self, client):
-            self._client = client
+    def lagging(client: RedisModelClient) -> RedisModelClient:
+        fetch = client.hgetall_many_
 
-        def __getattr__(self, name):
-            return getattr(self._client, name)
-
-        async def get(self, ref, row_id, *args, **kwargs):
-            if ref.comp_cls is connection.Connection and int(row_id) == conn_id:
+        async def hgetall_many_(ref, row_ids):
+            if ref.comp_cls is connection.Connection and list(row_ids) == [conn_id]:
                 reads.append(1)
                 if state["misses"] > 0:
                     state["misses"] -= 1
-                    return None
-            return await self._client.get(ref, row_id, *args, **kwargs)
+                    return [{}]
+            return await fetch(ref, row_ids)
 
-    monkeypatch.setattr(
-        Session,
-        "master_or_servant",
-        property(lambda self: Lagging(original.fget(self))),  # type: ignore[union-attr]
-    )
+        return shadow_client(client, hgetall_many_=hgetall_many_)
+
+    wrap_session_client(monkeypatch, lagging)
     return reads
 
 
@@ -451,9 +445,14 @@ async def test_first_login_does_not_read_own_row_by_id(
     """第一次登录不多读：只有之前某次登录可能已经提交（行的状态不是"没有"）时，才先按 id 读一次本连接的行"""
     executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
     await executor.initialize("")
-    reads = _lag_connection_reads(monkeypatch, executor.context.connection_id, misses=0)
+    conn_id = executor.context.connection_id
+    reads = _lag_connection_reads(monkeypatch, conn_id, misses=0)
     assert (await executor.execute("login", 93))[0]
     assert reads == []
+    table = executor.alive_checker.conn_tbl
+    async with table.session() as session:  # 对照：事务里按 id 读一次，数得到
+        await session.using(connection.Connection).get(id=conn_id)
+    assert reads == [1]
     monkeypatch.undo()
     await executor.terminate()
 
@@ -511,18 +510,10 @@ async def test_confirmed_kick_is_remembered(mod_test_app, tbl_mgr, new_ctx):
 
 # ==== Connection 行推迟到登录时插入（设计稿 2026-11-29-lazy-connection-row §3.1–3.4）====
 
-_IO_METHODS = (
-    "get",
-    "get_many",
-    "get_many_array_",
-    "range",
-    "range_read_",
-    "range_index_",
-    "commit",
-    "direct_set",
-    "is_synced",
-)
-_READ_METHODS = _IO_METHODS[:6]
+# ctx.repo 每次读之前取一次内核的连接池，有的话在上面直接收发，没有的经过后面三个
+_REPO_READ_METHODS = ("read_pool_", "zrange_bylex_", "hgetall_many_", "zlexcount_")
+_READ_METHODS = ("get", "get_many", "range", "range_index_", *_REPO_READ_METHODS)
+_IO_METHODS = (*_READ_METHODS, "commit", "direct_set", "is_synced")
 
 
 def _mock_io(stack, clients, names=_IO_METHODS) -> list:
@@ -558,14 +549,17 @@ async def test_initialize_and_anonymous_calls_touch_no_backend(
     from contextlib import ExitStack
 
     executor = EndpointExecutor("pytest", tbl_mgr, new_ctx())
-    backend = executor.alive_checker.conn_tbl.backend
+    table = executor.alive_checker.conn_tbl
     with ExitStack() as stack:
-        mocks = _mock_io(stack, _all_clients(backend))
+        mocks = _mock_io(stack, _all_clients(table.backend))
         await executor.initialize("203.0.113.9")
         ok, _ = await executor.execute("report_ctx_timestamp")
         assert ok
         await executor.terminate()
         assert sum(m.call_count for m in mocks) == 0
+        async with table.session() as session:  # 对照：事务里读一次，数得到
+            await session.using(connection.Connection).get(id=1)
+        assert sum(m.call_count for m in mocks) > 0
     ctx = executor.context
     assert ctx.connection_id != 0
     assert ctx.address == "203.0.113.9"
@@ -783,9 +777,10 @@ async def test_login_again_when_replicas_disagree(
     ok, _ = await executor.execute("login", 73)
     assert not ok
     await table.backend.wait_for_synced()
-    _lag_connection_reads(monkeypatch, executor.context.connection_id, misses=1)
+    reads = _lag_connection_reads(monkeypatch, executor.context.connection_id, misses=1)
     ok, rsp = await executor.execute("login", 73)
     assert ok and rsp.message["id"] == 73  # type: ignore[union-attr]
+    assert len(reads) > 1  # 第一次没读到，之后读到了
     row = await _row(table, executor.context.connection_id)
     assert row is not None and row.owner == 73
     await executor.terminate()
@@ -821,16 +816,14 @@ async def test_login_again_after_lost_reply_and_kick(
 
 
 async def test_relogin_with_stale_owner_index_does_not_skip_the_kick(
-    monkeypatch, mod_test_app, tbl_mgr, new_ctx
+    monkeypatch, mod_test_app, tbl_mgr, new_ctx, client_reads
 ):
     """
     之前那次登录已经提交（回复丢了），之后被别处登录打了标记。再登录时按 id 读本行落到同步了的副本（owner=0），按
     owner 读落到更旧的副本（索引里 owner 等于用户的还是本行），取到的是缓存里那份 owner=0 的本行。不能把它当成
     "已登录的旧连接就是自己"直接返回成功：那样对方没被顶，本连接之后反被判成被顶号。要重读，照常顶掉对方、改回自己
     """
-    import copy
-
-    from hetu.data.backend.session import Session
+    from hetu.data.backend.base import member_row_id_
 
     executor1 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
     await executor1.initialize("")
@@ -841,58 +834,45 @@ async def test_relogin_with_stale_owner_index_does_not_skip_the_kick(
     await table.backend.wait_for_synced()
 
     # 记下此刻（别处登录之前）按 owner 读索引的结果，之后当成落后的副本重放一次
-    original = Session.master_or_servant
-    captured: dict = {}
+    owner_index = RedisModelClient.index_key(table, "owner")
+    stale: list[bytes] = []
 
-    class Recording:
-        def __init__(self, client):
-            self._client = client
+    def recording(client: RedisModelClient) -> RedisModelClient:
+        async def zrange_bylex_(idx_key, *args):
+            members = await client.zrange_bylex_(idx_key, *args)
+            if idx_key == owner_index:
+                stale.extend(members)
+            return members
 
-        def __getattr__(self, name):
-            return getattr(self._client, name)
-
-        async def range_read_(self, ref, index_name, *args, **kwargs):
-            result = await self._client.range_read_(ref, index_name, *args, **kwargs)
-            if ref.comp_cls is connection.Connection and index_name == "owner":
-                captured.setdefault("stale", copy.deepcopy(result))
-            return result
+        return shadow_client(client, zrange_bylex_=zrange_bylex_)
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(
-            Session,
-            "master_or_servant",
-            property(lambda s: Recording(original.fget(s))),  # type: ignore[union-attr]
-        )
+        wrap_session_client(mp, recording)
         async with table.session() as session:
             assert await session.using(connection.Connection).get(owner=174)
-    assert captured["stale"][0] == [executor1.context.connection_id]
+    assert [member_row_id_(m) for m in stale] == [executor1.context.connection_id]
 
     executor2 = EndpointExecutor("pytest", tbl_mgr, new_ctx())
     await executor2.initialize("")
     assert (await executor2.execute("login", 174))[0]  # 给 executor1 的行打标记
     await table.backend.wait_for_synced()
 
-    replays = {"left": 1}
+    replayed: list[int] = []
 
-    class StaleOwnerIndex(Recording):
-        async def range_read_(self, ref, index_name, *args, **kwargs):
-            if (
-                ref.comp_cls is connection.Connection
-                and index_name == "owner"
-                and replays["left"] > 0
-            ):
-                replays["left"] -= 1
-                return copy.deepcopy(captured["stale"])
-            return await self._client.range_read_(ref, index_name, *args, **kwargs)
+    def stale_once(client: RedisModelClient) -> RedisModelClient:
+        async def zrange_bylex_(idx_key, *args):
+            if idx_key == owner_index and not replayed:
+                replayed.append(1)
+                return list(stale)
+            return await client.zrange_bylex_(idx_key, *args)
+
+        return shadow_client(client, zrange_bylex_=zrange_bylex_)
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(
-            Session,
-            "master_or_servant",
-            property(lambda s: StaleOwnerIndex(original.fget(s))),  # type: ignore[union-attr]
-        )
+        wrap_session_client(mp, stale_once)
         ok, rsp = await executor1.execute("login", 174)
     assert ok and rsp.message["id"] == 174  # type: ignore[union-attr]
+    assert replayed  # 确实读到过那份旧的
     mine = await _row(table, executor1.context.connection_id)
     theirs = await _row(table, executor2.context.connection_id)
     assert mine is not None and mine.owner == 174
@@ -1035,8 +1015,9 @@ async def test_terminate_warns_only_when_row_must_exist(
         await executor1.terminate()
         assert any(str(conn_id) in r.getMessage() for r in caplog.records)
         caplog.clear()
-        _lag_connection_reads(mp, executor2.context.connection_id, misses=1000)
+        reads = _lag_connection_reads(mp, executor2.context.connection_id, misses=1000)
         await executor2.terminate()
+        assert reads  # 去删过，读不到
         assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     await connection.del_connection(tbl_mgr, conn_id)  # 桩撤掉之后把漏下的那行删掉
 
@@ -1062,6 +1043,7 @@ async def test_logged_in_connection_reads_no_master(
     backend = executor1.alive_checker.conn_tbl.backend
     with ExitStack() as stack:
         reads = _mock_io(stack, [backend.master], _READ_METHODS)
+        by_repo = _mock_io(stack, backend._servants, _REPO_READ_METHODS)
         await executor1.initialize("")
         assert (await executor1.execute("login", 101))[0]
         assert (await executor1.execute("report_ctx_timestamp"))[0]
@@ -1071,6 +1053,7 @@ async def test_logged_in_connection_reads_no_master(
         await executor1.alive_checker.kicked(executor1.context)
         await executor2.terminate()
         await executor1.terminate()
+        assert sum(m.call_count for m in by_repo) > 0  # 事务的读数得到
         assert sum(m.call_count for m in reads) == 0
 
 

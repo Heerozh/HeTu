@@ -1,31 +1,29 @@
 local cmsgpack = cmsgpack
 local unpack = unpack
 local redis_call = redis.call
-local string_match = string.match
 local ipairs = ipairs
 
 -- ARGV[1] 是 msgpack 序列化的 payload
--- 结构: [ [checks...], [pushes...], {deleted...}, [table_pubs...], [value_chans...], [seq_allocs...] ]
+-- 结构: [ [checks...], [pushes...], [table_pubs...], [value_chans...], [seq_allocs...] ]
 local payload = cmsgpack.unpack(ARGV[1])
 local checks = payload[1]
 local pushes = payload[2]
-local deleted = payload[3]
-local table_pubs = payload[4]
-local value_chans = payload[5]
+local table_pubs = payload[3]
+local value_chans = payload[4]
 -- 提交序号列（commit_seq）这次要发的号：[[计数器 key, 个数], ...]。没有号要发时不带这一段，
 -- 下面相关的表、循环都不建：所有提交都走这个脚本，不能让不用提交序号列的也多付开销
-local seq_allocs = payload[6]
+local seq_allocs = payload[5]
 -- 提交成功的返回值：没有号要发时是 "committed"；有号要发时是 {"committed", 各计数器发完之后的
 -- 值, ...}（顺序同 seq_allocs），Python 侧按 HSETSEQ 的顺序算出每一行拿到的号
 local committed = "committed"
 
 -- ============================================================================
 -- Phase 1: Checks
--- 顺序即优先级：Python 把竞态类（VER、带 RACE 标记的 NX/UNIQ、区间的 CNT）排在
+-- 顺序即优先级：组装时（native/src/commit.cpp）把竞态类（VER、带 RACE 标记的 NX/UNIQ、区间的 CNT）排在
 -- 确定性类前面，这里首个失败即返回，所以同时存在两类冲突时先报 RACE。
 -- ============================================================================
 if checks then
-    -- 同一 payload 内两条 UNIQ 指向同一 (索引, 值) 的兜底（正常由本地 IdentityMap 拦住）
+    -- 同一 payload 内两条 UNIQ 指向同一 (索引, 值) 的兜底（正常由本事务的缓存拦住）
     local seen_uniq = {}
     -- 本次 pushes 要 ZREM 的 (索引 key, member)，UNIQ 查到已有的 member 时才建（常见路径用不到）。
     -- 键带索引 key：同一行两个 unique 列同值时 member 字节一样，只按 member 会把另一列一起豁免
@@ -74,28 +72,23 @@ if checks then
             -- ZRANGE key [val\x00 [val\x00\xff BYLEX LIMIT 0 1
             local res = redis_call("ZRANGE", idx_key, start_val, end_val, "BYLEX", "LIMIT", 0, 1)
             if #res > 0 then
-                -- member 是 值段\x00id 段，id 段是定宽的 hex、不含 0x00，故最后一个 0x00 即终止符；
-                -- deleted 的键也是 id 段（见 redis_model.py 的 ROW_ID_TOKEN_LEN）
-                local row_id = string_match(res[1], ".*%z(.*)$")
-                -- 唯一索引指向的行在本次事务中被删除了，则不算冲突
-                if not deleted[row_id] then
-                    -- 本次提交会把这个 member 移走（同一事务里把值挪到了别的行，比如换槽位）也不算：
-                    -- 被移走的行都有 VER 钉住，库里它的 member 就是本次要 ZREM 的那个
-                    if removed == nil then
-                        removed = {}
-                        if pushes then
-                            for _, cmd in ipairs(pushes) do
-                                if cmd[1] == "ZREM" then
-                                    for i = 3, #cmd do
-                                        removed[cmd[2] .. "\0" .. cmd[i]] = true
-                                    end
+                -- 占着它的 member 本次提交会移走的不算冲突：那一行在本事务里删掉了，或者把值挪到了别的行（比如
+                -- 换槽位）。被移走的行都有 VER 钉住，库里它的 member 就是本次要 ZREM 的那个。
+                -- 只能按 (索引, member) 认，不能只看行 id：别的表里可能删了 id 相同的行
+                if removed == nil then
+                    removed = {}
+                    if pushes then
+                        for _, cmd in ipairs(pushes) do
+                            if cmd[1] == "ZREM" then
+                                for i = 3, #cmd do
+                                    removed[cmd[2] .. "\0" .. cmd[i]] = true
                                 end
                             end
                         end
                     end
-                    if not removed[idx_key .. "\0" .. res[1]] then
-                        return code .. ": Unique violation " .. label
-                    end
+                end
+                if not removed[idx_key .. "\0" .. res[1]] then
+                    return code .. ": Unique violation " .. label
                 end
             end
 

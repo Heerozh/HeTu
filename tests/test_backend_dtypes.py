@@ -6,11 +6,13 @@
 import numpy as np
 import pytest
 from fixtures.backends import raw_index_members
+from fixtures.commit_payload import commit_payload
 from fixtures.testdata import create_ref, def_item
 
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import Backend, RowFormat, TableReference, UniqueViolation
 from hetu.data.backend.base import index_member_
+from hetu.native import core
 
 SnowflakeID().init(1, 0)
 
@@ -359,22 +361,29 @@ def _tricky_rows():
     return {item: items, blob: blobs}
 
 
+def _stored(comp, rows) -> list[dict[bytes, bytes]]:
+    """insert 这些行时写进 Redis 的内容，也就是 HGETALL 读回来的。随机的版本号换回行里的 0"""
+    ref = TableReference(comp, "pytest", 1)
+    idmap = core.SessionCore()
+    for row in rows:
+        idmap.add_insert(ref, row)
+    pushes = commit_payload(idmap)[1]
+    # ["HSET", key, 字段, 值, 字段, 值, …]
+    hashes = [dict(zip(cmd[2::2], cmd[3::2])) for cmd in pushes if cmd[0] == b"HSET"]
+    return [fields | {b"_version": b"0"} for fields in hashes]
+
+
 def test_redis_rows_decode_roundtrip(new_component_env):
-    """Redis 一次解码多行：按提交时的格式（_row_to_db 再编码成 bytes）写出去，解码回来与
-    原行逐字节一致。单行解码（row_decode_ 的 STRUCT）是它的特例，0 行得到空 recarray"""
-    from hetu.data.backend.idmap import _row_to_db
+    """Redis 一次解码多行：提交时写出去的内容，解码回来与原行逐字节一致。单行解码
+    （row_decode_ 的 STRUCT）是它的特例，0 行得到空 recarray"""
     from hetu.data.backend.redis import RedisBackendClient
+    from hetu.data.rows import RowArray
 
     for comp, rows in _tricky_rows().items():
-        raw = [
-            {
-                k.encode(): v if isinstance(v, bytes) else v.encode()
-                for k, v in _row_to_db(row, comp.bytes_fields_).items()
-            }
-            for row in rows
-        ]
+        raw = _stored(comp, rows)
+        assert len(raw) == len(rows)
         decoded = RedisBackendClient.rows_decode_(comp, raw)
-        assert type(decoded) is np.recarray and decoded.dtype == comp.dtypes
+        assert type(decoded) is RowArray and decoded.dtype == comp.dtypes
         assert decoded.tobytes() == rows.tobytes()
         single = RedisBackendClient.row_decode_(comp, raw[1], RowFormat.STRUCT)
         assert single.tobytes() == rows[1].tobytes()

@@ -5,10 +5,14 @@
 #  @email: heeroz@gmail.com
 #  """
 
+import enum
+import json
+
 import numpy as np
 import pytest
 
 from hetu.data import define_component, property_field, BaseComponent
+from hetu.data.backend.redis_model import RedisModelClient
 
 from hetu.common.snowflake_id import SnowflakeID
 
@@ -196,6 +200,48 @@ def test_keyword_define(new_component_env):
         @define_component(namespace="HeTu", volatile=True)
         class sbyte(BaseComponent):
             _ok: bool = property_field(False)
+
+
+def test_python_object_type_define(new_component_env):
+    """
+    字段类型写成 Python 的类（枚举、list、dict 等）：numpy 当成 object 列，存进库里变成文本，读回来是字符串，不再是原来的
+    类型。定义时就报错。枚举写明数字类型就行
+    """
+
+    class Kind(enum.IntEnum):
+        A = 1
+        B = 2
+
+    for annotation, default in ((Kind, Kind.A), (list, []), (dict, {}), (object, 1)):
+        with pytest.raises(ValueError, match="Python对象"):
+            define_component(namespace="pytest", force=True)(
+                type(
+                    "ObjectComp",
+                    (BaseComponent,),
+                    {
+                        "__annotations__": {"kind": annotation},
+                        "kind": property_field(default),
+                    },
+                )
+            )
+
+    @define_component(namespace="pytest", force=True)
+    class EnumComp(BaseComponent):
+        kind: Kind = property_field(Kind.A, dtype=np.int8)
+
+    row = EnumComp.new_row()
+    assert row.kind == Kind.A
+    row.kind = Kind.B
+    assert row.kind == Kind.B and EnumComp.dtypes["kind"] == np.int8
+
+    # 旧库里已经有这种列的，迁移时还要能加载旧 schema、把文本读出来换成新的类型
+    old = json.loads(EnumComp.json_)
+    old["properties"]["kind"]["dtype"] = "|O"
+    old_comp = BaseComponent.load_json(json.dumps(old))
+    reply = {b"id": b"5", b"_version": b"1", b"kind": b"2"}
+    rows = RedisModelClient.rows_decode_(old_comp, [reply])
+    assert rows.kind.astype(np.int8).tolist() == [2]
+    assert old_comp.struct_to_dict(rows[0]) == {"id": 5, "_version": 1, "kind": "2"}
 
 
 def test_numpy_attr_name_define(new_component_env):

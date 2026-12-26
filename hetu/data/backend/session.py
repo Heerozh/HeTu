@@ -9,11 +9,11 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from ...i18n import _
+from ...native import core
 from .base import RaceCondition
-from .idmap import IdentityMap
 from .repo import SessionRepository
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 type CommitFn = Callable[
-    [IdentityMap], Awaitable[dict[type[BaseComponent], dict[int, int]]]
+    [core.SessionCore], Awaitable[dict[type[BaseComponent], dict[int, int]]]
 ]
 type CommitObserver = Callable[
     [Session, CommitFn], Awaitable[dict[type[BaseComponent], dict[int, int]]]
@@ -74,7 +74,7 @@ class Session(AbstractAsyncContextManager):
         self.cluster_id = cluster_id
         self._backend = backend
         self._master = backend.master
-        self._idmap = cast(IdentityMap, object())
+        self._idmap = core.SessionCore()
         self._entered = False
         self.only_master = False
         self.explicit_ids_only = False
@@ -84,17 +84,16 @@ class Session(AbstractAsyncContextManager):
         供未初始化 `SnowflakeID` 的进程（headless client）使用，服务器与 Sandbox 保持 False。
         """
 
-        self.clean()
         # todo 要检测是否在session中又开了一个session，如果是，应该报错，毕竟嵌套session没意义
         #      或者只是在system中不允许开session，因为其他地方他开是明确的，能知道自己嵌套了
         #      或者允许嵌套，但是内部的必须加上lock防止重复运行。但这也意义不大，2者数据互通还是会很多问题
 
     def clean(self):
         """清除Session缓存的数据状态"""
-        self._idmap = IdentityMap()
+        self._idmap = core.SessionCore()
         self._entered = False
 
-    def using(self, comp_cls: type[BaseComponent]):
+    def using(self, comp_cls: type[BaseComponent]) -> SessionRepository:
         return SessionRepository(self, comp_cls)
 
     @property
@@ -111,7 +110,8 @@ class Session(AbstractAsyncContextManager):
             return self._backend.master_or_servant
 
     @property
-    def idmap(self) -> IdentityMap:
+    def idmap(self) -> core.SessionCore:
+        """事务缓存：读过、写过的行，提交时按它组装检查和写入"""
         assert self._entered, "Session must be used in `async with` block"
         return self._idmap
 

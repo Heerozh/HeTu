@@ -24,9 +24,11 @@ from pathlib import Path
 from typing import Any
 
 import griffe
+from api_extras import EXTRAS, SKIP, TOPIC_MAP
 from jinja2 import Environment, FileSystemLoader
 
-from api_extras import EXTRAS, SKIP, TOPIC_MAP
+from hetu.data.backend.repo import IN_CORE
+from hetu.native import core
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCS_API_DIR = REPO_ROOT / "docs" / "api"
@@ -415,6 +417,8 @@ def _collect_methods(cls: type) -> list[dict]:
         # Unwrap classmethod / staticmethod descriptors.
         if isinstance(raw, (classmethod, staticmethod)):
             attr = raw.__func__
+        elif name in IN_CORE and raw is getattr(core.Repo, name):
+            attr = IN_CORE[name]  # Implemented in C++: signature and docs are here.
         else:
             attr = raw
         if not (inspect.isfunction(attr) or inspect.iscoroutinefunction(attr)):
@@ -562,7 +566,7 @@ def _resolve_bases(cls: type, symbol_index: dict[int, Symbol]) -> list[dict]:
     """
     out: list[dict] = []
     for base in cls.__bases__:
-        if base is object:
+        if base in (object, core.Repo):  # core.Repo: an implementation detail
             continue
         sym = symbol_index.get(id(base))
         if sym is not None:

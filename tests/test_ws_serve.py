@@ -986,6 +986,8 @@ async def test_anonymous_connection_touches_no_backend(mod_runtime):
 
     backend = mod_runtime.default_backend
     names = ("get", "get_many", "range", "commit", "direct_set", "is_synced")
+    # ctx.repo 读库：有内核连接池的只经过第一个，没有的经过后面三个
+    names += ("read_pool_", "zrange_bylex_", "hgetall_many_", "zlexcount_")
     with ExitStack() as stack:
         mocks = [
             stack.enter_context(patch.object(client, name, wraps=getattr(client, name)))

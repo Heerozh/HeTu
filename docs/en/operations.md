@@ -60,6 +60,22 @@ pip install .
 python -O -m hetu start --config=./config.yml
 ```
 
+### C++ core
+
+Transaction reads, writes, commits and Redis I/O live in a C++ extension that
+is installed along with `hetudb`. The official image includes it. With `pip` /
+`uv`, prebuilt packages cover Linux (x86-64 and arm64, Alpine included),
+Windows (x86-64) and macOS (Apple silicon). Other platforms install from
+source, which needs a C++20 compiler: `g++` on Linux, the Xcode command line
+tools on macOS, the Visual Studio Build Tools on Windows.
+
+It does not change how you write Systems, and every backend uses it. It cannot
+connect to Redis itself in the cases below; there the traffic goes through
+redis-py, with the same results at a higher CPU cost: native Redis Cluster
+(`raw_clustering`); `rediss://` and `unix://` URLs; URLs with an option it does
+not know, such as `?retry_on_timeout=true`. The first time a worker reads or
+writes a Redis address it logs which of the two that address uses and why.
+
 ## Redis topology
 
 ### Master + read replicas (baseline)
@@ -226,6 +242,10 @@ population while staying consistent.
   shared by all concurrent System calls of a worker. In native cluster mode
   (`raw_clustering`) commits use a pool of their own, so each master node can
   see up to another `workers × max_connections`.
+- Row and index reads and commits use the [C++ core](#c-core)'s own pool, also
+  capped at `max_connections`. The remaining commands use the redis-py pool,
+  which normally holds only a few connections; in the worst case each node
+  sees up to another `workers × max_connections`.
 - Redis caps at ~10K connections per instance; with the defaults that is
   ~150 workers per instance. Scale subscription *throughput* (not connections)
   by adding `servants`: each worker's pub/sub connection and reads are spread

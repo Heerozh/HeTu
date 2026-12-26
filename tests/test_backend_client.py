@@ -10,6 +10,7 @@ from typing import cast
 import msgpack
 import numpy as np
 import pytest
+from fixtures.commit_payload import FIRST_VERSIONS, commit_payload, pack_payload
 
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import Backend, RowFormat, Table, TableReference
@@ -19,9 +20,10 @@ from hetu.data.backend.base import (
     sortable_token,
     to_sortable_bytes,
 )
-from hetu.data.backend.idmap import IdentityMap
+from hetu.data.backend.idmap import RangeObservation
 from hetu.data.backend.redis import RedisBackendClient
-from hetu.data.backend.redis_model import FIRST_VERSION_SPAN, RedisModelClient
+from hetu.data.backend.redis_model import RedisModelClient
+from hetu.native import core
 
 SnowflakeID().init(1, 0)
 
@@ -63,20 +65,14 @@ async def test_redis_serialize_sortable():
     assert b1 > b2
 
 
-async def test_redis_commit_payload(mod_item_model, mod_rls_test_model, monkeypatch):
-    from types import SimpleNamespace
-
-    from hetu.data.backend import redis_model
-
+async def test_redis_commit_payload(mod_item_model, mod_rls_test_model):
     item_ref = TableReference(mod_item_model, "pytest", 1)
     rls_ref = TableReference(mod_rls_test_model, "pytest", 1)
     client = RedisBackendClient.__new__(RedisBackendClient)
     client.is_servant = False
-    # 新插入的行版本号随机起步（见 FIRST_VERSION_SPAN），这里固定成 1 好逐条比对
-    monkeypatch.setattr(redis_model, "random", SimpleNamespace(randrange=lambda _n: 0))
 
     # 建立测试数据
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     checks = []
     pushes = []
 
@@ -394,6 +390,13 @@ async def test_redis_commit_payload(mod_item_model, mod_rls_test_model, monkeypa
     client.lua_commit = mock_lua_commit
     await client.commit(idmap)
 
+    # 新插入的行版本号随机起步，核对过范围就换成 1，好逐条比对
+    inserted = {check[1] for check in json[0] if check[0] == b"NX"}
+    for push in json[1]:
+        if push[0] == b"HSET" and push[1] in inserted:
+            assert push[2] == b"_version" and int(push[3]) in FIRST_VERSIONS
+            push[3] = b"1"
+
     # test
     checks = [  # 先全转换为bytes, 因为msgpack解包后str会变bytes
         [arg.encode() if type(arg) is str else arg for arg in args] for args in checks
@@ -419,7 +422,7 @@ async def test_redis_commit_payload(mod_item_model, mod_rls_test_model, monkeypa
             prefix, row_id = push[1].rsplit(b":id:", 1)
             touched.setdefault(prefix + b":table", set()).add(row_id)
     assert touched  # 本测试有insert/update/delete，必然有变动
-    table_pubs = {pub[0]: set(msgpack.unpackb(pub[1], raw=True)) for pub in json[3]}
+    table_pubs = {pub[0]: set(msgpack.unpackb(pub[1], raw=True)) for pub in json[2]}
     assert table_pubs == touched
     # 值频道：只给声明了 point_sub 的索引，只发"进入"——从 ZADD 的 push 反推 (索引, 值)，
     # ZREM（离开）不发；一个事务每个 (索引, 值) 一条，不带内容
@@ -434,8 +437,8 @@ async def test_redis_commit_payload(mod_item_model, mod_rls_test_model, monkeypa
             sortable, _row_id = push[-1].rsplit(b"\x00", 1)
             expected_values.add(push[1] + b":" + sortable_token(sortable).encode())
     assert expected_values
-    assert len(json[4]) == len(set(json[4]))
-    assert set(json[4]) == expected_values
+    assert len(json[3]) == len(set(json[3]))
+    assert set(json[3]) == expected_values
 
 
 async def test_redis_commit_check_codes(mod_item_model):
@@ -444,7 +447,7 @@ async def test_redis_commit_check_codes(mod_item_model):
     item_ref = TableReference(mod_item_model, "pytest", 1)
     client = RedisBackendClient.__new__(RedisBackendClient)
     client.is_servant = False
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
 
     # 行 A：get(id=)/get(name=) 读空后 insert → id/name 为 RACE，time 未观察 → UNIQUE
     a = mod_item_model.new_row()
@@ -497,17 +500,25 @@ async def test_range_observations_to_check(mod_item_model):
     """哪些 range 观察要单独校验区间：unique 点查命中（该行有数据库态）、读空后本事务写入该值
     （insert 或 update 改成该值，且没删掉数据库态为该值的行）由已有检查覆盖，get 命中只保护
     返回的行，其余都要；完全相同的观察只留一条"""
-    from hetu.data.backend.idmap import RangeObservation
-
     item_ref = TableReference(mod_item_model, "pytest", 1)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
 
-    def observe(index_name: str, point, ids=()):
+    def observe(index_name: str, point, ids=(), **fields) -> str:
+        """登记一次观察，返回它的 key。各条的 key、区间都不同，拿来认是哪一条"""
+        key = f"{index_name}={point}"
+        bound = b"[" + key.encode()
         obs = RangeObservation(
-            index_name, list(ids), (index_name, point), [], (b"", b""), point
+            index_name,
+            list(ids),
+            (bound, bound),
+            [],
+            (b"", b""),
+            point,
+            key=key,
+            **fields,
         )
         idmap.add_range_observation(item_ref, obs)
-        return obs
+        return key
 
     def row(name: str, time: int):
         r = mod_item_model.new_row()
@@ -545,28 +556,23 @@ async def test_range_observations_to_check(mod_item_model):
     nonunique = observe("owner", None, [int(hit.id)])
     ranged = observe("time", None)
     # get 命中：只保护返回的那一行，不校验区间
-    got = RangeObservation(
-        "owner", [int(hit.id)], ("got",), [], (b"", b""), 7, rows_only=True
-    )
-    idmap.add_range_observation(item_ref, got)
+    got = observe("owner", 7, [int(hit.id)], rows_only=True)
 
     # 完全相同的观察去重
     observe("owner", None, [int(hit.id)])
     assert len(idmap.range_observations()[item_ref]) == 8
 
-    to_check = {id(obs) for obs in idmap.range_observations_to_check()[item_ref]}
-    assert to_check == {id(absent_only), id(contradicted), id(nonunique), id(ranged)}
-    assert not {id(s1), id(s2_insert), id(s2_update), id(got)} & to_check
+    to_check = [obs.key for obs in idmap.range_observations_to_check()[item_ref]]
+    assert to_check == [absent_only, contradicted, nonunique, ranged]
+    assert not {s1, s2_insert, s2_update, got} & set(to_check)
 
 
 async def test_count_observation_checks(item_ref, mod_auto_backend):
     """
     count 读的观察（`RangeObservation.count`）在提交路径上：CNT 的期望值是数到的数；去重键
-    带着数目；不参与 `_drop_covered` 的包含判断（没有 members，只保证数目）；带着 point 也
-    不由 unique 检查推出
+    带着数目；同一查询的几次 range 里，被另一次包含的不发，count 不参与这个判断（没有
+    members，只保证数目）；带着 point 也不由 unique 检查推出
     """
-    from hetu.data.backend.idmap import RangeObservation
-
     backend: Backend = mod_auto_backend()
     client = cast(RedisModelClient, backend.master)
     comp = item_ref.comp_cls
@@ -577,37 +583,55 @@ async def test_count_observation_checks(item_ref, mod_auto_backend):
     def counted(n: int) -> RangeObservation:
         return RangeObservation("owner", [], (lo, hi), [], query, key=idx_key, count=n)
 
-    def ranged(rows: dict[int, int]) -> RangeObservation:
-        """同一查询的 range 读，rows 是 {行 id: owner}，读全了（没截断）"""
+    def ranged(rows: dict[int, int], truncated: bool = False) -> RangeObservation:
+        """同一查询的 range 读，rows 是 {行 id: owner}。截断读只观察到最后一行为止"""
         members = [
             index_member_(to_sortable_bytes(np.int64(owner)), row_id)
             for row_id, owner in rows.items()
         ]
+        end = b"[" + members[-1] if truncated else hi
         return RangeObservation(
-            "owner", list(rows), (lo, hi), members, query, key=idx_key
+            "owner", list(rows), (lo, end), members, query, key=idx_key
         )
+
+    def sent(*observations: RangeObservation) -> list[tuple[bytes, int]]:
+        """登记过这些观察的事务，提交时发的 CNT：[(区间上界, 期望的行数)]"""
+        idmap = core.SessionCore()
+        for obs in observations:
+            idmap.add_range_observation(item_ref, obs)
+        idmap.add_insert(item_ref, comp.new_row())  # 有写入才提交
+        cnts = [chk for chk in commit_payload(idmap)[0] if chk[0] == b"CNT"]
+        assert {chk[1] for chk in cnts} <= {idx_key.encode()}
+        assert {chk[2] for chk in cnts} <= {lo}
+        return [(chk[3], chk[4]) for chk in cnts]
 
     # 同一区间：读空的 range、数到 1 的 count、数到 2 的 count、重复的数到 1：留三条，
     # CNT 的期望值分别是 0、1、2
-    idmap = IdentityMap()
-    for obs in (ranged({}), counted(1), counted(2), counted(1)):
+    several = (ranged({}), counted(1), counted(2), counted(1))
+    idmap = core.SessionCore()
+    for obs in several:
         idmap.add_range_observation(item_ref, obs)
     assert [obs.count for obs in idmap.range_observations()[item_ref]] == [None, 1, 2]
-    cnts = [chk for chk in client._range_checks(idmap) if chk[0] == "CNT"]
-    assert sorted(chk[4] for chk in cnts) == [0, 1, 2]
-    assert {chk[1] for chk in cnts} == {idx_key}
+    assert sent(*several) == [(hi, 0), (hi, 1), (hi, 2)]
 
     # 包含判断不碰 count 的观察：读空的 range 与数到 1 的 count 不论先后都留着
-    pair = [ranged({}), counted(1)]
-    assert RedisModelClient._drop_covered(pair) == pair
-    assert RedisModelClient._drop_covered(pair[::-1]) == pair[::-1]
-    # range 之间照旧：同一查询读了两次、内容相同的只留一条，count 的观察另外留着
-    full, again, cnt = ranged({101: 2}), ranged({101: 2}), counted(1)
-    assert RedisModelClient._drop_covered([full, cnt, again]) == [full, cnt]
+    assert sent(ranged({}), counted(1)) == [(hi, 0), (hi, 1)]
+    assert sent(counted(1), ranged({})) == [(hi, 1), (hi, 0)]
+    # 期望的行数也相同时，两条查的是同一件事，只发一条
+    assert sent(counted(0), ranged({})) == [(hi, 0)]
+    # range 之间：同一查询先截断读、再读全，读全的那次包含了前一次，只发它的；count 的观察另外
+    # 留着。先后反过来也一样
+    part, full = ranged({101: 2}, truncated=True), ranged({101: 2, 102: 3})
+    assert sent(part) == [(b"[" + part.members[-1], 1)]
+    assert sent(part, counted(5), full) == [(hi, 2), (hi, 5)]
+    assert sent(full, counted(5), part) == [(hi, 2), (hi, 5)]
+    # 两次之间库里的行变了，谁也不包含谁：都要发
+    moved = ranged({102: 2, 103: 3})
+    assert sent(part, moved) == [(b"[" + part.members[-1], 1), (hi, 2)]
 
     # unique 点查读空、本事务写入了这个值：range 的观察由带 RACE 的 UNIQ 推出，不发 CNT；
     # count 的观察即使带着 point 也照发（它没有 ids，"读空"的判断对它不成立）
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     idmap.mark_absent(item_ref, "name", "new")
     row = comp.new_row()
     row.name = "new"
@@ -620,20 +644,23 @@ async def test_count_observation_checks(item_ref, mod_auto_backend):
         "name", [], name_bounds, [], (b"", b""), "new", key="k", count=0
     )
     idmap.add_range_observation(item_ref, point_range)
+    assert idmap.range_observations_to_check() == {}
     idmap.add_range_observation(item_ref, point_count)
-    assert idmap.range_observations_to_check()[item_ref] == [point_count]
+    assert idmap.range_observations_to_check() == {item_ref: [point_count]}
 
 
-async def test_range_count_matches_range(filled_item_ref, mod_auto_backend):
+async def test_count_matches_range_read(
+    filled_item_ref, mod_auto_backend, client_reads
+):
     """
-    后端的 range_count_：数到的数与同一区间 range 读到的行数相同（闭 / 开区间、±inf、点查、
-    字符串前缀、整数越界钳位、空区间）；观察的两端、query、key 与 range_read_ 相同，count
-    是数到的数，ids / members 为空；空区间不访问数据库
+    count 数到的数与同一区间 range 读到的行数相同（闭 / 开区间、±inf、点查、字符串前缀、整数
+    越界钳位、空区间）；登记的观察，两端、query、key 与 range 的相同，count 是数到的数，
+    ids / members 为空；空区间不访问数据库
     """
     from unittest.mock import patch
 
     backend: Backend = mod_auto_backend()
-    client = backend.master
+    client = cast(RedisModelClient, backend.master)
     ref = filled_item_ref
     # 25 行：time 110..134（unique）、name Itm10..Itm34（unique）、owner 都是 10、used 都是 0
     queries = [
@@ -654,43 +681,51 @@ async def test_range_count_matches_range(filled_item_ref, mod_auto_backend):
         ("used", 0, 1000),  # int8 列，钳到 127
     ]
     for index, left, right in queries:
-        ids = await client.range(ref, index, left, right, -1, False, RowFormat.ID_LIST)
-        count, obs = await client.range_count_(ref, index, left, right)
-        assert count == len(ids), (index, left, right)
-        _read_ids, read_obs = await client.range_read_(
-            ref, index, left, right, -1, False
-        )
-        assert (obs.bounds, obs.query, obs.key) == (
-            read_obs.bounds,
-            read_obs.query,
-            read_obs.key,
-        ), (index, left, right)
-        assert (obs.count, obs.ids, obs.members) == (count, [], [])
-    assert (await client.range_count_(ref, "time", 110, 134))[0] == 25
-    assert (await client.range_count_(ref, "name", "[Itm2", "(Itm3"))[0] == 10
+        query = (index, left, right)
+        ids = await client.range(ref, *query, -1, False, RowFormat.ID_LIST)
+        async with backend.session("pytest", 1) as session:
+            session.only_master = True
+            repo = session.using(ref.comp_cls)
+            count = await repo.count(*query)
+            assert (await repo.range(*query, limit=-1)).id.tolist() == ids, query
+            counted, read = session.idmap.range_observations()[repo.ref]
+        assert count == len(ids), query
+        assert (counted.bounds, counted.query, counted.key) == (
+            read.bounds,
+            read.query,
+            read.key,
+        ), query
+        assert (counted.count, counted.ids, counted.members) == (count, [], [])
+        assert (read.count, read.ids, len(read.members)) == (None, ids, count)
 
-    # 空区间不访问数据库
-    with patch.object(client, "zlexcount_", side_effect=AssertionError("查库了")):
-        count, obs = await client.range_count_(ref, "time", "(120", "(120")
-    assert count == 0 and obs.count == 0
+    async with backend.session("pytest", 1) as session:
+        session.only_master = True
+        repo = session.using(ref.comp_cls)
+        assert await repo.count("time", 110, 134) == 25
+        assert await repo.count("name", "[Itm2", "(Itm3") == 10
 
-    # 参数不合法和 range 一样报错
-    with pytest.raises(ValueError):
-        await client.range_count_(ref, "time", 120, 110)  # 下界大于上界
-    with pytest.raises(ValueError):
-        await client.range_count_(ref, "name", 1, 2)  # 字符串列给数字边界
-    with pytest.raises(ValueError):
-        await client.range_count_(ref, "qty", 1, 2)  # 没有这个索引
+        # 空区间不访问数据库
+        with patch.object(client, "zlexcount_", side_effect=AssertionError("查库了")):
+            with pytest.raises(AssertionError, match="查库了"):
+                await repo.count("time", 120, 121)
+            assert await repo.count("time", "(120", "(120") == 0
+        assert session.idmap.range_observations()[repo.ref][-1].count == 0
+
+        # 参数不合法和 range 一样报错
+        with pytest.raises(ValueError):
+            await repo.count("time", 120, 110)  # 下界大于上界
+        with pytest.raises(ValueError):
+            await repo.count("name", 1, 2)  # 字符串列给数字边界
+        with pytest.raises(ValueError):
+            await repo.count("qty", 1, 2)  # 没有这个索引
 
 
 async def test_commit_script_check_codes(item_ref, mod_auto_backend):
     """
     提交脚本（Redis 的 commit_v2.lua / SQLite 的 Python 版）按 check 携带的 code 回显
     RACE:/UNIQUE: 前缀 + label；同一 payload 内两条同 (索引, 值) 的 UNIQ 兜底返回 UNIQUE:
-    （不依赖本地 IdentityMap 检查）。两个后端的返回串逐字节相同
+    （不依赖事务缓存里的检查）。两个后端的返回串逐字节相同
     """
-    from hetu.data.backend.redis_model import msg_packer
-
     backend: Backend = mod_auto_backend()
     client = cast(RedisModelClient, backend.master)
 
@@ -705,8 +740,7 @@ async def test_commit_script_check_codes(item_ref, mod_auto_backend):
     keys = [client.row_key(item_ref, 1)]
 
     async def run(checks):
-        payload = msg_packer.pack([checks, [], {}, []])
-        return await client.commit_script_(keys, [payload])
+        return await client.commit_script_(keys, [pack_payload([checks, [], []])])
 
     uniq = ["UNIQ", idx_key, b"[dup\x00", b"[dup\x00\xff"]
     assert await run([uniq + ["RACE", "Item.name id=7 insert"]]) == (
@@ -739,8 +773,6 @@ async def test_commit_script_check_codes(item_ref, mod_auto_backend):
 
 async def test_commit_script_range_count_check(item_ref, mod_auto_backend):
     """提交脚本的 CNT：ZLEXCOUNT 与期望行数不符返回 RACE: Range changed + label，相符则继续"""
-    from hetu.data.backend.redis_model import msg_packer
-
     backend: Backend = mod_auto_backend()
     client = cast(RedisModelClient, backend.master)
     comp = item_ref.comp_cls
@@ -756,7 +788,7 @@ async def test_commit_script_range_count_check(item_ref, mod_auto_backend):
     lo, hi = client.range_normalize_(comp.dtype_map_["owner"], 5, 5, False)
 
     async def run(checks):
-        payload = msg_packer.pack([checks, [], {}, [], []])
+        payload = pack_payload([checks, [], [], []])
         return await client.commit_script_(keys, [payload])
 
     assert await run([["CNT", idx_key, lo, hi, 2, "Item.owner"]]) == b"committed"
@@ -882,7 +914,7 @@ async def test_insert(item_ref, rls_ref, mod_auto_backend):
     client = backend.master
 
     # 测试client的commit(insert)数据，以及get
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
 
     row1 = item_ref.comp_cls.new_row()
     row1.owner = 10
@@ -893,11 +925,11 @@ async def test_insert(item_ref, rls_ref, mod_auto_backend):
     idmap.add_insert(rls_ref, row2)
     await client.commit(idmap)
 
-    # 测试insert的是否有效。版本号随机起步（见 FIRST_VERSION_SPAN），其余字段原样
+    # 测试insert的是否有效。版本号随机起步，其余字段原样
     for ref, row in ((item_ref, row1), (rls_ref, row2)):
         row_get = await client.get(ref, row.id)
         assert row_get is not None
-        assert 1 <= row_get._version <= FIRST_VERSION_SPAN
+        assert int(row_get._version) in FIRST_VERSIONS
         row._version = row_get._version
         assert row_get == row
 
@@ -908,30 +940,30 @@ async def test_update_delete(item_ref, rls_ref, mod_auto_backend):
     backend: Backend = mod_auto_backend()
     client = backend.master
 
-    from hetu.data.backend.idmap import IdentityMap
-
     # 添加多条数据
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
+    item_ids: list[int] = []
     for i in range(10):
         row1 = item_ref.comp_cls.new_row()
         row1.owner = i
         row1.time = i + 10
         row1.name = f"Item{i + 100}"
         idmap.add_insert(item_ref, row1)
+        item_ids.append(int(row1.id))
         row2 = rls_ref.comp_cls.new_row()
         row2.owner = i
         idmap.add_insert(rls_ref, row2)
 
     # update insert的内容
-    rows_cache, _, _ = idmap._cache(item_ref)
-    row = rows_cache[5]
+    row, _ = idmap.get(item_ref, item_ids[5])
+    assert row is not None
     row.name = "mid"
     idmap.update(item_ref, row)
 
     await client.commit(idmap)
 
     # 开始测试新的事务
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
 
     # 测试range查询
     rows1 = await client.range(item_ref, "time", 13, 16)
@@ -966,7 +998,7 @@ async def test_update_delete(item_ref, rls_ref, mod_auto_backend):
     np.testing.assert_array_equal(rows2.owner, [11])
 
     # 测试删除
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     idmap.add_clean(item_ref, rows1)
     idmap.add_clean(rls_ref, rows2)
 
@@ -1002,7 +1034,7 @@ async def test_mq_client(filled_item_ref, mod_auto_backend):
     await mq.subscribe(channel_name)
 
     # 写入数据库查看通知是否生效
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     idmap.add_clean(filled_item_ref, row)
     row.qty = 9999
     idmap.update(filled_item_ref, row)
@@ -1143,7 +1175,7 @@ async def test_mq_client_table_channel(filled_item_ref, mod_auto_backend):
     await mq.subscribe(table_channel, row_channel)
 
     # 一个事务：insert 一行 + update 一行 + delete 一行
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     new_row = filled_item_ref.comp_cls.new_row()
     new_row.name = "TblNew"
     new_row.owner = 10
@@ -1173,7 +1205,7 @@ async def test_mq_client_table_channel(filled_item_ref, mod_auto_backend):
 
     # 取消订阅表级频道后不再收到
     await mq.unsubscribe(table_channel)
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     rows[0]._version += 1
     idmap.add_clean(filled_item_ref, rows[0])
     rows[0].qty = 2
@@ -1202,7 +1234,7 @@ async def test_mq_client_table_channel_requires_table_sub(
     row_channel = servant.row_channel(filled_rls_ref, rows[0].id)
     await mq.subscribe(table_channel, row_channel)
 
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     idmap.add_clean(filled_rls_ref, rows[0])
     rows[0].friend = 12
     idmap.update(filled_rls_ref, rows[0])
@@ -1272,7 +1304,7 @@ async def test_mq_client_no_id_value_channel(filled_item_ref, mod_auto_backend):
     row_chan = servant.row_channel(filled_item_ref, row.id)
     await mq.subscribe(id_index_chan, row_chan)
 
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     idmap.add_clean(filled_item_ref, row)
     idmap.mark_deleted(filled_item_ref, row.id)
     await backend.master.commit(idmap)
@@ -1323,7 +1355,7 @@ async def test_mq_client_index_value_channel(filled_item_ref, mod_auto_backend):
     await mq.subscribe(chan_10, chan_11, model_old, model_new)
 
     # 一个事务：rows[0] owner 10→11 且改 model，删掉 rows[1]（owner 10），插入一行 owner=11
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     new_row = filled_item_ref.comp_cls.new_row()
     new_row.name = "ValNew"
     new_row.owner = 11
@@ -1349,7 +1381,7 @@ async def test_mq_client_index_value_channel(filled_item_ref, mod_auto_backend):
     assert chan_11 not in mq.pulled_payload  # type: ignore
 
     # 只改非索引字段：两个值频道都不该有消息
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     rows[0]._version += 1
     idmap.add_clean(filled_item_ref, rows[0])
     rows[0].qty = 2
@@ -1416,9 +1448,9 @@ async def test_client_rejects_unknown_index(item_ref, mod_auto_backend):
 
 
 async def test_commit_without_dirty_rows(mod_auto_backend):
-    """client.commit 收到没有任何改动的 IdentityMap 是调用方的错（Session 会先判 is_dirty）"""
+    """client.commit 收到没有任何改动的事务缓存是调用方的错（Session 会先判 is_dirty）"""
     backend: Backend = mod_auto_backend()
-    idmap = IdentityMap()
+    idmap = core.SessionCore()
     with pytest.raises(ValueError, match="没有脏数据"):
         await backend.master.commit(idmap)
 

@@ -1,12 +1,18 @@
 # 河图的image
-FROM python:3.14-slim
 
-# 从项目文件安装Hetu
+# 第一段：打包Hetu。编译 C++ 内核要编译器，编译器只留在这一段里
+FROM python:3.14 AS build
 WORKDIR /src/hetu
-# setup.py 是构建钩子：把 hetu/i18n 的 .po 编译成 .mo 装进包
+# setup.py 是构建钩子：编译 C++ 内核，把 hetu/i18n 的 .po 编译成 .mo，都装进包
 COPY ./pyproject.toml ./README.md ./setup.py ./
+COPY ./native ./native
 COPY ./hetu ./hetu
-RUN pip install --no-cache-dir . && rm -rf /src/hetu/
+RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
+
+# 第二段：运行用的镜像。装完确认内核在这里能加载
+FROM python:3.14-slim
+RUN --mount=from=build,source=/wheels,target=/wheels \
+    pip install --no-cache-dir /wheels/*.whl && python -c "import hetu.native"
 
 # 创建一个非 root 用户和工作目录
 RUN addgroup --system --gid 1001 hetu

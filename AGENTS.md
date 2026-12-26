@@ -100,9 +100,9 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
 - `BackendClient` / `BackendClientFactory`：抽象 DB client。生产用 Redis（`backend/redis/`，
   含 cluster 支持）；`backend/sqlite/` 是只给开发用的 SQLite 后端，在 SQLite 上模拟 Redis 的
   数据模型（行表 / lex zset / commit_v2.lua 的 Python 版 / keyspace 通知），行为与 Redis 一致、
-  不考虑性能。两者共用 `redis_model.py` 里的纯逻辑（key 布局、索引编码、commit payload）；
-- `Session`：transaction manager，使用 optimistic concurrency（通过
-  `IdentityMap` 检测冲突并抛出 `RaceCondition`）。
+  不考虑性能。两者共用 `redis_model.py` 里的纯逻辑（key 布局、索引编码）；
+- `Session`：transaction manager，使用 optimistic concurrency。读过、写过的都记在事务缓存
+  （`session.idmap`，C++ 的 `core.SessionCore`）里，提交时据此检测冲突并抛出 `RaceCondition`。
 - `SessionRepository`：Session 内按 Component 进行 CRUD（`get`、`range`、
   `upsert`、`insert`、`delete`、`update_rows`）。
 - `Table` / `TableReference`：Component 到 backend 的映射，由
@@ -113,6 +113,26 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
   （Redis `PubSubHub` 一条 pubsub 连接 / SQLite `SQLiteNotifyHub` 一个通知表轮询任务）
   按频道分发到各 MQClient 的队列。一个 MQClient 挂在所有 servant 的通知接收器上
   （`HubMQClient`）：频道按哈希分到各 servant 订阅，某个 servant 断线时换到别的上重订、补读。
+
+### C++ 内核（`native/src/`，编译成 `hetu._native`）
+
+事务的读写都在这里，没有 Python 版：`SessionRepository` 的方法就是 C++ 的（`repo.py` 只有文档、少见写法的参数
+换算和报错文案），改事务语义改 `native/src`。经 `hetu.native.core` 使用，接口见 `hetu/_native.pyi`，设计见
+`docs/superpowers/specs/2026-12-25-native-core-design.md`。
+
+- `session.*`：事务缓存，写了每样东西为什么要记；`session_object.cpp` 是给 Python 的方法。
+- `repo.cpp`：`ctx.repo` 的 get / range / count / insert / update / upsert / delete。
+- `commit.cpp`：组装提交脚本的输入，格式见 `backend/redis/commit_v2.lua`。
+- `net.*`、`resp.*`、`aio.*`：Redis 连接池、协议、可 await 的对象。连不了的（SQLite、`raw_clustering`、
+  `rediss://`……）由 `repo.cpp` 去 await 客户端的 `zrange_bylex_` / `hgetall_many_` / `zlexcount_`。
+- `schema.*`、`codec.cpp`、`records.cpp`、`query.*`：组件定义、行的编解码、行对象、查询条件。
+
+改了 `.cpp` 之后 `uv run` 会自动重新编译（要有 C++20 编译器）。提交前用 `bash scripts/native_asan.sh` 带内存检查跑
+一遍（要 Docker），CI 也跑它。
+
+改事务的语义，先改朴素模型 `tests/fixtures/txn_model.py`，再让内核跟上，`tests/test_native_repo.py` 拿随机事务比对两边
+（`HETU_FUZZ_SEEDS=0:3000` 多跑些种子）。有意改了发给 Redis 的命令、提交的内容、报错的文案，用 `HETU_RECORD=1` 重录
+`tests/data`，再看 git diff 该不该变，见 `tests/fixtures/recorded.py`。
 
 ### Server Layer (`hetu/server/`)
 
@@ -160,6 +180,7 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
 | `hetu/system/context.py` | `SystemContext` —— 带 `repo` dict 的 transaction context                                |
 | `hetu/endpoint/`         | `@define_endpoint`, `Context`, `elevate()`, `EndpointExecutor`                          |
 | `hetu/data/backend/`     | `Backend`, `Session`, `SessionRepository`, `Table`                                      |
+| `native/src/`, `hetu/native.py` | C++ 内核：事务缓存、`ctx.repo`、提交组装、行编解码、Redis 收发                    |
 | `hetu/data/sub.py`       | `SubscriptionHub`（worker 级）, `SubscriptionBroker`（每连接）, 三种 Subscription      |
 | `hetu/server/`           | aiohttp workers、多进程 supervisor、WebSocket handler、message pipeline                 |
 | `hetu/manager.py`        | `ComponentTableManager` —— 将 Components 映射到 backend Tables                          |

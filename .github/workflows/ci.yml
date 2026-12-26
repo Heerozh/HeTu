@@ -5,9 +5,16 @@ on:
   pull_request:
     paths:
       - "**.py"
+      - "**.pyi"
+      - "**.lua" # 提交脚本
+      - "native/**"
+      - "tests/data/**"
       - "pyproject.toml"
       - "uv.lock"
+      - "Dockerfile"
+      - "scripts/native_asan.sh"
       - ".github/workflows/ci.yml"
+      - ".github/workflows/wheels.yml"
 
 concurrency:
   # github.ref = refs/pull/<PR 号>/merge
@@ -36,6 +43,9 @@ jobs:
           pip install -e ClientSDK/python
       - name: Install pytest
         run: pip install --group dev
+      # tests/test_packaging.py 用它打包，没有就跳过那几个用例
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
       - name: Run tests and collect coverage
         run: |
           PWD=$(pwd)
@@ -53,6 +63,22 @@ jobs:
           flags: pytest
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # C++ 内核带着内存检查跑它自己的测试，本机也是这么跑
+  native-asan:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Run native tests with AddressSanitizer
+        run: bash scripts/native_asan.sh
+
+  # 发版要发的包先编一遍（编译警告当错误），并在各平台上跑内核自己的测试
+  packages:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/wheels.yml
 
   # docs/api 由 scripts/gen_api_docs.py 从 docstring 生成，每个条目带源码行号：功能 PR 各自提交
   # 的话，改了同一个源文件的 PR 必定因为行号互相冲突。它的读者（文档站、hetu/llms.txt）只读 main，
@@ -163,7 +189,7 @@ jobs:
 
   # 把这一轮的结果挂到译文提交上（它带 [skip ci]，自己没有运行）
   i18n-status:
-    needs: [run, api-docs-drift, i18n]
+    needs: [run, native-asan, packages, api-docs-drift, i18n]
     if: ${{ !cancelled() && needs.i18n.outputs.sha != '' }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -174,7 +200,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.i18n.outputs.sha }}
-          STATE: ${{ (needs.run.result == 'success' && needs.api-docs-drift.result == 'success' && needs.i18n.result == 'success') && 'success' || 'failure' }}
+          STATE: ${{ (needs.run.result == 'success' && needs.native-asan.result == 'success' && needs.packages.result == 'success' && needs.api-docs-drift.result == 'success' && needs.i18n.result == 'success') && 'success' || 'failure' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: >-
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$STATE"

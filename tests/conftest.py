@@ -7,15 +7,21 @@ import pytest
 os.environ["LANGUAGE"] = "zh_CN"
 os.environ["LANG"] = "zh_CN.UTF-8"
 os.environ["LC_ALL"] = "zh_CN.UTF-8"
+# 断言、录下来的答案（tests/data）认的都是中文原文。装的是 wheel 时（发版前各平台的自检）包里有编译好的译文，中文的也会把
+# 原文换掉：给个不存在的名字，找不到译文就用原文
+os.environ["DEFAULT_DOMAIN"] = "untranslated"
 
 from fixtures.backends import *
 from fixtures.contexts import *
 from fixtures.defines import *
 from fixtures.event_loops import UvloopSignatureLoop
 from fixtures.redis_service import *
+from fixtures.redis_tap import *
+from fixtures.repo_impl import *
 from fixtures.sqlite_service import *
 from fixtures.testapp import *
 from fixtures.testdata import *
+from fixtures.watched_backend import *
 
 # set default lang
 
@@ -27,11 +33,22 @@ def pytest_asyncio_loop_factories(config, item):
 
     aiohttp 适配层的用例例外，直接跑在生产用的事件循环上（Linux / macOS 是 uvloop）：aiohttp 在
     3.14 上看到标准事件循环就给 create_task 传 eager_start，签名改过的标准循环会让它报错
+
+    C++ 内核的收发自己和事件循环打交道，标准循环、uvloop 的定时器和读写事件都不一样，两种都跑一遍；repo 读到一半时取消、
+    断线的用例也是
     """
     if item.path.name == "test_aiohttp_adapter.py":
         from hetu.server.adapters.aiohttp_app import new_event_loop
 
         return {"production": new_event_loop}
+    both = ("test_native_net.py", "test_native_repo_races.py")
+    if item.path.name in both and sys.platform != "win32":
+        import uvloop
+
+        return {
+            "uvloop_signature": UvloopSignatureLoop,
+            "uvloop": uvloop.new_event_loop,
+        }
     return {"uvloop_signature": UvloopSignatureLoop}
 
 

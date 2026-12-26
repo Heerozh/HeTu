@@ -23,6 +23,7 @@ parts/
 sdist/
 var/
 wheels/
+wheelhouse/
 share/python-wheels/
 *.egg-info/
 .installed.cfg
@@ -173,7 +174,8 @@ package-lock.json
 .idea/
 /logs
 /tests/logs
-/tests/data
+/tests/data/*
+!/tests/data/*.txt
 /notebooks
 /*.svg
 /*.austin

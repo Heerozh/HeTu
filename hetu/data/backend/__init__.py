@@ -85,7 +85,7 @@ class Backend:
         #   反之降低此值减少主数据库读取负载，但提高冲突概率，也许反而会增加master负载。
         self._master_weight = config.get("master_weight", 1.0)
         self._all_clients = self._servants + [self._master]
-        self._all_weights = [1.0] * len(self._servants) + [self._master_weight]
+        self._total_weight = len(self._servants) + self._master_weight
         # 本进程在这个 backend 上的 worker 级订阅器（见 `SubscriptionHub.of`）：第一次建订阅门面时
         # 懒建，随本对象关闭
         self.sub_hub_: SubscriptionHub | None = None
@@ -148,7 +148,9 @@ class Backend:
         """
         返回主数据库连接或一个从数据库连接，随机选择。
         """
-        return random.choices(self._all_clients, self._all_weights)[0]
+        # 从数据库的权重都是 1，落在它们后面的是主数据库。每次读都要选，random.choices 要慢五六倍
+        i = int(random.random() * self._total_weight)
+        return self._servants[i] if i < len(self._servants) else self._master
 
     def get_table_maintenance(self) -> TableMaintenance:
         """

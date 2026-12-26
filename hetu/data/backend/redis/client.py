@@ -23,11 +23,14 @@ import redis.asyncio.cluster
 import redis.cluster
 import redis.exceptions
 from redis.cluster import LoadBalancingStrategy
+from redis.commands.core import AsyncScript
 
 from ....common.helper import mask_url_password
 from ....i18n import _
+from ...rows import schema_of
 from ..base import BackendClient, RowFormat
 from ..redis_model import RedisModelClient
+from . import native
 from .cluster_commit import ClusterCommitRunner
 from .pool import HeTuConnectionPool
 
@@ -38,6 +41,9 @@ if TYPE_CHECKING:
     from .mq import PubSubHub, RedisMQClient
 
 logger = logging.getLogger("HeTu.root")
+
+# C++ 内核能直接从回复解码出来的行格式
+_DECODED = (RowFormat.STRUCT, RowFormat.TYPED_DICT)
 
 # direct_set 的回退（服务端不支持 HSETEX 时）：要写的字段都已存在才写，同 HSETEX FXX。字段不在
 # （含整行不存在）就什么都不写，不会建出残缺行。返回 1 / 0
@@ -60,10 +66,11 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
     """
     和Redis后端的操作的类，服务器启动时由server.py根据Config初始化。
     key 布局、索引编码、commit payload 等纯逻辑在 `RedisModelClient`（与 SQLite 后端共用），
-    这里只有 redis-py 的 I/O。
+    这里只有 I/O：行、索引的读和提交优先走 C++ 内核的连接池（见 `native_pool_`），用不了内核时，以及其余的命令，
+    走 redis-py。
     """
 
-    # range/get_many 批量读行时，每个pipeline最多打包的HGETALL条数
+    # range/get_many 批量读行时，每个pipeline（一次往返）最多打包的HGETALL条数
     RANGE_PIPELINE_CHUNK = 1000
 
     # 探测 HSETEX 用的 key：FXX 对不存在的 key 什么都不写，拿它试一次没有副作用
@@ -72,6 +79,10 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
     HSETEX_PROBE_ATTEMPTS = 3
     # is_lag_free 的结论（None = 还没查到）
     _lag_free: bool | None = None
+    # 每个地址一个 C++ 连接池，见 native_pool_。None 是还没建，空的是用不了内核
+    _native_pools: list[Any] | None = None
+    # 用没用上内核，打过日志了
+    _native_reported = False
 
     def load_commit_scripts(self, file: str | Path):
         # read file to text
@@ -133,22 +144,73 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         """随机返回一个同步连接"""
         return random.choice(self._ios)
 
-    @property
-    def aio(self):
-        """随机返回一个异步连接"""
-        if self.loop_id == 0:
-            self.loop_id = hash(asyncio.get_running_loop())
+    def _check_loop(self) -> None:
         # redis-py的async connection用的python的steam.connect，绑定到当前协程
-        # 而aio是一个connection pool，断开的连接会放回pool中，所以aio不能跨协程传递
-        assert hash(asyncio.get_running_loop()) == self.loop_id, _(
+        # 而aio是一个connection pool，断开的连接会放回pool中，所以aio不能跨协程传递。C++ 连接池也一样
+        loop_id = hash(asyncio.get_running_loop())
+        if self.loop_id == 0:
+            self.loop_id = loop_id
+        assert loop_id == self.loop_id, _(
             "Backend只能在同一个coroutine中使用。检测到调用此函数的协程发生了变化"
         )
 
+    @property
+    def aio(self):
+        """随机返回一个异步连接"""
+        self._check_loop()
         return random.choice(self._async_ios)
+
+    @override
+    def read_pool_(self) -> Any | None:
+        """见基类。关闭之后报的错同别的读方法"""
+        if not self._ios:
+            raise ConnectionError(_("连接已关闭，已调用过close"))
+        return self.native_pool_()
+
+    def native_pool_(self) -> Any | None:
+        """
+        内部方法：随机返回一个地址的内核连接池（`core.Pool`）。原生集群、`rediss://` 等内核连不了的返回 None，收发走
+        redis-py。原因见 `native.why_unsupported`，会打一条日志。
+
+        它和 redis-py 的池各管各的连接，上限都是 `max_connections`。连接池绑在第一次用到时的事件循环上，同 `aio`
+        """
+        self._check_loop()  # 先核对：连接池会绑在当前的事件循环上
+        pools = self._native_pools
+        if pools is None:
+            pools = self._native_pools = self._open_native_pools()
+        if not pools:
+            return None
+        return pools[0] if len(pools) == 1 else random.choice(pools)
+
+    def _open_native_pools(self) -> list[Any]:
+        reason = native.why_unsupported(self.urls, self.raw_clustering)
+        if not self._native_reported:
+            self._native_reported = True
+            url = mask_url_password(self.urls[0])
+            if reason:
+                logger.info(
+                    _(
+                        "ℹ️ [💾Redis] {url} 的收发走 redis-py，C++ 内核连不了它"
+                        "（结果一样，只是慢一些）：{reason}"
+                    ).format(url=url, reason=reason)
+                )
+            else:
+                logger.info(_("✅ [💾Redis] {url} 的收发走 C++ 内核").format(url=url))
+        if reason:
+            return []
+        return [
+            native.open_pool(cast(redis.asyncio.Redis, aio)) for aio in self._async_ios
+        ]
+
+    def _close_native_pools(self) -> None:
+        for pool in self._native_pools or ():
+            pool.close()
+        self._native_pools = None
 
     async def reset_async_connection_pool(self):
         """重置异步连接池，用于协程切换后，解决aio不能跨协程传递的问题"""
         self.loop_id = 0
+        self._close_native_pools()
         await self._close_hub()
         if self._cluster_commits is not None:
             self._cluster_commits.reset()
@@ -191,7 +253,7 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         super().__init__(endpoint, is_servant)
         self.raw_clustering = raw_clustering
         # redis的endpoint配置为url, 或list of url
-        self.urls = [endpoint] if type(endpoint) is str else endpoint
+        self.urls = [endpoint] if isinstance(endpoint, str) else endpoint
         assert len(self.urls) > 0, _("必须至少指定一个数据库连接URL")
 
         # 创建连接
@@ -451,6 +513,7 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         self._ios = []
 
         await self._close_hub()
+        self._close_native_pools()
         if self._cluster_commits is not None:
             await self._cluster_commits.aclose()
         for aio in self._async_ios:
@@ -522,12 +585,53 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         """
         if not self._ios:
             raise ConnectionError(_("连接已关闭，已调用过close"))
-        key = self.row_key(table_ref, row_id)
-        aio = self.aio
-        if row := await aio.hgetall(key):  # type: ignore
-            return self.row_decode_(table_ref.comp_cls, row, row_format)
-        else:
+        if row_format in _DECODED and (pool := self.native_pool_()) is not None:
+            return await pool.get_row(
+                schema_of(table_ref.comp_cls),
+                self.cluster_prefix(table_ref) + ":id:",
+                row_id,
+                row_format is RowFormat.TYPED_DICT,
+            )
+        (row,) = await self.hgetall_many_(table_ref, (row_id,))
+        if not row:
             return None
+        return self.row_decode_(table_ref.comp_cls, row, row_format)
+
+    @override
+    async def get_many(
+        self,
+        table_ref: TableReference,
+        row_ids: Iterable[int],
+        row_format: RowFormat = RowFormat.STRUCT,
+    ) -> list[np.record | dict[str, str] | dict[str, Any] | None]:
+        """批量获取多行数据，见基类。内核直接把回复解码成行，不经过 `hgetall_many_`"""
+        if not self._ios:
+            raise ConnectionError(_("连接已关闭，已调用过close"))
+        if row_format in _DECODED and (pool := self.native_pool_()) is not None:
+            return await pool.get_rows(
+                schema_of(table_ref.comp_cls),
+                self.cluster_prefix(table_ref) + ":id:",
+                row_ids,
+                self.RANGE_PIPELINE_CHUNK,
+                row_format is RowFormat.TYPED_DICT,
+            )
+        return await super().get_many(table_ref, row_ids, row_format)
+
+    @override
+    async def get_many_array_(
+        self, table_ref: TableReference, row_ids: list[int]
+    ) -> tuple[np.recarray, list[int]]:
+        """见基类"""
+        if not self._ios:
+            raise ConnectionError(_("连接已关闭，已调用过close"))
+        if (pool := self.native_pool_()) is not None:
+            return await pool.get_rows_array(
+                schema_of(table_ref.comp_cls),
+                self.cluster_prefix(table_ref) + ":id:",
+                row_ids,
+                self.RANGE_PIPELINE_CHUNK,
+            )
+        return await super().get_many_array_(table_ref, row_ids)
 
     @override
     async def hgetall_many_(
@@ -542,8 +646,12 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         """
         if not self._ios:
             raise ConnectionError(_("连接已关闭，已调用过close"))
-        aio = self.aio
         key_prefix = self.cluster_prefix(table_ref) + ":id:"  # 存下前缀组合key快1倍
+        if (pool := self.native_pool_()) is not None:
+            return await pool.hgetall_many(
+                key_prefix, row_ids, self.RANGE_PIPELINE_CHUNK
+            )
+        aio = self.aio
         if len(row_ids) == 1:
             # 单行直接 HGETALL：redis-py 8 的 pipeline 有固定开销（建对象、HIMPORT 预处理、
             # asyncio.shield 还连接），比单条命令贵一截，而 upsert、get(unique=) 每次都走这里
@@ -570,8 +678,13 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
             raise ConnectionError(_("连接已关闭，已调用过close"))
         if not keys:
             return []
-        aio = self.aio
         chunks = list(itertools.batched(keys, self.RANGE_PIPELINE_CHUNK))
+        if (pool := self.native_pool_()) is not None:
+            read: list[bytes | None] = []
+            for chunk in chunks:
+                read += await pool.execute("MGET", *chunk)
+            return read
+        aio = self.aio
         if len(chunks) == 1:
             return cast(
                 list[bytes | None], await aio.execute_command("MGET", *chunks[0])
@@ -586,9 +699,14 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
     def zrange_bylex_(
         self, idx_key: str, b_left: bytes, b_right: bytes, desc: bool, limit: int
     ) -> Awaitable[list[bytes]]:
-        """直接交出 redis-py 的 awaitable，见基类"""
+        """直接交出内核或 redis-py 的 awaitable，见基类"""
         if not self._ios:
             raise ConnectionError(_("连接已关闭，已调用过close"))
+        if (pool := self.native_pool_()) is not None:
+            by = ("BYLEX", "REV") if desc else ("BYLEX",)
+            return pool.execute(
+                "ZRANGE", idx_key, b_left, b_right, *by, "LIMIT", 0, limit
+            )
         return cast(
             Awaitable[list[bytes]],
             self.aio.zrange(
@@ -599,11 +717,13 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
     @override
     def zlexcount_(self, idx_key: str, lo: bytes, hi: bytes) -> Awaitable[int]:
         """
-        直接交出 redis-py 的 awaitable，见基类。ZLEXCOUNT 在 redis-py 的 READ_COMMANDS 里，
+        直接交出内核或 redis-py 的 awaitable，见基类。ZLEXCOUNT 在 redis-py 的 READ_COMMANDS 里，
         原生集群下 servant 照样发到副本（同 ZRANGE）
         """
         if not self._ios:
             raise ConnectionError(_("连接已关闭，已调用过close"))
+        if (pool := self.native_pool_()) is not None:
+            return pool.execute("ZLEXCOUNT", idx_key, lo, hi)
         return cast(Awaitable[int], self.aio.zlexcount(idx_key, lo, hi))
 
     @override
@@ -611,16 +731,22 @@ class RedisBackendClient(RedisModelClient, alias="redis"):
         self, keys: list[str], args: list[bytes]
     ) -> Awaitable[bytes | list]:
         """
-        执行 commit_v2.lua（`configure_master` 里加载），见基类。不包一层 async：直接交出
+        执行 commit_v2.lua（`configure_master` 里加载），见基类。不包一层 async：直接交出内核或
         lua_commit 的 awaitable，commit 路径上少一层协程
 
         断线、超时时脚本可能已经执行了，不重发，原样抛出（原生集群模式见 `ClusterCommitRunner`）
         """
         # 这里不需要判断redis.exceptions.NoScriptError，因为里面会处理
-        assert self.lua_commit is not None, _(
+        script = self.lua_commit
+        assert script is not None, _(
             "lua_commit脚本没有初始化，请先调用 post_configure"
         )
-        return self.lua_commit(keys, args)
+        # 原生集群模式下是 ClusterCommitRunner，不是 AsyncScript
+        if isinstance(script, AsyncScript) and (
+            (pool := self.native_pool_()) is not None
+        ):
+            return pool.run_script(script.sha, script.script, keys, args)
+        return cast(Awaitable[bytes | list], script(keys, args))
 
     @override
     async def direct_set(

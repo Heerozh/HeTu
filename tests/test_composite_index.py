@@ -11,6 +11,7 @@ import random
 from contextlib import ExitStack
 from typing import cast
 
+import msgpack
 import numpy as np
 import pytest
 from fixtures.backends import (
@@ -986,12 +987,12 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
     )
 
     payloads: list[list] = []
-    original = master.build_commit_payload_
+    original = master.commit_script_
 
-    def capture(idmap):
-        keys, payload, seq_rows = original(idmap)
-        payloads.append(payload)
-        return keys, payload, seq_rows
+    def capture(keys, args):
+        # 在提交脚本的入口看真正发出去的 payload。索引 member 不是合法的 UTF-8
+        payloads.append(msgpack.unpackb(args[0], unicode_errors="surrogateescape"))
+        return original(keys, args)
 
     def level_writes() -> list[tuple[str, str]]:
         """最近一次提交里 level 索引的 (命令, key)"""
@@ -1002,14 +1003,14 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
             and (cmd[1] == level_key or cmd[1].startswith(level_key + ":"))
         ]
 
-    master.build_commit_payload_ = capture  # type: ignore
+    master.commit_script_ = capture  # type: ignore
     try:
         (row_id,) = await _insert(backend, comp, _slot(comp, zone=1, level=1))
         assert level_writes() == [("ZADD", zone1)]
         uniq_keys = [check[1] for check in payloads[-1][0] if check[0] == "UNIQ"]
         assert group_key("name", {"server": "", "zone": 1}) in uniq_keys
         assert group_key("slot", {"owner": 0}) in uniq_keys
-        assert payloads[-1][4] == []  # 不登记频道
+        assert payloads[-1][3] == []  # 不登记频道
         for change, expect in (
             ({"level": 2}, [("ZREM", zone1), ("ZADD", zone1)]),
             ({"zone": 2}, [("ZREM", zone1), ("ZADD", zone2)]),
@@ -1022,7 +1023,7 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
                     row[key] = value
                 await repo.update(row)
             assert level_writes() == expect, change
-            assert payloads[-1][4] == [], change
+            assert payloads[-1][3] == [], change
         assert raw_index_zset_keys(backend, slot_ref, "level") == [zone2]
         async with backend.session("pytest", 1) as session:
             repo = session.using(comp)
@@ -1030,7 +1031,7 @@ async def test_commit_routes_to_group_keys(slot_ref, mod_auto_backend):
             repo.delete(row_id)
         assert level_writes() == [("ZREM", zone2)]
     finally:
-        del master.build_commit_payload_
+        del master.commit_script_
     assert raw_index_zset_keys(backend, slot_ref, "level") == []
 
 

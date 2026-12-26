@@ -1,0 +1,2173 @@
+======== 种子 2 ========
+db_row Fuzz5 np.int64(17)
+add_insert Fuzz5 行1{_version=0 f0=nan f1='b' f2=1j f3=0 f4=2 f5=1 id=9223372036854775807 note=0}
+add_clean Fuzz5 []
+local_index Fuzz5 f1
+    放进来 1，走了 0，不算数 [9223372036854775807]
+    在 Fuzz5.f1[1, 2, 3] ['b' .. 'é长é长é长é长é长'] 里：放进来 []，走了 0 行
+add_clean Fuzz5 [行2{_version=2147483646 f0=-2.5 f1='b' f2=0j f3=1 f4=3 f5=2 id=12 note=3}]
+add_range_observation Fuzz5 观察3{Fuzz5.f1[1, 2, 3] ['b'#12 .. 'é长é长é长é长é长']，查的是 Fuzz5.f1[1, 2, 3] ['b' .. 'é长é长é长é长é长']，读到 ['b'#12]}
+add_range_observation Fuzz5 观察4{Fuzz5.f1[1, 2, 3] ['b'#12 .. 'é长é长é长é长é长']，查的是 Fuzz5.f1[1, 2, 3] ['b' .. 'é长é长é长é长é长']，读到 ['b'#12]，rows_only=True}
+local_index Fuzz5 f1
+    放进来 1，走了 0，不算数 [9223372036854775807]
+    在 Fuzz5.f1[1, 2, 3] ['b' .. 'b'] 里：放进来 []，走了 0 行
+add_range_observation Fuzz5 观察5{Fuzz5.f1[2, 0, 3] ['a' .. 'b']，读到 []，count=0}
+add_range_observation Fuzz5 观察5
+mark_deleted Fuzz5 5.0
+    ValueError: Row with id 5.0 not found in cache
+add_clean Fuzz5 [行6{_version=2147483646 f0=0.0 f1='' f2=(1+1j) f3=3 f4=1 f5=1 id=6 note=1}]
+absent_observation Fuzz5 'id' 16
+local_index Fuzz5 id
+    放进来 1，走了 0，不算数 [9223372036854775807]
+mark_deleted Fuzz5 9223372036854775807
+mark_deleted Fuzz5 np.uint64(9223372036854775813)
+    ValueError: Row with id 9223372036854775813 not found in cache
+update Fuzz5 行2
+add_clean Fuzz5 []
+现在的样子
+    is_dirty True
+    first_reference Fuzz5
+    get_dirty_rows Fuzz5 ([], ([], []), [])
+    get_clean_rows Fuzz5 {6: '2147483646', 12: '2147483646'}
+    range_observations Fuzz5 [观察3, 观察4, 观察5]
+    range_observations_to_check Fuzz5 [观察3, 观察5]
+    提交，和 Fuzz5 1 同一个节点
+    VER Fuzz5 6=2147483646 12=2147483646
+    CNT Fuzz5.f1[1, 2, 3] ['b'#12 .. 'é长é长é长é长é长'] = 1 'Fuzz5.f1'
+    CNT Fuzz5.f1[2, 0, 3] ['a' .. 'b'] = 0 'Fuzz5.f1'
+
+======== 种子 28 ========
+mark_absent Fuzz47 'id' 1 观察1{Fuzz47.id [1 .. 1]，读到 []，point=1，absent=True}
+add_range_observation Fuzz47 观察2{Fuzz47.id [1 .. 1]，读到 []，point=1}
+mark_deleted Fuzz47 12
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz47'>, instance_name='pytest', cluster_id=1) not in cache
+update Fuzz47 行3{_version=1 f0=3 f1=b'' f2=2 f3=1.5 id=9223372036854775807 note=0 seq=3}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz47'>, instance_name='pytest', cluster_id=1) not in cache
+db_row Fuzz47 True
+mark_absent Fuzz47 'id' -9223372036854775808 观察4{Fuzz47.id [1 .. 1]，读到 []，point=1，count=0}
+unique_conflict Fuzz47 行5{_version=1 f0=1 f1=b'\x00b' f2=1 f3=nan id=1000 note=3 seq=3} None
+add_insert Fuzz47 行6{_version=0 f0=2 f1=b'\x00b' f2=2 f3=nan id=17 note=3 seq=0}
+    AssertionError: TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz47'>, instance_name='pytest', cluster_id=2) has different transaction context
+mark_deleted Fuzz47 np.int8(3)
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz47'>, instance_name='pytest', cluster_id=1) not in cache
+observed_absent Fuzz47 'id' -9223372036854775808
+    True
+mark_absent Fuzz47 'id' 1 观察1
+add_clean Fuzz47 行7{_version=7 f0=3 f1=b'\xff' f2=1 f3=nan id=18 note=1 seq=1}
+update Fuzz47 行7
+filter Fuzz47 f1=np.bytes_(b'\xff') f0=True
+    []
+update Fuzz47 行8{_version=7 f0=0 f1=b'\x00b' f2=1 f3=nan id=18 note=1 seq=1}
+mark_absent Fuzz47 'id' np.int64(18) None
+filter Fuzz47 id=np.int64(18)
+    [行8]
+add_clean Fuzz47 []
+unique_conflict Fuzz47 行9{_version=7 f0=0 f1=b'\x00b' f2=1 f3=nan id=18 note=2 seq=1} 行8
+get Fuzz47 18
+    (行8, UPDATE)
+row_state Fuzz47 18
+    UPDATE
+update Fuzz47 行10{_version=7 f0=2 f1=b'a' f2=1 f3=-0.0 id=7 note=0 seq=3}
+    ValueError: Row with id 7 not found in cache
+filter Fuzz47 f1=np.bytes_(b'abcd') seq=np.int64(3)
+    []
+update Fuzz47 行11{_version=7 f0=0 f1=b'\x00b' f2=1 f3=nan id=18 note=3 seq=1}
+unique_conflict Fuzz47 行12{_version=7 f0=0 f1=b'\x00b' f2=1 f3=-2.5 id=18 note=3 seq=1} 行11
+local_index Fuzz47 seq
+    放进来 0，走了 0，不算数 []
+    在 Fuzz47.seq [3 .. 3] 里：放进来 []，走了 0 行
+get Fuzz47 18
+    (行11, UPDATE)
+update Fuzz47 行13{_version=2147483646 f0=1 f1=b'\x00b' f2=0 f3=0.1 id=3 note=0 seq=3}
+    ValueError: Row with id 3 not found in cache
+update Fuzz47 行14{_version=7 f0=0 f1=b'\xff' f2=1 f3=nan id=18 note=1 seq=1}
+add_clean Fuzz47 [行15{_version=2147483646 f0=1 f1=b'a' f2=1 f3=0.0 id=5 note=0 seq=2}]
+add_range_observation Fuzz47 观察16{Fuzz47.id [1 .. 5#5]，查的是 Fuzz47.id [1 .. 18]，读到 [5#5]}
+update Fuzz47 行17{_version=0 f0=2 f1=b'\xff' f2=1 f3=0.0 id=17 note=2 seq=0}
+    AssertionError: TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz47'>, instance_name='pytest', cluster_id=2) has different transaction context
+update Fuzz47 行18{_version=7 f0=2 f1=b'a' f2=1 f3=nan id=18 note=2 seq=1}
+mark_deleted Fuzz47 5.0
+update Fuzz47 行19{_version=2147483646 f0=2 f1=b'a' f2=2 f3=0.0 id=5 note=0 seq=2}
+    ValueError: Row with id 5 is marked as DELETE and cannot be updated
+add_range_observation Fuzz47 观察20{Fuzz47.seq [3#9223372036854775807 .. 3]，查的是 Fuzz47.seq [3 .. 3]，读到 [3#9223372036854775807]，point=3}
+现在的样子
+    is_dirty True
+    first_reference Fuzz47
+    get_dirty_rows Fuzz47 ([], ([{'_version': '7', 'f0': '3', 'f1': b'\xff', 'f2': '1', 'f3': 'nan', 'id': '18', 'note': '1', 'seq': '1'}], [{'f0': '2', 'f1': b'a', 'note': '2'}]), [{'_version': '2147483646', 'f0': '1', 'f1': b'a', 'f2': '1', 'f3': '0.0', 'id': '5', 'note': '0', 'seq': '2'}])
+    get_absent_unique_fields Fuzz47 {18: ['id']}
+    range_observations Fuzz47 [观察2, 观察16, 观察20]
+    range_observations_to_check Fuzz47 [观察2, 观察16, 观察20]
+    提交，和 Fuzz47 1 同一个节点
+    VER Fuzz47 18=7 5=2147483646
+    CNT Fuzz47.id [1 .. 1] = 0 'Fuzz47.id'
+    CNT Fuzz47.id [1 .. 5#5] = 1 'Fuzz47.id'
+    CNT Fuzz47.seq [3#9223372036854775807 .. 3] = 1 'Fuzz47.seq'
+    HSET Fuzz47 18 _version=8 f0=2 f1=a note=2
+    ZREM Fuzz47 18: f0[b'\xff'] 3
+    ZADD Fuzz47 18: f0[b'a'] 2
+    ZREM Fuzz47 5: f0[b'a'] 1, id 5, seq 2
+    DEL Fuzz47 5
+    PUBLISH Fuzz47 18 5
+
+======== 种子 37 ========
+observed_absent Fuzz59 'f0' (3, 1, 1)
+    False
+mark_deleted Fuzz59 5.0
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz59'>, instance_name='pytest', cluster_id=1) not in cache
+update Fuzz38 行1{_version=7 f0=b'a' f1=b'a' f2=1 f3=0 f4='a\x00b' f5=2 f6='中' id=4 note=2147483647 seq=1}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz38'>, instance_name='pytest', cluster_id=1) not in cache
+row_state Fuzz59 7
+db_row Fuzz5 True
+update Fuzz59 行2{_version=1 f0=0 f1=3 f2=-128 id=16 note=2}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz59'>, instance_name='pytest', cluster_id=1) not in cache
+现在的样子
+    is_dirty False
+    first_reference None
+
+======== 种子 47 ========
+update Fuzz27 行1{_version=2147483647 f0=0 f1=-0.0 f2=nan f3=0 f4=1 f5=0 f6=0.0999755859375 id=-9223372036854775808 note=0}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz27'>, instance_name='pytest', cluster_id=1) not in cache
+add_range_observation Fuzz27 观察2{Fuzz27.f0[1] [0 .. 0]，读到 []，point=(1, 0)，count=1}
+absent_observation Fuzz4 'f0' (1, '', -0.0)
+db_row Fuzz27 1
+mark_absent Fuzz4 'id' -9223372036854775808 观察3{Fuzz4.id [-3 .. -3]，读到 []，point=-3，count=1}
+现在的样子
+    is_dirty False
+    first_reference Fuzz27
+    range_observations Fuzz27 [观察2]
+    range_observations_to_check Fuzz27 [观察2]
+
+======== 种子 60 ========
+filter Fuzz18 f2=np.float64(0.0) seq=np.float64(0.1)
+    []
+add_clean Fuzz36 行1{_version=2147483647 f0=-32768 f1=0 f2=-0.0 f3=3 id=17 note=3}
+mark_absent Fuzz18 'id' np.int64(9) 观察2{Fuzz18.id [1 .. 3]，读到 []}
+add_clean Fuzz36 [行3{_version=7 f0=1 f1=2 f2=inf f3=3 id=0 note=2147483647}, 行3, 行3]
+db_row Fuzz18 -3
+mark_absent Fuzz18 'f1' (1, 1) 观察4{Fuzz18.f1[1] [0 .. 1#15]，查的是 Fuzz18.f1[1] [0 .. 1]，读到 [1#8, 1#15]，rows_only=True}
+filter Fuzz36 f1=np.int8(0)
+    [行1]
+mark_absent_id Fuzz36 9223372036854775807
+mark_absent_id Fuzz18 7
+filter Fuzz18 seq=np.int64(1) id=np.int64(1)
+    []
+mark_absent_id Fuzz36 0
+现在的样子
+    is_dirty False
+    first_reference Fuzz36
+    get_dirty_rows Fuzz36 ([], ([], []), [])
+    get_clean_rows Fuzz36 {17: '2147483647', 0: '7'}
+    absent_ids_to_check Fuzz36 [0, 9223372036854775807]
+    absent_ids_to_check Fuzz18 [7]
+    提交，和 Fuzz36 1 同一个节点
+    VER Fuzz36 17=2147483647 0=7
+    NX Fuzz36 0 RACE 'Fuzz36.id id=0 observed absent'
+    NX Fuzz36 9223372036854775807 RACE 'Fuzz36.id id=9223372036854775807 observed absent'
+    NX Fuzz18 7 RACE 'Fuzz18.id id=7 observed absent'
+
+======== 种子 94 ========
+mark_deleted Fuzz52 True
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz52'>, instance_name='pytest', cluster_id=1) not in cache
+get Fuzz52 19
+    (None, None)
+mark_absent Fuzz52 'f3' 'a\x00b' None
+row_state Fuzz11 np.int64(10)
+db_row Fuzz7 -18446744073709551616
+现在的样子
+    is_dirty False
+    first_reference None
+
+======== 种子 104 ========
+filter Fuzz55
+    []
+filter Fuzz55 f0=np.uint32(3)
+    []
+unique_conflict Fuzz55 行1{_version=7 f0=0 f1=0 id=1000 note=0} None
+mark_absent Fuzz55 'id' np.int64(4) None
+filter Fuzz55 f0=None
+    []
+update Fuzz55 行2{_version=2147483646 f0=3 f1=0 id=18 note=3}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz55'>, instance_name='pytest', cluster_id=1) not in cache
+db_row Fuzz55 16
+update Fuzz55 行3{_version=7 f0=1 f1=1 id=14 note=2}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz55'>, instance_name='pytest', cluster_id=1) not in cache
+get Fuzz55 '5'
+    (None, None)
+update Fuzz55 行4{_version=2147483646 f0=1 f1=0 id=6 note=3}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz55'>, instance_name='pytest', cluster_id=1) not in cache
+unique_conflict Fuzz55 行5{_version=2147483647 f0=0 f1=0 id=1000 note=0} None
+mark_deleted Fuzz55 np.int64(0)
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz55'>, instance_name='pytest', cluster_id=1) not in cache
+现在的样子
+    is_dirty False
+    first_reference None
+
+======== 种子 114 ========
+get Fuzz36 17
+    (None, None)
+add_insert Fuzz36 行1{_version=0 f0=3 f1=2 f2=nan f3=-2147483648 id=9 note=3}
+filter Fuzz36 f3=np.int32(-2147483648)
+    [行1]
+add_clean Fuzz36 [行2{_version=1 f0=0 f1=2 f2=-0.0 f3=2 id=11 note=0}]
+add_range_observation Fuzz36 观察3{Fuzz36.f3 [2 .. 2]，读到 [2#11]，point=2}
+unique_conflict Fuzz36 行4{_version=2147483646 f0=0 f1=2 f2=inf f3=3 id=1000 note=0} None
+add_insert Fuzz36 行5{_version=0 f0=1 f1=2 f2=-2.5 f3=3 id=3 note=0}
+add_insert Fuzz36 行6{_version=0 f0=2 f1=3 f2=-2.5 f3=0 id=2 note=3}
+mark_deleted Fuzz36 9
+local_index Fuzz36 f3
+    放进来 2，走了 0，不算数 [2, 3]
+    在 Fuzz36.f3 [2 .. 2] 里：放进来 []，走了 0 行
+mark_absent Fuzz36 'f3' 2 None
+local_index Fuzz36 f2
+    放进来 2，走了 0，不算数 [2, 3]
+filter Fuzz36 id=np.int64(2) f2=np.float32(-2.5)
+    [行6]
+unique_conflict Fuzz36 行7{_version=2147483646 f0=1 f1=0 f2=nan f3=3 id=1000 note=1} None
+    'f3'
+observed_absent Fuzz36 'f3' 2
+    True
+add_clean Fuzz36 行8{_version=2147483647 f0=3 f1=2 f2=nan f3=3 id=-3 note=1}
+add_clean Fuzz36 行8
+    ValueError: Row with id [np.int64(-3)] already exists in cache
+row_state Fuzz36 2
+    INSERT
+local_index Fuzz36 id
+    放进来 2，走了 0，不算数 [2, 3]
+    在 Fuzz36.id [0 .. 3] 里：放进来 [2#2, 3#3]，走了 0 行
+filter Fuzz36 f3=np.int32(3)
+    [行5, 行8]
+unique_conflict Fuzz36 行9{_version=2147483646 f0=2 f1=3 f2=-0.0 f3=3 id=1000 note=1} None
+    'f3'
+mark_absent Fuzz36 'f3' 1 观察10{Fuzz36.f3 [3#19 .. 3]，查的是 Fuzz36.f3 [3 .. 3]，读到 [3#19]，point=3}
+update Fuzz36 行11{_version=2147483647 f0=3 f1=0 f2=nan f3=3 id=-3 note=2147483647}
+update Fuzz36 行6
+update Fuzz36 行12{_version=0 f0=2 f1=3 f2=-2.5 f3=2 id=2 note=3}
+add_insert Fuzz36 行13{_version=0 f0=1 f1=1 f2=inf f3=1 id=9 note=3}
+mark_absent Fuzz36 'f3' 3 None
+现在的样子
+    is_dirty True
+    first_reference Fuzz36
+    get_dirty_rows Fuzz36 ([{'_version': '0', 'f0': '1', 'f1': '2', 'f2': '-2.5', 'f3': '3', 'id': '3', 'note': '0'}, {'_version': '0', 'f0': '2', 'f1': '3', 'f2': '-2.5', 'f3': '2', 'id': '2', 'note': '3'}, {'_version': '0', 'f0': '1', 'f1': '1', 'f2': 'inf', 'f3': '1', 'id': '9', 'note': '3'}], ([{'_version': '2147483647', 'f0': '3', 'f1': '2', 'f2': 'nan', 'f3': '3', 'id': '-3', 'note': '1'}], [{'f1': '0', 'note': '2147483647'}]), [])
+    get_clean_rows Fuzz36 {11: '1'}
+    get_absent_unique_fields Fuzz36 {3: ['f3'], 2: ['f3'], -3: ['f3'], 9: ['f3']}
+    range_observations Fuzz36 [观察3]
+    提交，和 Fuzz36 1 同一个节点
+    UNIQ Fuzz36.f3 3 RACE 'Fuzz36.f3 id=3 insert'
+    UNIQ Fuzz36.f3 2 RACE 'Fuzz36.f3 id=2 insert'
+    UNIQ Fuzz36.f3 1 RACE 'Fuzz36.f3 id=9 insert'
+    VER Fuzz36 -3=2147483647 11=1
+    NX Fuzz36 3 UNIQUE 'Fuzz36.id id=3 insert'
+    UNIQ Fuzz36.id 3 UNIQUE 'Fuzz36.id id=3 insert'
+    NX Fuzz36 2 UNIQUE 'Fuzz36.id id=2 insert'
+    UNIQ Fuzz36.id 2 UNIQUE 'Fuzz36.id id=2 insert'
+    NX Fuzz36 9 UNIQUE 'Fuzz36.id id=9 insert'
+    UNIQ Fuzz36.id 9 UNIQUE 'Fuzz36.id id=9 insert'
+    HSET Fuzz36 3 _version=? f0=1 f1=2 f2=-2.5 f3=3 id=3 note=0
+    ZADD Fuzz36 3: f2[2, 3] -2.5, f3 3, id 3
+    HSET Fuzz36 2 _version=? f0=2 f1=3 f2=-2.5 f3=2 id=2 note=3
+    ZADD Fuzz36 2: f2[3, 2] -2.5, f3 2, id 2
+    HSET Fuzz36 9 _version=? f0=1 f1=1 f2=inf f3=1 id=9 note=3
+    ZADD Fuzz36 9: f2[1, 1] inf, f3 1, id 9
+    HSET Fuzz36 -3 _version=1 f1=0 note=2147483647
+    ZREM Fuzz36 -3: f2[2, 3] nan
+    ZADD Fuzz36 -3: f2[0, 3] nan
+    PUBLISH Fuzz36 3 2 9 -3
+
+======== 种子 134 ========
+add_range_observation Fuzz12 观察1{Fuzz12.f2[3] ['é长é' .. 'é长é']，读到 []，point=(3, 'é长é')，count=1}
+add_clean Fuzz12 [行2{_version=1 f0=inf f1=(1+1j) f2='' f3=3 f4='a\x00b' id=8 note=1}]
+add_range_observation Fuzz12 观察3{Fuzz12.id [3 .. 8#8]，查的是 Fuzz12.id [3 .. 13]，读到 [8#8]}
+add_range_observation Fuzz12 观察4{Fuzz12.id [3 .. 8#8]，查的是 Fuzz12.id [3 .. 13]，读到 [8#8]，missing=[8]}
+observed_absent Fuzz12 'id' 3
+    False
+mark_deleted Fuzz12 -18446744073709551616
+    ValueError: Row with id -18446744073709551616 not found in cache
+add_clean Fuzz12 []
+update Fuzz12 行5{_version=1 f0=inf f1=0j f2='' f3=3 f4='中' id=8 note=0}
+现在的样子
+    is_dirty True
+    first_reference Fuzz12
+    get_dirty_rows Fuzz12 ([], ([{'_version': '1', 'f0': 'inf', 'f1': '(1+1j)', 'f2': '', 'f3': '3', 'f4': 'a\x00b', 'id': '8', 'note': '1'}], [{'f1': '0j', 'f4': '中', 'note': '0'}]), [])
+    range_observations Fuzz12 [观察1, 观察3, 观察4]
+    range_observations_to_check Fuzz12 [观察1, 观察3, 观察4]
+    InconsistentRangeRead: RACE: Inconsistent range read Fuzz12.id id=8
+filter Fuzz12 f3=np.uint8(3) f2=np.str_('')
+    [行5]
+现在的样子
+    is_dirty True
+    first_reference Fuzz12
+    get_dirty_rows Fuzz12 ([], ([{'_version': '1', 'f0': 'inf', 'f1': '(1+1j)', 'f2': '', 'f3': '3', 'f4': 'a\x00b', 'id': '8', 'note': '1'}], [{'f1': '0j', 'f4': '中', 'note': '0'}]), [])
+    range_observations Fuzz12 [观察1, 观察3, 观察4]
+    range_observations_to_check Fuzz12 [观察1, 观察3, 观察4]
+    InconsistentRangeRead: RACE: Inconsistent range read Fuzz12.id id=8
+
+======== 种子 176 ========
+add_clean Fuzz3 [行1{_version=2147483647 f0=255 f1='中' f2=3 id=-9223372036854775808 note=2}]
+add_range_observation Fuzz3 观察2{Fuzz3.id [-9223372036854775808#-9223372036854775808 .. -9223372036854775808]，查的是 Fuzz3.id [-9223372036854775808 .. -9223372036854775808]，读到 [-9223372036854775808#-9223372036854775808]，point=-9223372036854775808}
+unique_conflict Fuzz3 行3{_version=2147483647 f0=255 f1='b' f2=3 id=-9223372036854775808 note=2} 行1
+mark_absent Fuzz3 'f2' (1, 3) None
+update Fuzz3 行1
+update Fuzz3 行4{id=0 _version=0 other=0}
+    AssertionError: row dtype([('id', '<i8'), ('_version', '<i4'), ('other', '<i4')]) does not match component class (Fuzz3, (hetu.row.Fuzz3, [('_version', '<i4'), ('f0', 'u1'), ('f1', '<U3'), ('f2', 'i1'), ('id', '<i8'), ('note', '<i4')]))
+add_insert Fuzz3 行5{_version=0 f0=0 f1='a' f2=1 id=4 note=1}
+add_clean Fuzz3 [行6{_version=2147483647 f0=3 f1='中' f2=0 id=13 note=1}, 行1, 行7{_version=2147483646 f0=1 f1='a\x00b' f2=2 id=19 note=2}]
+    ValueError: Row with id [np.int64(-9223372036854775808)] already exists in cache
+add_insert Fuzz3 行8{_version=3 f0=0 f1='' f2=2 id=3 note=0}
+    AssertionError: 不得修改_version字段，3
+update Fuzz3 行4
+    AssertionError: row dtype([('id', '<i8'), ('_version', '<i4'), ('other', '<i4')]) does not match component class (Fuzz3, (hetu.row.Fuzz3, [('_version', '<i4'), ('f0', 'u1'), ('f1', '<U3'), ('f2', 'i1'), ('id', '<i8'), ('note', '<i4')]))
+mark_deleted Fuzz3 np.int64(16)
+    ValueError: Row with id 16 not found in cache
+add_clean Fuzz3 [行7, 行9{_version=2147483647 f0=0 f1='b' f2=2 id=0 note=2}, 行10{_version=1 f0=3 f1='b' f2=127 id=11 note=2147483647}, 行11{_version=2147483646 f0=0 f1='é长é' f2=0 id=16 note=1}, 行6]
+update Fuzz3 行10
+update Fuzz3 行12{_version=2147483647 f0=3 f1='' f2=0 id=13 note=1}
+unique_conflict Fuzz3 行13{_version=2147483647 f0=1 f1='é长é' f2=-128 id=1000 note=3} None
+local_index Fuzz3 id
+    放进来 1，走了 0，不算数 [4]
+    在 Fuzz3.id [-9223372036854775808 .. -9223372036854775808] 里：放进来 []，走了 0 行
+update Fuzz3 行11
+local_index Fuzz3 f0
+    放进来 2，走了 1，不算数 [4, 13]
+update Fuzz3 行9
+add_clean Fuzz3 []
+mark_absent Fuzz3 'f0' ('中', 0) 观察14{Fuzz3.f0['中'] [0 .. 0]，读到 []，point=('中', 0)，absent=True}
+add_range_observation Fuzz3 观察14
+observed_absent Fuzz3 'f2' (1, 3)
+    True
+现在的样子
+    is_dirty True
+    first_reference Fuzz3
+    get_dirty_rows Fuzz3 ([{'_version': '0', 'f0': '0', 'f1': 'a', 'f2': '1', 'id': '4', 'note': '1'}], ([{'_version': '2147483647', 'f0': '3', 'f1': '中', 'f2': '0', 'id': '13', 'note': '1'}], [{'f1': ''}]), [])
+    get_clean_rows Fuzz3 {19: '2147483646', -9223372036854775808: '2147483647', 0: '2147483647', 11: '1', 16: '2147483646'}
+    range_observations Fuzz3 [观察2, 观察14]
+    range_observations_to_check Fuzz3 [观察14]
+    提交，和 Fuzz3 1 同一个节点
+    VER Fuzz3 13=2147483647 19=2147483646 -9223372036854775808=2147483647 0=2147483647 11=1 16=2147483646
+    CNT Fuzz3.f0['中'] [0 .. 0] = 0 'Fuzz3.f0 observed absent'
+    NX Fuzz3 4 UNIQUE 'Fuzz3.id id=4 insert'
+    UNIQ Fuzz3.f0['a'] 0 UNIQUE 'Fuzz3.f0(f1) id=4 insert'
+    UNIQ Fuzz3.f2[0] 1 UNIQUE 'Fuzz3.f2(f0) id=4 insert'
+    UNIQ Fuzz3.id 4 UNIQUE 'Fuzz3.id id=4 insert'
+    UNIQ Fuzz3.f0[''] 3 UNIQUE 'Fuzz3.f0(f1) id=13 update'
+    HSET Fuzz3 4 _version=? f0=0 f1=a f2=1 id=4 note=1
+    ZADD Fuzz3 4: f0['a'] 0, f2[0] 1, id 4
+    HSET Fuzz3 13 _version=1 f1=''
+    ZREM Fuzz3 13: f0['中'] 3
+    ZADD Fuzz3 13: f0[''] 3
+
+======== 种子 212 ========
+mark_absent Fuzz38 'f3' np.int32(0) 观察1{Fuzz38.f3 [1#10 .. 3]，查的是 Fuzz38.f3 [-2147483648 .. 3]，读到 [1#10]}
+filter Fuzz2 f0=np.int32(0) note=1.0
+    []
+add_clean Fuzz38 行2{_version=1 f0=b'abcd' f1=b'a' f2=0 f3=1 f4='a\x00b' f5=1 f6='' id=10 note=3 seq=2}
+现在的样子
+    is_dirty False
+    first_reference Fuzz38
+    get_dirty_rows Fuzz38 ([], ([], []), [])
+    get_clean_rows Fuzz38 {10: '1'}
+    提交，和 Fuzz38 1 同一个节点
+    VER Fuzz38 10=1
+
+======== 种子 298 ========
+add_clean Fuzz35 [行1{_version=7 f0=nan f1=0 f2=-2.5 f3=1 f4=1.5 f5=b'a' id=18 note=1}, 行2{_version=7 f0=nan f1=0 f2=nan f3=1 f4=-0.0 f5=b'a' id=8 note=2}]
+add_clean Fuzz35 [行3{_version=2147483647 f0=-2.5 f1=2 f2=0.1 f3=0 f4=nan f5=b'abcd' id=-9223372036854775808 note=2}, 行4{_version=2147483646 f0=inf f1=1 f2=1.5 f3=0 f4=inf f5=b'abcd' id=12 note=3}, 行5{_version=2147483646 f0=nan f1=2 f2=-0.0 f3=0 f4=-0.0 f5=b'abcd' id=17 note=2}, 行6{_version=7 f0=nan f1=1 f2=1.5 f3=1 f4=nan f5=b'\x00b' id=20 note=1}, 行7{_version=2147483646 f0=-2.5 f1=3 f2=inf f3=1 f4=1.5 f5=b'\x00b' id=1 note=-2147483648}, 行8{_version=2147483647 f0=1.5 f1=1 f2=0.0 f3=1 f4=nan f5=b'a' id=11 note=2}]
+update Fuzz35 行9{_version=2147483646 f0=nan f1=2 f2=-0.0 f3=0 f4=nan f5=b'abcd' id=17 note=2}
+filter Fuzz35 f5=np.bytes_(b'abcd')
+    [行3, 行4, 行9]
+unique_conflict Fuzz35 行10{_version=2147483646 f0=nan f1=0 f2=0.0 f3=0 f4=0.0 f5=b'a' id=1000 note=1} None
+    'f2'
+local_index Fuzz35 f0
+    放进来 0，走了 0，不算数 []
+现在的样子
+    is_dirty True
+    first_reference Fuzz35
+    get_dirty_rows Fuzz35 ([], ([{'_version': '2147483646', 'f0': 'nan', 'f1': '2', 'f2': '-0.0', 'f3': '0', 'f4': '-0.0', 'f5': b'abcd', 'id': '17', 'note': '2'}], [{'f4': 'nan'}]), [])
+    get_clean_rows Fuzz35 {18: '7', 8: '7', -9223372036854775808: '2147483647', 12: '2147483646', 20: '7', 1: '2147483646', 11: '2147483647'}
+    提交，和 Fuzz35 1 同一个节点
+    VER Fuzz35 17=2147483646 18=7 8=7 -9223372036854775808=2147483647 12=2147483646 20=7 1=2147483646 11=2147483647
+    UNIQ Fuzz35.f4[2] nan UNIQUE 'Fuzz35.f4(f1) id=17 update'
+    HSET Fuzz35 17 _version=2147483647 f4=nan
+    ZREM Fuzz35 17: f4[2] 0.0
+    ZADD Fuzz35 17: f4[2] nan
+    PUBLISH Fuzz35 17
+
+======== 种子 347 ========
+add_clean Fuzz38 [行1{_version=7 f0=b'' f1=b'' f2=3 f3=2 f4='a' f5=2 f6='b' id=11 note=1 seq=0}]
+add_range_observation Fuzz38 观察2{Fuzz38.f1['a', 2] [b'' .. b''#11]，查的是 Fuzz38.f1['a', 2] [b'' .. b'']，读到 [b''#11]，point=('a', 2, b'')}
+update Fuzz38 行3{_version=7 f0=b'' f1=b'\xff' f2=3 f3=2 f4='a' f5=2 f6='b' id=11 note=0 seq=0}
+add_clean Fuzz30 [行4{_version=1 f0=0.10000000149011612 f1=3 f2=0 f3=nan f4=3 f5='é长é长é长' id=11 note=0}, 行5{_version=2147483647 f0=nan f1=1 f2=2 f3=-0.0 f4=-32768 f5='' id=1 note=1}, 行6{_version=7 f0=-2.5 f1=0 f2=0 f3=1.5 f4=0 f5='' id=18 note=1}]
+mark_absent_id Fuzz38 11
+filter Fuzz30 f5=np.str_('é长é长é长')
+    [行4]
+现在的样子
+    is_dirty True
+    first_reference Fuzz38
+    get_dirty_rows Fuzz38 ([], ([{'_version': '7', 'f0': b'', 'f1': b'', 'f2': '3', 'f3': '2', 'f4': 'a', 'f5': '2', 'f6': 'b', 'id': '11', 'note': '1', 'seq': '0'}], [{'f1': b'\xff', 'note': '0'}]), [])
+    get_dirty_rows Fuzz30 ([], ([], []), [])
+    get_clean_rows Fuzz30 {11: '1', 1: '2147483647', 18: '7'}
+    absent_ids_to_check Fuzz38 [11]
+    get_absent_unique_fields Fuzz38 {11: ['id']}
+    range_observations Fuzz38 [观察2]
+    range_observations_to_check Fuzz38 [观察2]
+    提交，和 Fuzz38 1 同一个节点
+    VER Fuzz38 11=7
+    VER Fuzz30 11=1 1=2147483647 18=7
+    NX Fuzz38 11 RACE 'Fuzz38.id id=11 observed absent'
+    CNT Fuzz38.f1['a', 2] [b'' .. b''#11] = 1 'Fuzz38.f1'
+    HSET Fuzz38 11 _version=8 f1=b'\xff' note=0
+    ZREM Fuzz38 11: f1['a', 2] b''
+    ZADD Fuzz38 11: f1['a', 2] b'\xff'
+    PUBLISH Fuzz38 11
+
+======== 种子 363 ========
+filter Fuzz52 f3=np.str_('a\x00b')
+    []
+add_clean Fuzz52 [行1{_version=2147483646 f0=0 f1=1j f2=127 f3='a' id=18 note=1 seq=1}]
+add_insert Fuzz52 行2{_version=0 f0=0 f1=(1+0j) f2=3 f3='a' id=10 note=0 seq=0}
+add_clean Fuzz52 []
+observed_absent Fuzz52 'f2' 3
+    False
+update Fuzz52 行3{_version=0 f0=0 f1=0j f2=3 f3='a' id=10 note=0 seq=0}
+现在的样子
+    is_dirty True
+    first_reference Fuzz52
+    get_dirty_rows Fuzz52 ([{'_version': '0', 'f0': '0', 'f1': '0j', 'f2': '3', 'f3': 'a', 'id': '10', 'note': '0', 'seq': '0'}], ([], []), [])
+    get_clean_rows Fuzz52 {18: '2147483646'}
+    提交，和 Fuzz52 1 同一个节点
+    VER Fuzz52 18=2147483646
+    NX Fuzz52 10 UNIQUE 'Fuzz52.id id=10 insert'
+    UNIQ Fuzz52.f2 3 UNIQUE 'Fuzz52.f2 id=10 insert'
+    UNIQ Fuzz52.f3 'a' UNIQUE 'Fuzz52.f3 id=10 insert'
+    UNIQ Fuzz52.id 10 UNIQUE 'Fuzz52.id id=10 insert'
+    HSET Fuzz52 10 _version=? f0=0 f1=0j f2=3 f3=a id=10 note=0 seq='' 发第 1 组的号，加进 Fuzz52.seq
+    ZADD Fuzz52 10: f2 3, f3 'a', id 10
+    PUBLISH Fuzz52 10
+    INCRBY Fuzz52.seq 1
+    要发号的行 (Fuzz52, [10])
+
+======== 种子 372 ========
+add_insert Fuzz45 行1{_version=0 f0=b'\xff' f1=-128 f2=0.0999755859375 f3=3 id=18 note=2}
+observed_absent Fuzz45 'f0' b''
+    False
+add_clean Fuzz45 行2{_version=1 f0=b'abcd' f1=0 f2=-2.5 f3=0 id=7 note=3}
+mark_absent_id Fuzz45 7
+filter Fuzz45 id=np.int64(18)
+    [行1]
+mark_absent_id Fuzz45 7
+get Fuzz45 np.int64(10)
+    (None, None)
+add_range_observation Fuzz45 观察3{Fuzz45.f3 [3 .. 3]，读到 []，point=3，count=4}
+add_range_observation Fuzz45 观察3
+现在的样子
+    is_dirty True
+    first_reference Fuzz45
+    get_dirty_rows Fuzz45 ([{'_version': '0', 'f0': b'\xff', 'f1': '-128', 'f2': '0.0999755859375', 'f3': '3', 'id': '18', 'note': '2'}], ([], []), [])
+    get_clean_rows Fuzz45 {7: '1'}
+    absent_ids_to_check Fuzz45 [7]
+    range_observations Fuzz45 [观察3]
+    range_observations_to_check Fuzz45 [观察3]
+    提交，和 Fuzz45 1 同一个节点
+    VER Fuzz45 7=1
+    NX Fuzz45 7 RACE 'Fuzz45.id id=7 observed absent'
+    CNT Fuzz45.f3 [3 .. 3] = 4 'Fuzz45.f3'
+    NX Fuzz45 18 UNIQUE 'Fuzz45.id id=18 insert'
+    UNIQ Fuzz45.f0 b'\xff' UNIQUE 'Fuzz45.f0 id=18 insert'
+    UNIQ Fuzz45.id 18 UNIQUE 'Fuzz45.id id=18 insert'
+    HSET Fuzz45 18 _version=? f0=b'\xff' f1=-128 f2=0.0999755859375 f3=3 id=18 note=2
+    ZADD Fuzz45 18: f0 b'\xff', f3 3, id 18
+    PUBLISH Fuzz45 18
+
+======== 种子 374 ========
+observed_absent Fuzz45 'f0' np.bytes_(b'a')
+    False
+add_insert Fuzz9 行1{_version=0 f0='b' f1=inf f2=255 f3=1 f4=0 id=18 note=3 seq=0}
+update Fuzz45 行2{_version=2147483646 f0=b'a' f1=127 f2=-0.0 f3=3 id=18 note=0}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz45'>, instance_name='pytest', cluster_id=1) not in cache
+add_clean Fuzz45 [行3{_version=2147483646 f0=b'a' f1=1 f2=-0.0 f3=1 id=8 note=1}, 行4{_version=2147483646 f0=b'a' f1=3 f2=-2.5 f3=2 id=19 note=2147483647}]
+add_range_observation Fuzz45 观察5{Fuzz45.f0 [b'a' .. b'a'#19]，查的是 Fuzz45.f0 [b'a' .. b'a']，读到 [b'a'#8, b'a'#19]，point=b'a'}
+现在的样子
+    is_dirty True
+    first_reference Fuzz9
+    get_dirty_rows Fuzz9 ([{'_version': '0', 'f0': 'b', 'f1': 'inf', 'f2': '255', 'f3': '1', 'f4': '0', 'id': '18', 'note': '3', 'seq': '0'}], ([], []), [])
+    get_dirty_rows Fuzz45 ([], ([], []), [])
+    get_clean_rows Fuzz45 {8: '2147483646', 19: '2147483646'}
+    range_observations Fuzz45 [观察5]
+    range_observations_to_check Fuzz45 [观察5]
+    提交，和 Fuzz9 1 同一个节点
+    VER Fuzz45 8=2147483646 19=2147483646
+    CNT Fuzz45.f0 [b'a' .. b'a'#19] = 2 'Fuzz45.f0'
+    NX Fuzz9 18 UNIQUE 'Fuzz9.id id=18 insert'
+    UNIQ Fuzz9.f3 1 UNIQUE 'Fuzz9.f3 id=18 insert'
+    UNIQ Fuzz9.id 18 UNIQUE 'Fuzz9.id id=18 insert'
+    HSET Fuzz9 18 _version=? f0=b f1=inf f2=255 f3=1 f4=0 id=18 note=3 seq='' 发第 1 组的号，加进 Fuzz9.seq['b', 255, 0]
+    ZADD Fuzz9 18: f0 'b', f3 1, id 18
+    PUBLISH Fuzz9.f3 1
+    INCRBY Fuzz9.seq['b', 255, 0] 1
+    要发号的行 (Fuzz9, [18])
+
+======== 种子 404 ========
+add_insert Fuzz59 行1{_version=0 f0=3 f1=3 f2=2 id=15 note=3}
+local_index Fuzz59 f1
+    放进来 1，走了 0，不算数 [15]
+local_index Fuzz59 id
+    放进来 1，走了 0，不算数 [15]
+    在 Fuzz59.id [0 .. 0] 里：放进来 []，走了 0 行
+mark_absent_id Fuzz59 15
+mark_deleted Fuzz59 '5'
+    ValueError: Row with id 5 not found in cache
+add_clean Fuzz59 [行2{_version=2147483646 f0=3 f1=0 f2=2 id=11 note=0}]
+add_range_observation Fuzz59 观察3{Fuzz59.f1[3, 2] [0#11 .. 2]，查的是 Fuzz59.f1[3, 2] [0 .. 2]，读到 [0#11]}
+add_clean Fuzz59 行4{_version=0 f0=2 f1=3 f2=127 id=4 note=1}
+    AssertionError: TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz59'>, instance_name='pytest', cluster_id=2) has different transaction context
+unique_conflict Fuzz59 行5{_version=0 f0=3 f1=1 f2=2 id=15 note=3} 行1
+update Fuzz59 行6{_version=2147483646 f0=3 f1=3 f2=2 id=11 note=0}
+filter Fuzz59 id=np.int64(1)
+    []
+mark_absent_id Fuzz59 15
+db_row Fuzz59 True
+local_index Fuzz59 f1
+    放进来 2，走了 1，不算数 [11, 15]
+    在 Fuzz59.f1[3, 2] [0 .. 2] 里：放进来 []，走了 1 行
+add_range_observation Fuzz59 观察7{Fuzz59.id [1 .. 13]，读到 []，count=6}
+add_range_observation Fuzz59 观察7
+filter Fuzz59
+    [行1, 行6]
+update Fuzz59 行8{_version=2147483646 f0=3 f1=3 f2=0 id=11 note=0}
+unique_conflict Fuzz59 行9{_version=2147483647 f0=1 f1=3 f2=1 id=1000 note=3} None
+filter Fuzz59 id=np.int64(1)
+    []
+unique_conflict Fuzz59 行10{_version=2147483646 f0=2 f1=3 f2=0 id=11 note=0} 行8
+add_range_observation Fuzz59 观察11{Fuzz59.f1[3, 2] [0 .. 0#11]，查的是 Fuzz59.f1[3, 2] [0 .. 2]，读到 [0#11]}
+mark_absent_id Fuzz59 11
+现在的样子
+    is_dirty True
+    first_reference Fuzz59
+    get_dirty_rows Fuzz59 ([{'_version': '0', 'f0': '3', 'f1': '3', 'f2': '2', 'id': '15', 'note': '3'}], ([{'_version': '2147483646', 'f0': '3', 'f1': '0', 'f2': '2', 'id': '11', 'note': '0'}], [{'f1': '3', 'f2': '0'}]), [])
+    absent_ids_to_check Fuzz59 [11]
+    get_absent_unique_fields Fuzz59 {15: ['id'], 11: ['id']}
+    range_observations Fuzz59 [观察3, 观察7, 观察11]
+    range_observations_to_check Fuzz59 [观察3, 观察7, 观察11]
+    提交，和 Fuzz59 1 同一个节点
+    NX Fuzz59 15 RACE 'Fuzz59.id id=15 insert'
+    UNIQ Fuzz59.id 15 RACE 'Fuzz59.id id=15 insert'
+    VER Fuzz59 11=2147483646
+    NX Fuzz59 11 RACE 'Fuzz59.id id=11 observed absent'
+    CNT Fuzz59.f1[3, 2] [0#11 .. 2] = 1 'Fuzz59.f1'
+    CNT Fuzz59.f1[3, 2] [0 .. 0#11] = 1 'Fuzz59.f1'
+    CNT Fuzz59.id [1 .. 13] = 6 'Fuzz59.id'
+    UNIQ Fuzz59.f0[2, 3] 3 UNIQUE 'Fuzz59.f0(f2,f1) id=15 insert'
+    UNIQ Fuzz59.f0[0, 3] 3 UNIQUE 'Fuzz59.f0(f2,f1) id=11 update'
+    HSET Fuzz59 15 _version=? f0=3 f1=3 f2=2 id=15 note=3
+    ZADD Fuzz59 15: f0[2, 3] 3, f1[3, 2] 3, id 15
+    HSET Fuzz59 11 _version=2147483647 f1=3 f2=0
+    ZREM Fuzz59 11: f0[2, 0] 3, f1[3, 2] 0
+    ZADD Fuzz59 11: f0[0, 3] 3, f1[3, 0] 3
+    PUBLISH Fuzz59 15 11
+
+======== 种子 431 ========
+get Fuzz1 np.int64(6)
+    (None, None)
+mark_deleted Fuzz1 8
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz1'>, instance_name='pytest', cluster_id=1) not in cache
+add_clean Fuzz49 []
+update Fuzz49 行1{_version=2147483647 f0='' f1=b'abcd' id=7 note=1}
+    ValueError: Row with id 7 not found in cache
+add_clean Fuzz49 行2{_version=7 f0='é长é' f1=b'\xff' id=1 note=1}
+add_clean Fuzz1 [行3{_version=2147483646 f0=3 f1=nan f2=0 id=18 note=2 seq=2}, 行4{_version=1 f0=1 f1=inf f2=0 id=5 note=2 seq=3}, 行5{_version=7 f0=0 f1=0.0 f2=0 id=-9223372036854775808 note=2147483647 seq=3}, 行6{_version=2147483646 f0=1 f1=0.0 f2=2 id=10 note=1 seq=3}, 行7{_version=7 f0=3 f1=-0.0 f2=1 id=17 note=2 seq=1}, 行8{_version=2147483646 f0=3 f1=-2.5 f2=3 id=13 note=-2147483648 seq=3}, 行9{_version=7 f0=0 f1=nan f2=0 id=8 note=3 seq=0}, 行10{_version=1 f0=3 f1=0.0 f2=1 id=7 note=2147483647 seq=0}, 行11{_version=2147483647 f0=3 f1=-2.5 f2=3 id=2 note=0 seq=3}, 行12{_version=2147483646 f0=0 f1=nan f2=1 id=9 note=1 seq=0}, 行13{_version=7 f0=2 f1=-0.0 f2=3 id=3 note=3 seq=0}]
+get Fuzz1 15
+    (None, None)
+filter Fuzz1 seq='a'
+    []
+unique_conflict Fuzz49 行14{_version=7 f0='é长é' f1=b'abcd' id=1 note=1} 行2
+mark_absent Fuzz49 'id' 1 观察15{Fuzz49.id [1 .. 12#12]，查的是 Fuzz49.id [1 .. 9223372036854775807]，读到 [1#1, 12#12]}
+update Fuzz49 行2
+mark_absent Fuzz49 'f0' (b'\xff', 'a') 观察16{Fuzz49.f0[b'\xff'] ['a' .. 'a']，读到 []，point=(b'\xff', 'a')，absent=True}
+add_range_observation Fuzz49 观察17{Fuzz49.f0[b'\xff'] ['a' .. 'a']，读到 []，point=(b'\xff', 'a')}
+row_state Fuzz49 '5'
+add_range_observation Fuzz49 观察18{Fuzz49.f0[b'\xff'] ['a' .. 'a']，读到 []，count=0}
+update Fuzz49 行19{_version=7 f0='b' f1=b'' id=1 note=3}
+db_row Fuzz1 '5'
+add_insert Fuzz1 行20{_version=0 f0=1 f1=-0.0 f2=1 id=4 note=0 seq=0}
+add_insert Fuzz49 行21{_version=0 f0='b' f1=b'abcd' id=14 note=1}
+update Fuzz1 行22{_version=0 f0=0 f1=-0.0 f2=1 id=4 note=2 seq=0}
+现在的样子
+    is_dirty True
+    first_reference Fuzz49
+    get_dirty_rows Fuzz49 ([{'_version': '0', 'f0': 'b', 'f1': b'abcd', 'id': '14', 'note': '1'}], ([{'_version': '7', 'f0': 'é长é', 'f1': b'\xff', 'id': '1', 'note': '1'}], [{'f0': 'b', 'f1': b'', 'note': '3'}]), [])
+    get_dirty_rows Fuzz1 ([{'_version': '0', 'f0': '0', 'f1': '-0.0', 'f2': '1', 'id': '4', 'note': '2', 'seq': '0'}], ([], []), [])
+    get_clean_rows Fuzz1 {18: '2147483646', 5: '1', -9223372036854775808: '7', 10: '2147483646', 17: '7', 13: '2147483646', 8: '7', 7: '1', 2: '2147483647', 9: '2147483646', 3: '7'}
+    get_absent_unique_fields Fuzz49 {1: ['id']}
+    range_observations Fuzz49 [观察17, 观察18]
+    range_observations_to_check Fuzz49 [观察17, 观察18]
+    提交，和 Fuzz49 1 同一个节点
+    VER Fuzz49 1=7
+    VER Fuzz1 18=2147483646 5=1 -9223372036854775808=7 10=2147483646 17=7 13=2147483646 8=7 7=1 2=2147483647 9=2147483646 3=7
+    CNT Fuzz49.f0[b'\xff'] ['a' .. 'a'] = 0 'Fuzz49.f0'
+    NX Fuzz49 14 UNIQUE 'Fuzz49.id id=14 insert'
+    UNIQ Fuzz49.id 14 UNIQUE 'Fuzz49.id id=14 insert'
+    NX Fuzz1 4 UNIQUE 'Fuzz1.id id=4 insert'
+    UNIQ Fuzz1.id 4 UNIQUE 'Fuzz1.id id=4 insert'
+    HSET Fuzz49 14 _version=? f0=b f1=abcd id=14 note=1
+    ZADD Fuzz49 14: f0[b'abcd'] 'b', id 14
+    HSET Fuzz49 1 _version=8 f0=b f1='' note=3
+    ZREM Fuzz49 1: f0[b'\xff'] 'é长é'
+    ZADD Fuzz49 1: f0[b''] 'b'
+    HSET Fuzz1 4 _version=? f0=0 f1=-0.0 f2=1 id=4 note=2 seq='' 发第 1 组的号，加进 Fuzz1.seq
+    ZADD Fuzz1 4: f0[1] 0, id 4
+    PUBLISH Fuzz1 4
+    INCRBY Fuzz1.seq 1
+    要发号的行 (Fuzz1, [4])
+
+======== 种子 468 ========
+update Fuzz24 行1{_version=1 f0='é长é长é长' f1=3 f2=2 f3=2 f4=0 f5=0 f6=3 id=18 note=1}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz24'>, instance_name='pytest', cluster_id=1) not in cache
+add_clean Fuzz24 [行2{_version=2147483647 f0='' f1=3 f2=3 f3=3 f4=2 f5=2 f6=0 id=19 note=1}]
+add_range_observation Fuzz24 观察3{Fuzz24.f1 [3 .. 3]，读到 [3#19]，point=3}
+db_row Fuzz24 19
+    行2
+add_clean Fuzz24 []
+unique_conflict Fuzz24 行4{_version=2147483646 f0='中' f1=1 f2=2 f3=0 f4=0 f5=1 f6=0 id=1000 note=1} None
+update Fuzz24 行5{_version=2147483647 f0='' f1=3 f2=3 f3=2 f4=2 f5=2 f6=0 id=19 note=1}
+update Fuzz24 行5
+现在的样子
+    is_dirty True
+    first_reference Fuzz24
+    get_dirty_rows Fuzz24 ([], ([{'_version': '2147483647', 'f0': '', 'f1': '3', 'f2': '3', 'f3': '3', 'f4': '2', 'f5': '2', 'f6': '0', 'id': '19', 'note': '1'}], [{'f3': '2'}]), [])
+    range_observations Fuzz24 [观察3]
+    range_observations_to_check Fuzz24 [观察3]
+    提交，和 Fuzz24 1 同一个节点
+    VER Fuzz24 19=2147483647
+    CNT Fuzz24.f1 [3 .. 3] = 1 'Fuzz24.f1'
+    UNIQ Fuzz24.f3[3, 2, ''] 2 UNIQUE 'Fuzz24.f3(f2,f4,f0) id=19 update'
+    HSET Fuzz24 19 _version=1 f3=2
+    ZREM Fuzz24 19: f3[3, 2, ''] 3
+    ZADD Fuzz24 19: f3[3, 2, ''] 2
+
+======== 种子 538 ========
+add_clean Fuzz3 [行1{_version=1 f0=1 f1='a' f2=127 id=2 note=1}]
+add_range_observation Fuzz3 观察2{Fuzz3.f0['a'] [1 .. 1]，读到 [1#2]，point=('a', 1)}
+get Fuzz18 '5'
+    (None, None)
+mark_deleted Fuzz3 np.int64(12)
+    ValueError: Row with id 12 not found in cache
+unique_conflict Fuzz3 行3{_version=1 f0=1 f1='a' f2=0 id=2 note=1} 行1
+unique_conflict Fuzz3 行4{_version=1 f0=1 f1='a' f2=127 id=2 note=3} 行1
+mark_absent Fuzz3 'id' np.int64(10) None
+add_clean Fuzz3 行5{_version=1 f0=1 f1='中' f2=2 id=19 note=3}
+filter Fuzz18 id=np.int64(1)
+    []
+现在的样子
+    is_dirty False
+    first_reference Fuzz3
+    get_dirty_rows Fuzz3 ([], ([], []), [])
+    get_clean_rows Fuzz3 {2: '1', 19: '1'}
+    range_observations Fuzz3 [观察2]
+    提交，和 Fuzz3 1 同一个节点
+    VER Fuzz3 2=1 19=1
+
+======== 种子 557 ========
+mark_deleted Fuzz32 16
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz32'>, instance_name='pytest', cluster_id=1) not in cache
+update Fuzz32 行1{_version=1 f0=3 f1=3 id=7 note=2 seq=1}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz32'>, instance_name='pytest', cluster_id=1) not in cache
+add_clean Fuzz32 [行2{_version=2147483647 f0=2 f1=1 id=-3 note=1 seq=0}]
+add_range_observation Fuzz32 观察3{Fuzz32.id [-9223372036854775808 .. 3]，读到 [-3#-3]}
+add_range_observation Fuzz32 观察4{Fuzz32.id [-9223372036854775808 .. 3]，读到 [-3#-3]，rows_only=True}
+mark_deleted Fuzz32 np.int64(-3)
+filter Fuzz32 f1=np.uint8(0) seq=np.int64(0)
+    []
+get Fuzz32 np.uint64(9223372036854775813)
+    (None, None)
+add_range_observation Fuzz32 观察5{Fuzz32.id [-9223372036854775808 .. -3#-3]，查的是 Fuzz32.id [-9223372036854775808 .. 3]，读到 [-3#-3]}
+add_range_observation Fuzz32 观察6{Fuzz32.id [-9223372036854775808 .. -3#-3]，查的是 Fuzz32.id [-9223372036854775808 .. 3]，读到 [-3#-3]，rows_only=True}
+get Fuzz32 -18446744073709551616
+    (None, None)
+add_insert Fuzz32 行7{_version=0 f0=2 f1=255 id=18 note=3 seq=0}
+add_clean Fuzz32 []
+add_range_observation Fuzz32 观察8{Fuzz32.id [2 .. 3]，读到 []，rows_only=True}
+mark_absent_id Fuzz32 7
+mark_absent Fuzz32 'id' 18 观察9{Fuzz32.id [2 .. 3]，读到 []，count=0}
+update Fuzz32 行10{_version=0 f0=1 f1=255 id=18 note=3 seq=0}
+unique_conflict Fuzz32 行11{_version=2147483646 f0=2 f1=3 id=1000 note=2 seq=1} None
+update Fuzz32 行12{_version=2147483647 f0=3 f1=2 id=6 note=3 seq=3}
+    ValueError: Row with id 6 not found in cache
+add_insert Fuzz32 行13{_version=0 f0=2 f1=3 id=15 note=3 seq=0}
+local_index Fuzz32 id
+    放进来 2，走了 1，不算数 [15, 18, -3]
+现在的样子
+    is_dirty True
+    first_reference Fuzz32
+    get_dirty_rows Fuzz32 ([{'_version': '0', 'f0': '1', 'f1': '255', 'id': '18', 'note': '3', 'seq': '0'}, {'_version': '0', 'f0': '2', 'f1': '3', 'id': '15', 'note': '3', 'seq': '0'}], ([], []), [{'_version': '2147483647', 'f0': '2', 'f1': '1', 'id': '-3', 'note': '1', 'seq': '0'}])
+    absent_ids_to_check Fuzz32 [7]
+    get_absent_unique_fields Fuzz32 {18: ['id']}
+    range_observations Fuzz32 [观察3, 观察4, 观察5, 观察6, 观察8]
+    range_observations_to_check Fuzz32 [观察3, 观察5]
+    提交，和 Fuzz32 1 同一个节点
+    NX Fuzz32 18 RACE 'Fuzz32.id id=18 insert'
+    UNIQ Fuzz32.id 18 RACE 'Fuzz32.id id=18 insert'
+    VER Fuzz32 -3=2147483647
+    NX Fuzz32 7 RACE 'Fuzz32.id id=7 observed absent'
+    CNT Fuzz32.id [-9223372036854775808 .. 3] = 1 'Fuzz32.id'
+    NX Fuzz32 15 UNIQUE 'Fuzz32.id id=15 insert'
+    UNIQ Fuzz32.id 15 UNIQUE 'Fuzz32.id id=15 insert'
+    HSET Fuzz32 18 _version=? f0=1 f1=255 id=18 note=3 seq='' 发第 1 组的号，加进 Fuzz32.seq[255]
+    ZADD Fuzz32 18: id 18
+    HSET Fuzz32 15 _version=? f0=2 f1=3 id=15 note=3 seq='' 发第 2 组的号，加进 Fuzz32.seq[3]
+    ZADD Fuzz32 15: id 15
+    ZREM Fuzz32 -3: id -3, seq[1] 0
+    DEL Fuzz32 -3
+    PUBLISH Fuzz32 18 15 -3
+    INCRBY Fuzz32.seq[255] 1
+    INCRBY Fuzz32.seq[3] 1
+    要发号的行 (Fuzz32, [18])
+    要发号的行 (Fuzz32, [15])
+
+======== 种子 559 ========
+mark_deleted Fuzz38 np.int64(5)
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz38'>, instance_name='pytest', cluster_id=1) not in cache
+mark_absent Fuzz38 'id' 2 观察1{Fuzz38.id [2 .. 2]，读到 []，point=2，absent=True}
+add_range_observation Fuzz38 观察1
+add_insert Fuzz38 行2{id=0 _version=0 other=0}
+    AssertionError: row dtype([('id', '<i8'), ('_version', '<i4'), ('other', '<i4')]) does not match component class (Fuzz38, (hetu.row.Fuzz38, [('_version', '<i4'), ('f0', 'S4'), ('f1', 'S4'), ('f2', '<i8'), ('f3', '<i4'), ('f4', '<U3'), ('f5', '>i4'), ('f6', '<U3'), ('id', '<i8'), ('note', '<i4'), ('seq', '<i8')]))
+add_insert Fuzz38 行3{_version=0 f0=b'a' f1=b'abcd' f2=1 f3=1 f4='' f5=3 f6='é长é' id=19 note=2 seq=0}
+unique_conflict Fuzz38 行4{_version=1 f0=b'' f1=b'a' f2=2 f3=2 f4='a\x00b' f5=0 f6='a\x00b' id=1000 note=1 seq=1} None
+add_insert Fuzz38 行5{_version=0 f0=b'\x00b' f1=b'\xff' f2=9223372036854775807 f3=1 f4='中' f5=2 f6='a' id=2 note=0 seq=0}
+local_index Fuzz38 f6
+    放进来 2，走了 0，不算数 [2, 19]
+    在 Fuzz38.f6 ['中' .. '中'] 里：放进来 []，走了 0 行
+unique_conflict Fuzz38 行3 行3
+add_insert Fuzz38 行6{_version=0 f0=b'a' f1=b'\x00b' f2=2 f3=2 f4='a\x00b' f5=-2147483648 f6='é长é' id=20 note=1 seq=0}
+mark_deleted Fuzz38 2
+observed_absent Fuzz38 'f3' np.int32(1)
+    False
+unique_conflict Fuzz38 行7{_version=0 f0=b'a' f1=b'abcd' f2=1 f3=1 f4='a' f5=3 f6='é长é' id=19 note=2 seq=0} 行3
+现在的样子
+    is_dirty True
+    first_reference Fuzz38
+    get_dirty_rows Fuzz38 ([{'_version': '0', 'f0': b'a', 'f1': b'abcd', 'f2': '1', 'f3': '1', 'f4': '', 'f5': '3', 'f6': 'é长é', 'id': '19', 'note': '2', 'seq': '0'}, {'_version': '0', 'f0': b'a', 'f1': b'\x00b', 'f2': '2', 'f3': '2', 'f4': 'a\x00b', 'f5': '-2147483648', 'f6': 'é长é', 'id': '20', 'note': '1', 'seq': '0'}], ([], []), [])
+    range_observations Fuzz38 [观察1]
+    range_observations_to_check Fuzz38 [观察1]
+    提交，和 Fuzz38 1 同一个节点
+    CNT Fuzz38.id [2 .. 2] = 0 'Fuzz38.id observed absent'
+    NX Fuzz38 19 UNIQUE 'Fuzz38.id id=19 insert'
+    UNIQ Fuzz38.f3 1 UNIQUE 'Fuzz38.f3 id=19 insert'
+    UNIQ Fuzz38.f6 'é长é' UNIQUE 'Fuzz38.f6 id=19 insert'
+    UNIQ Fuzz38.id 19 UNIQUE 'Fuzz38.id id=19 insert'
+    NX Fuzz38 20 UNIQUE 'Fuzz38.id id=20 insert'
+    UNIQ Fuzz38.f3 2 UNIQUE 'Fuzz38.f3 id=20 insert'
+    UNIQ Fuzz38.f6 'é长é' UNIQUE 'Fuzz38.f6 id=20 insert'
+    UNIQ Fuzz38.id 20 UNIQUE 'Fuzz38.id id=20 insert'
+    HSET Fuzz38 19 _version=? f0=a f1=abcd f2=1 f3=1 f4='' f5=3 f6=é长é id=19 note=2 seq='' 发第 1 组的号，加进 Fuzz38.seq
+    ZADD Fuzz38 19: f1['', 3] b'abcd', f3 1, f6 'é长é', id 19
+    HSET Fuzz38 20 _version=? f0=a f1='\x00b' f2=2 f3=2 f4='a\x00b' f5=-2147483648 f6=é长é id=20 note=1 seq='' 发第 1 组的号，加进 Fuzz38.seq
+    ZADD Fuzz38 20: f1['a\x00b', -2147483648] b'\x00b', f3 2, f6 'é长é', id 20
+    PUBLISH Fuzz38 19 20
+    PUBLISH Fuzz38.f6 'é长é'
+    INCRBY Fuzz38.seq 2
+    要发号的行 (Fuzz38, [19, 20])
+
+======== 种子 583 ========
+mark_absent Fuzz7 'id' 11 None
+update Fuzz58 行1{_version=2147483647 f0=0 f1=0 f2=0 f3=3 f4=2 f5=3 id=1 note=3}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz58'>, instance_name='pytest', cluster_id=1) not in cache
+add_insert Fuzz7 [行2{_version=0 f0=0 f1='b' f2=2 f3=1 id=16 note=2 seq=0}, 行2]
+    AssertionError: 不能用np.recarry类型，请用np.recarry[0]转换为record
+mark_deleted Fuzz18 np.uint64(9223372036854775813)
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz18'>, instance_name='pytest', cluster_id=1) not in cache
+mark_deleted Fuzz18 True
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz18'>, instance_name='pytest', cluster_id=1) not in cache
+add_clean Fuzz58 [行3{_version=7 f0=3 f1=3 f2=2 f3=0 f4=0 f5=1 id=20 note=2147483647}, 行4{_version=7 f0=2 f1=0 f2=3 f3=1 f4=3 f5=3 id=0 note=2}]
+mark_absent Fuzz58 'f5' np.int32(1) None
+add_clean Fuzz18 [行5{_version=7 f0=0 f1=0 f2=-2.5 id=13 note=3 seq=3}]
+add_range_observation Fuzz18 观察6{Fuzz18.f1[0] [0 .. 0#13]，查的是 Fuzz18.f1[0] [0 .. 0]，读到 [0#13]，point=(0, 0)}
+update Fuzz58 行3
+unique_conflict Fuzz58 行3 行3
+mark_deleted Fuzz18 13
+observed_absent Fuzz18 'f1' (2, 3)
+    False
+local_index Fuzz58 id
+    放进来 0，走了 0，不算数 []
+add_clean Fuzz18 [行7{_version=7 f0=9223372036854775807 f1=1 f2=inf id=2 note=1 seq=0}]
+add_range_observation Fuzz18 观察8{Fuzz18.seq [0 .. 0#2]，查的是 Fuzz18.seq [0 .. 0]，读到 [0#2]，point=0}
+local_index Fuzz18 f2
+    放进来 0，走了 1，不算数 [13]
+mark_deleted Fuzz58 0
+mark_absent_id Fuzz58 7
+add_clean Fuzz7 行9{_version=2147483646 f0=3 f1='é长é长é长' f2=2 f3=3 id=9223372036854775807 note=3 seq=3}
+现在的样子
+    is_dirty True
+    first_reference Fuzz58
+    get_dirty_rows Fuzz58 ([], ([], []), [{'_version': '7', 'f0': '2', 'f1': '0', 'f2': '3', 'f3': '1', 'f4': '3', 'f5': '3', 'id': '0', 'note': '2'}])
+    get_dirty_rows Fuzz18 ([], ([], []), [{'_version': '7', 'f0': '0', 'f1': '0', 'f2': '-2.5', 'id': '13', 'note': '3', 'seq': '3'}])
+    get_dirty_rows Fuzz7 ([], ([], []), [])
+    get_clean_rows Fuzz58 {20: '7'}
+    get_clean_rows Fuzz18 {2: '7'}
+    get_clean_rows Fuzz7 {9223372036854775807: '2147483646'}
+    absent_ids_to_check Fuzz58 [7]
+    get_absent_unique_fields Fuzz58 {20: ['f5']}
+    range_observations Fuzz18 [观察6, 观察8]
+    range_observations_to_check Fuzz18 [观察8]
+    提交，和 Fuzz58 1 同一个节点
+    VER Fuzz58 0=7
+    VER Fuzz18 13=7
+    VER Fuzz58 20=7
+    VER Fuzz18 2=7
+    VER Fuzz7 9223372036854775807=2147483646
+    NX Fuzz58 7 RACE 'Fuzz58.id id=7 observed absent'
+    CNT Fuzz18.seq [0 .. 0#2] = 1 'Fuzz18.seq'
+    ZREM Fuzz58 0: f1[3, 2] 0, f2 3, f5 3, id 0
+    DEL Fuzz58 0
+    ZREM Fuzz18 13: f1[0] 0, f2[0] -2.5, id 13, seq 3
+    DEL Fuzz18 13
+    PUBLISH Fuzz18 13
+
+======== 种子 597 ========
+add_clean Fuzz9 [行1{_version=7 f0='' f1=nan f2=3 f3=2 f4=2 id=9 note=2 seq=3}, 行2{_version=2147483646 f0='' f1=inf f2=2 f3=2 f4=1 id=20 note=1 seq=3}, 行3{_version=1 f0='' f1=0.0999755859375 f2=1 f3=3 f4=0 id=0 note=3 seq=2}, 行4{_version=1 f0='b' f1=-2.5 f2=0 f3=3 f4=2 id=18 note=2 seq=3}]
+add_range_observation Fuzz9 观察5{Fuzz9.f3 [2 .. 3#18]，查的是 Fuzz9.f3 [2 .. 3]，读到 [2#9, 2#20, 3#0, 3#18]，rows_only=True}
+unique_conflict Fuzz9 行2 行2
+absent_observation Fuzz9 'id' np.int64(5)
+add_clean Fuzz9 行6{_version=2147483647 f0='a\x00b' f1=1.5 f2=3 f3=65535 f4=1 id=4 note=0 seq=0}
+mark_absent Fuzz9 'seq' ('', 2, 1, 2) 观察7{Fuzz9.seq['', 2, 1] [2 .. 2]，读到 []，point=('', 2, 1, 2)，absent=True}
+add_range_observation Fuzz9 观察8{Fuzz9.seq['', 2, 1] [2 .. 2]，读到 []，point=('', 2, 1, 2)，rows_only=True}
+mark_absent Fuzz9 'seq' ('', 2, 1, 2) 观察7
+update Fuzz9 行2
+add_clean Fuzz9 [行9{_version=7 f0='b' f1=-2.5 f2=1 f3=2 f4=1 id=3 note=2 seq=2}]
+add_range_observation Fuzz9 观察10{Fuzz9.f3 [2 .. 2#3]，查的是 Fuzz9.f3 [2 .. 3]，读到 [2#3]}
+update Fuzz9 行9
+local_index Fuzz9 id
+    放进来 0，走了 0，不算数 []
+update Fuzz9 行6
+add_clean Fuzz9 行11{_version=1 f0='a\x00b' f1=nan f2=1 f3=0 f4=2 id=14 note=0 seq=0}
+现在的样子
+    is_dirty True
+    first_reference Fuzz9
+    get_dirty_rows Fuzz9 ([], ([], []), [])
+    get_clean_rows Fuzz9 {9: '7', 0: '1', 18: '1', 14: '1', 20: '2147483646', 4: '2147483647', 3: '7'}
+    range_observations Fuzz9 [观察5, 观察8, 观察10]
+    range_observations_to_check Fuzz9 [观察10]
+    提交，和 Fuzz9 1 同一个节点
+    VER Fuzz9 9=7 0=1 18=1 14=1 20=2147483646 4=2147483647 3=7
+    CNT Fuzz9.f3 [2 .. 2#3] = 1 'Fuzz9.f3'
+update Fuzz9 行3
+mark_absent Fuzz9 'id' 20 观察12{Fuzz9.id [3#3 .. 18]，查的是 Fuzz9.id [2 .. 18]，读到 [18#18, 16#16, 14#14, 13#13, 9#9, 4#4, 3#3]}
+local_index Fuzz9 f0
+    放进来 0，走了 0，不算数 []
+local_index Fuzz9 f0
+    放进来 0，走了 0，不算数 []
+    在 Fuzz9.f0 ['' .. ''] 里：放进来 []，走了 0 行
+update Fuzz9 行6
+mark_deleted Fuzz9 18
+add_clean Fuzz9 [行13{_version=7 f0='' f1=inf f2=2 f3=0 f4=-128 id=16 note=2 seq=1}, 行14{_version=7 f0='a\x00b' f1=-0.0 f2=2 f3=3 f4=0 id=11 note=-2147483648 seq=3}, 行15{_version=1 f0='é长é' f1=inf f2=3 f3=0 f4=127 id=9223372036854775807 note=1 seq=1}, 行13]
+update Fuzz9 行4
+    ValueError: Row with id 18 is marked as DELETE and cannot be updated
+observed_absent Fuzz9 'id' np.int64(5)
+    False
+add_clean Fuzz9 []
+update Fuzz9 行13
+row_state Fuzz9 3
+    UPDATE
+现在的样子
+    is_dirty True
+    first_reference Fuzz9
+    get_dirty_rows Fuzz9 ([], ([], []), [{'_version': '1', 'f0': 'b', 'f1': '-2.5', 'f2': '0', 'f3': '3', 'f4': '2', 'id': '18', 'note': '2', 'seq': '3'}])
+    get_clean_rows Fuzz9 {9: '7', 14: '1', 11: '7', 9223372036854775807: '1', 20: '2147483646', 0: '1', 4: '2147483647', 3: '7', 16: '7'}
+    get_absent_unique_fields Fuzz9 {20: ['id']}
+    range_observations Fuzz9 [观察5, 观察8, 观察10]
+    range_observations_to_check Fuzz9 [观察10]
+    提交，和 Fuzz9 1 同一个节点
+    VER Fuzz9 18=1 9=7 14=1 11=7 9223372036854775807=1 20=2147483646 0=1 4=2147483647 3=7 16=7
+    CNT Fuzz9.f3 [2 .. 2#3] = 1 'Fuzz9.f3'
+    ZREM Fuzz9 18: f0 'b', f3 3, id 18, seq['b', 0, 2] 3
+    DEL Fuzz9 18
+
+======== 种子 612 ========
+absent_observation Fuzz13 'id' 16
+filter Fuzz13
+    []
+db_row Fuzz13 19
+db_row Fuzz13 13
+filter Fuzz13 id=np.int64(1) f3=np.uint8(3)
+    []
+row_state Fuzz13 1180591620717411303424
+mark_absent Fuzz13 'id' 4 观察1{Fuzz13.id [0 .. 1#1]，查的是 Fuzz13.id [0 .. 1]，读到 [1#1]}
+add_insert Fuzz13 行2{_version=0 f0=0.0 f1=2 f2=3 f3=3 id=17 note=0}
+unique_conflict Fuzz13 行3{_version=0 f0=0.0 f1=2 f2=3 f3=3 id=17 note=1} 行2
+update Fuzz13 行4{_version=0 f0=0.0 f1=2 f2=0 f3=3 id=17 note=0}
+unique_conflict Fuzz13 行5{_version=0 f0=0.0 f1=2 f2=0 f3=1 id=17 note=0} 行4
+local_index Fuzz13 f1
+    放进来 1，走了 0，不算数 [17]
+    在 Fuzz13.f1[255] [2 .. 3] 里：放进来 []，走了 0 行
+unique_conflict Fuzz13 行4 行4
+unique_conflict Fuzz13 行6{_version=2147483647 f0=0.0 f1=0 f2=1 f3=2 id=1000 note=1} None
+mark_absent_id Fuzz13 17
+update Fuzz13 行5
+local_index Fuzz13 id
+    放进来 1，走了 0，不算数 [17]
+    在 Fuzz13.id [0 .. 1] 里：放进来 []，走了 0 行
+add_clean Fuzz13 [行7{_version=7 f0=-2.5 f1=3 f2=0 f3=1 id=12 note=2}, 行8{_version=2147483647 f0=inf f1=65535 f2=0 f3=1 id=4 note=1}, 行9{_version=2147483647 f0=0.0 f1=2 f2=2 f3=3 id=10 note=2}, 行10{_version=2147483647 f0=inf f1=2 f2=1 f3=255 id=14 note=0}, 行11{_version=1 f0=-0.0 f1=0 f2=0 f3=2 id=3 note=2}]
+absent_observation Fuzz13 'id' np.int64(8)
+add_clean Fuzz13 []
+update Fuzz13 行12{_version=0 f0=0.0 f1=2 f2=0 f3=1 id=17 note=1}
+mark_absent_id Fuzz13 12
+local_index Fuzz13 id
+    放进来 1，走了 0，不算数 [17]
+    在 Fuzz13.id [0 .. 1] 里：放进来 []，走了 0 行
+mark_absent Fuzz13 'id' np.int64(8) None
+filter Fuzz13 f3=np.uint8(255) f1=np.uint16(2)
+    [行10]
+local_index Fuzz13 id
+    放进来 1，走了 0，不算数 [17]
+    在 Fuzz13.id [0 .. 0] 里：放进来 []，走了 0 行
+现在的样子
+    is_dirty True
+    first_reference Fuzz13
+    get_dirty_rows Fuzz13 ([{'_version': '0', 'f0': '0.0', 'f1': '2', 'f2': '0', 'f3': '1', 'id': '17', 'note': '1'}], ([], []), [])
+    get_clean_rows Fuzz13 {12: '7', 4: '2147483647', 10: '2147483647', 14: '2147483647', 3: '1'}
+    absent_ids_to_check Fuzz13 [12]
+    get_absent_unique_fields Fuzz13 {17: ['id']}
+    提交，和 Fuzz13 1 同一个节点
+    NX Fuzz13 17 RACE 'Fuzz13.id id=17 insert'
+    UNIQ Fuzz13.id 17 RACE 'Fuzz13.id id=17 insert'
+    VER Fuzz13 12=7 4=2147483647 10=2147483647 14=2147483647 3=1
+    NX Fuzz13 12 RACE 'Fuzz13.id id=12 observed absent'
+    HSET Fuzz13 17 _version=? f0=0.0 f1=2 f2=0 f3=1 id=17 note=1
+    ZADD Fuzz13 17: f1[1] 2, id 17
+
+======== 种子 615 ========
+observed_absent Fuzz24 'id' 15
+    False
+db_row Fuzz24 np.int64(14)
+add_insert Fuzz24 行1{_version=0 f0='b' f1=2 f2=0 f3=1 f4=1 f5=1 f6=2147483647 id=9223372036854775807 note=2}
+add_clean Fuzz24 行2{_version=1 f0='a\x00b' f1=1 f2=0 f3=0 f4=1 f5=0 f6=3 id=6 note=2}
+mark_absent Fuzz24 'f1' 0 观察3{Fuzz24.f1 [0 .. 0]，读到 []，point=0，absent=True}
+add_clean Fuzz24 [行4{_version=7 f0='a' f1=2 f2=0 f3=2 f4=1 f5=3 f6=1 id=-3 note=3}]
+add_range_observation Fuzz24 观察5{Fuzz24.f1 [1 .. 2#-3]，查的是 Fuzz24.f1 [1 .. 65535]，读到 [1#6, 2#-3]}
+mark_absent Fuzz24 'id' 15 观察6{Fuzz24.id [1 .. 1]，读到 []，point=1，absent=True}
+mark_absent Fuzz24 'id' 15 观察7{Fuzz24.id [1 .. 1]，读到 []，point=1，rows_only=True}
+update Fuzz24 行1
+mark_absent_id Fuzz24 -3
+filter Fuzz24 f0=np.str_('a') f5=np.uint16(3) f4=np.uint32(0)
+    []
+mark_absent Fuzz24 'f4' ('a\x00b', 0, 3) 观察8{Fuzz24.f4['a\x00b', 0] [3 .. 3]，读到 []，point=('a\x00b', 0, 3)，absent=True}
+add_range_observation Fuzz24 观察9{Fuzz24.f4['a\x00b', 0] [3 .. 3]，读到 []，point=('a\x00b', 0, 3)}
+add_clean Fuzz24 []
+add_clean Fuzz24 [行4, 行2]
+    ValueError: Row with id [np.int64(-3), np.int64(6)] already exists in cache
+filter Fuzz24 f2=np.uint32(0) f4=np.uint32(1) f0=np.str_('a\x00b') f3=np.uint16(0)
+    [行2]
+local_index Fuzz24 f6
+    放进来 1，走了 0，不算数 [9223372036854775807]
+    在 Fuzz24.f6['a\x00b', 1] [3 .. 3] 里：放进来 []，走了 0 行
+get Fuzz24 np.int64(-3)
+    (行4, CLEAN)
+add_range_observation Fuzz24 观察10{Fuzz24.id [6 .. 6#6]，查的是 Fuzz24.id [6 .. 6]，读到 [6#6]，point=6}
+add_range_observation Fuzz24 观察11{Fuzz24.id [6 .. 6#6]，查的是 Fuzz24.id [6 .. 6]，读到 [6#6]，point=6，missing=[6]}
+add_clean Fuzz24 []
+local_index Fuzz24 f6
+    放进来 1，走了 0，不算数 [9223372036854775807]
+mark_absent_id Fuzz24 0
+filter Fuzz24 id=-1
+    []
+local_index Fuzz24 f1
+    放进来 1，走了 0，不算数 [9223372036854775807]
+    在 Fuzz24.f1 [65535 .. 65535] 里：放进来 []，走了 0 行
+add_clean Fuzz24 行2
+    ValueError: Row with id [np.int64(6)] already exists in cache
+mark_absent Fuzz24 'f6' ('', 0, 3) 观察12{Fuzz24.f6['a\x00b', 1] [3#6 .. 3]，查的是 Fuzz24.f6['a\x00b', 1] [3 .. 3]，读到 [3#6]，point=('a\x00b', 1, 3)，rows_only=True}
+mark_absent Fuzz24 'f4' ('a', 3, 0) 观察13{Fuzz24.f4['a', 3] [0 .. 0]，读到 []，point=('a', 3, 0)，absent=True}
+add_range_observation Fuzz24 观察14{Fuzz24.f4['a', 3] [0 .. 0]，读到 []，point=('a', 3, 0)}
+local_index Fuzz24 f1
+    放进来 1，走了 0，不算数 [9223372036854775807]
+    在 Fuzz24.f1 [0 .. 1] 里：放进来 []，走了 0 行
+add_range_observation Fuzz24 观察15{Fuzz24.f1 [0 .. 1]，读到 [1#6]}
+add_range_observation Fuzz24 观察16{Fuzz24.f1 [0 .. 1]，读到 [1#6]，missing=[6]}
+add_insert Fuzz24 行17{_version=0 f0='a\x00b' f1=1 f2=3 f3=0 f4=2 f5=0 f6=2 id=10 note=-2147483648}
+现在的样子
+    is_dirty True
+    first_reference Fuzz24
+    get_dirty_rows Fuzz24 ([{'_version': '0', 'f0': 'b', 'f1': '2', 'f2': '0', 'f3': '1', 'f4': '1', 'f5': '1', 'f6': '2147483647', 'id': '9223372036854775807', 'note': '2'}, {'_version': '0', 'f0': 'a\x00b', 'f1': '1', 'f2': '3', 'f3': '0', 'f4': '2', 'f5': '0', 'f6': '2', 'id': '10', 'note': '-2147483648'}], ([], []), [])
+    get_clean_rows Fuzz24 {6: '1', -3: '7'}
+    absent_ids_to_check Fuzz24 [-3, 0]
+    range_observations Fuzz24 [观察5, 观察9, 观察10, 观察11, 观察14, 观察15, 观察16]
+    range_observations_to_check Fuzz24 [观察5, 观察9, 观察14, 观察15, 观察16]
+    InconsistentRangeRead: RACE: Inconsistent range read Fuzz24.id id=6
+
+======== 种子 644 ========
+add_insert Fuzz20 行1{_version=0 f0=3 f1=1.5 f2=1 f3=0.0 f4=1 f5=3 f6=b'abcd' id=15 note=1 seq=0}
+db_row Fuzz27 True
+mark_deleted Fuzz20 np.int64(15)
+update Fuzz20 行2{_version=2147483647 f0=1 f1=inf f2=3 f3=-2.5 f4=1 f5=3 f6=b'\x00b' id=-9223372036854775808 note=0 seq=1}
+    ValueError: Row with id -9223372036854775808 not found in cache
+add_clean Fuzz20 [行3{_version=2147483646 f0=1 f1=0.0999755859375 f2=3 f3=inf f4=0 f5=0 f6=b'' id=15 note=1 seq=1}, 行4{_version=1 f0=1 f1=0.0999755859375 f2=9223372036854775807 f3=nan f4=0 f5=1 f6=b'a' id=20 note=2 seq=0}, 行5{_version=2147483647 f0=1 f1=nan f2=0 f3=0.0 f4=2 f5=2 f6=b'abcd' id=19 note=1 seq=2}]
+add_clean Fuzz20 []
+mark_deleted Fuzz20 True
+    ValueError: Row with id True not found in cache
+现在的样子
+    is_dirty False
+    first_reference Fuzz20
+    get_dirty_rows Fuzz20 ([], ([], []), [])
+    get_clean_rows Fuzz20 {15: '2147483646', 20: '1', 19: '2147483647'}
+    提交，和 Fuzz20 1 同一个节点
+    VER Fuzz20 15=2147483646 20=1 19=2147483647
+
+======== 种子 665 ========
+mark_absent_id Fuzz14 4
+mark_absent_id Fuzz32 9223372036854775807
+mark_absent Fuzz39 'id' np.int64(-9223372036854775808) 观察1{Fuzz39.id [3 .. 3#3]，查的是 Fuzz39.id [3 .. 7]，读到 [3#3]}
+observed_absent Fuzz14 'id' np.int64(2)
+    False
+db_row Fuzz32 np.int8(3)
+db_row Fuzz32 -9223372036854775808
+现在的样子
+    is_dirty False
+    first_reference None
+    absent_ids_to_check Fuzz14 [4]
+    absent_ids_to_check Fuzz32 [9223372036854775807]
+
+======== 种子 680 ========
+unique_conflict Fuzz37 行1{_version=2147483647 f0=2147483647 f1=(1+1j) f2=2 f3='a' f4=2 f5=(1+1j) f6=1 id=1000 note=3 seq=2} None
+mark_absent Fuzz37 'f6' (2147483647, 0) 观察2{Fuzz37.f6[2147483647] [0 .. 0]，读到 []，point=(2147483647, 0)，absent=True}
+absent_observation Fuzz31 'f0' (0, 2)
+现在的样子
+    is_dirty False
+    first_reference None
+
+======== 种子 703 ========
+update Fuzz20 行1{_version=2147483646 f0=1 f1=1.5 f2=3 f3=0.0 f4=0 f5=0 f6=b'a' id=10 note=0 seq=3}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz20'>, instance_name='pytest', cluster_id=1) not in cache
+add_insert Fuzz20 行2{_version=0 f0=3 f1=-0.0 f2=3 f3=0.0 f4=3 f5=1 f6=b'a' id=4 note=2 seq=0}
+unique_conflict Fuzz20 行2 行2
+mark_absent Fuzz20 'id' 2 观察3{Fuzz20.id [2 .. 2]，读到 []，point=2，absent=True}
+add_range_observation Fuzz20 观察4{Fuzz20.id [2 .. 2]，读到 []，point=2，rows_only=True}
+add_range_observation Fuzz20 观察4
+add_range_observation Fuzz20 观察5{Fuzz20.f6[3] [b'\x00b' .. b'a']，读到 []，count=2}
+get Fuzz20 np.uint64(9223372036854775813)
+    (None, None)
+现在的样子
+    is_dirty True
+    first_reference Fuzz20
+    get_dirty_rows Fuzz20 ([{'_version': '0', 'f0': '3', 'f1': '-0.0', 'f2': '3', 'f3': '0.0', 'f4': '3', 'f5': '1', 'f6': b'a', 'id': '4', 'note': '2', 'seq': '0'}], ([], []), [])
+    range_observations Fuzz20 [观察4, 观察5]
+    range_observations_to_check Fuzz20 [观察5]
+    提交，和 Fuzz20 1 同一个节点
+    CNT Fuzz20.f6[3] [b'\x00b' .. b'a'] = 2 'Fuzz20.f6'
+    NX Fuzz20 4 UNIQUE 'Fuzz20.id id=4 insert'
+    UNIQ Fuzz20.f0 3 UNIQUE 'Fuzz20.f0 id=4 insert'
+    UNIQ Fuzz20.f6[3] b'a' UNIQUE 'Fuzz20.f6(f2) id=4 insert'
+    UNIQ Fuzz20.id 4 UNIQUE 'Fuzz20.id id=4 insert'
+    HSET Fuzz20 4 _version=? f0=3 f1=-0.0 f2=3 f3=0.0 f4=3 f5=1 f6=a id=4 note=2 seq='' 发第 1 组的号，加进 Fuzz20.seq[3, b'a', 3]
+    ZADD Fuzz20 4: f0 3, f1[1, 3] 0.0, f3 0.0, f6[3] b'a', id 4
+    PUBLISH Fuzz20 4
+    PUBLISH Fuzz20.f3 0.0
+    INCRBY Fuzz20.seq[3, b'a', 3] 1
+    要发号的行 (Fuzz20, [4])
+
+======== 种子 717 ========
+add_clean Fuzz43 [行1{_version=7 f0=0.0 f1=0 id=3 note=2}, 行2{_version=2147483647 f0=0.0 f1=2 id=20 note=2147483647}]
+unique_conflict Fuzz43 行3{_version=2147483646 f0=-0.0 f1=0 id=1000 note=0} None
+add_clean Fuzz43 [行1, 行2, 行4{_version=7 f0=inf f1=255 id=16 note=0}, 行5{_version=2147483647 f0=0.0 f1=3 id=8 note=2}]
+    ValueError: Row with id [np.int64(3), np.int64(20)] already exists in cache
+mark_deleted Fuzz43 3
+observed_absent Fuzz43 'id' np.int64(18)
+    False
+mark_absent Fuzz43 'id' np.int64(18) 观察6{Fuzz43.id [20 .. 20]，读到 [20#20]，point=20}
+local_index Fuzz43 f1
+    放进来 0，走了 1，不算数 [3]
+    在 Fuzz43.f1 [0 .. 0] 里：放进来 []，走了 1 行
+add_clean Fuzz43 []
+add_clean Fuzz43 []
+mark_absent Fuzz43 'id' np.int64(17) None
+filter Fuzz43
+    [行2]
+现在的样子
+    is_dirty True
+    first_reference Fuzz43
+    get_dirty_rows Fuzz43 ([], ([], []), [{'_version': '7', 'f0': '0.0', 'f1': '0', 'id': '3', 'note': '2'}])
+    get_clean_rows Fuzz43 {20: '2147483647'}
+    提交，和 Fuzz43 1 同一个节点
+    VER Fuzz43 3=7 20=2147483647
+    ZREM Fuzz43 3: f0 0.0, f1 0, id 3
+    DEL Fuzz43 3
+
+======== 种子 725 ========
+add_insert Fuzz31 行1{_version=0 f0=2 f1=2 id=5 note=3}
+update Fuzz31 行1
+local_index Fuzz31 f0
+    放进来 1，走了 0，不算数 [5]
+    在 Fuzz31.f0[1] [2 .. 2] 里：放进来 []，走了 0 行
+mark_deleted Fuzz31 5
+filter Fuzz31 id=1.0
+    []
+add_insert Fuzz31 行2{_version=0 f0=2 f1=2 id=0 note=0}
+row_state Fuzz31 0
+    INSERT
+local_index Fuzz31 f0
+    放进来 1，走了 0，不算数 [0]
+    在 Fuzz31.f0[1] [1 .. 2] 里：放进来 []，走了 0 行
+add_range_observation Fuzz31 观察3{Fuzz31.f0[1] [2 .. 2]，读到 []，count=2}
+unique_conflict Fuzz31 行4{_version=2147483646 f0=2 f1=3 id=1000 note=-2147483648} None
+现在的样子
+    is_dirty True
+    first_reference Fuzz31
+    get_dirty_rows Fuzz31 ([{'_version': '0', 'f0': '2', 'f1': '2', 'id': '0', 'note': '0'}], ([], []), [])
+    range_observations Fuzz31 [观察3]
+    range_observations_to_check Fuzz31 [观察3]
+    提交，和 Fuzz31 1 同一个节点
+    CNT Fuzz31.f0[1] [2 .. 2] = 2 'Fuzz31.f0'
+    NX Fuzz31 0 UNIQUE 'Fuzz31.id id=0 insert'
+    UNIQ Fuzz31.f0[2] 2 UNIQUE 'Fuzz31.f0(f1) id=0 insert'
+    UNIQ Fuzz31.id 0 UNIQUE 'Fuzz31.id id=0 insert'
+    HSET Fuzz31 0 _version=? f0=2 f1=2 id=0 note=0
+    ZADD Fuzz31 0: f0[2] 2, id 0
+    PUBLISH Fuzz31 0
+
+======== 种子 797 ========
+update Fuzz59 行1{_version=1 f0=1 f1=0 f2=2 id=12 note=3}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz59'>, instance_name='pytest', cluster_id=1) not in cache
+add_clean Fuzz59 []
+unique_conflict Fuzz59 行2{_version=2147483647 f0=1 f1=1 f2=127 id=1000 note=0} None
+update Fuzz59 行3{_version=7 f0=3 f1=3 f2=3 id=16 note=0}
+    ValueError: Row with id 16 not found in cache
+mark_absent Fuzz59 'id' 11 None
+filter Fuzz59 id='太长太长太长太长'
+    []
+现在的样子
+    is_dirty False
+    first_reference Fuzz59
+    get_dirty_rows Fuzz59 ([], ([], []), [])
+    提交，和 Fuzz59 1 同一个节点
+
+======== 种子 803 ========
+add_clean Fuzz11 [行1{_version=2147483646 f0=3 f1=0 f2=0j f3=3 f4=2 id=4 note=2}]
+update Fuzz11 行2{_version=2147483646 f0=3 f1=3 f2=0j f3=3 f4=2 id=4 note=2}
+add_clean Fuzz11 行3{_version=1 f0=3 f1=3 f2=1j f3=2 f4=0 id=9 note=1}
+add_clean Fuzz11 [行4{_version=7 f0=1 f1=2 f2=0j f3=3 f4=2 id=14 note=-2147483648}, 行5{_version=1 f0=2 f1=0 f2=(1+0j) f3=0 f4=3 id=16 note=0}, 行6{_version=2147483646 f0=2 f1=0 f2=1j f3=2 f4=3 id=3 note=3}, 行7{_version=2147483646 f0=0 f1=1 f2=0j f3=0 f4=2 id=1 note=1}, 行8{_version=2147483647 f0=0 f1=1 f2=1j f3=3 f4=2 id=12 note=2}, 行9{_version=2147483646 f0=1 f1=0 f2=(1+0j) f3=3 f4=0 id=20 note=0}, 行10{_version=2147483646 f0=2 f1=0 f2=1j f3=2 f4=3 id=8 note=2}, 行11{_version=2147483647 f0=1 f1=0 f2=1j f3=2 f4=65535 id=13 note=2}, 行12{_version=2147483647 f0=1 f1=2 f2=1j f3=0 f4=1 id=6 note=1}, 行13{_version=2147483647 f0=2147483647 f1=1 f2=(1+1j) f3=2 f4=3 id=17 note=2}]
+filter Fuzz11 f2=np.complex64(1j)
+    [行3, 行6, 行8, 行10, 行11, 行12]
+local_index Fuzz11 f1
+    放进来 1，走了 1，不算数 [4]
+    在 Fuzz11.f1[2, 65535, 1] [0 .. 3] 里：放进来 []，走了 0 行
+add_insert Fuzz11 [行14{_version=0 f0=0 f1=3 f2=(1+0j) f3=4294967295 f4=65535 id=-3 note=1}, 行14]
+    AssertionError: 不能用np.recarry类型，请用np.recarry[0]转换为record
+现在的样子
+    is_dirty True
+    first_reference Fuzz11
+    get_dirty_rows Fuzz11 ([], ([{'_version': '2147483646', 'f0': '3', 'f1': '0', 'f2': '0j', 'f3': '3', 'f4': '2', 'id': '4', 'note': '2'}], [{'f1': '3'}]), [])
+    get_clean_rows Fuzz11 {9: '1', 14: '7', 16: '1', 3: '2147483646', 1: '2147483646', 12: '2147483647', 20: '2147483646', 8: '2147483646', 13: '2147483647', 6: '2147483647', 17: '2147483647'}
+    提交，和 Fuzz11 1 同一个节点
+    VER Fuzz11 4=2147483646 9=1 14=7 16=1 3=2147483646 1=2147483646 12=2147483647 20=2147483646 8=2147483646 13=2147483647 6=2147483647 17=2147483647
+    UNIQ Fuzz11.f3[3, 3, 2] 3 UNIQUE 'Fuzz11.f3(f0,f1,f4) id=4 update'
+    HSET Fuzz11 4 _version=2147483647 f1=3
+    ZREM Fuzz11 4: f1[3, 2, 3] 0, f3[3, 0, 2] 3
+    ZADD Fuzz11 4: f1[3, 2, 3] 3, f3[3, 3, 2] 3
+
+======== 种子 815 ========
+update Fuzz18 行1{_version=7 f0=2 f1=2 f2=inf id=20 note=0 seq=1}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz18'>, instance_name='pytest', cluster_id=1) not in cache
+filter Fuzz18 seq=np.int64(3)
+    []
+mark_absent Fuzz18 'id' 0 None
+add_clean Fuzz18 [行2{_version=2147483647 f0=1 f1=0 f2=-2.5 id=-3 note=0 seq=1}]
+update Fuzz18 行2
+add_clean Fuzz18 行3{_version=2147483647 f0=3 f1=0 f2=0.1 id=20 note=2 seq=1}
+absent_observation Fuzz18 'f1' (3, 0)
+现在的样子
+    is_dirty True
+    first_reference Fuzz18
+    get_dirty_rows Fuzz18 ([], ([], []), [])
+    get_clean_rows Fuzz18 {20: '2147483647', -3: '2147483647'}
+    提交，和 Fuzz18 1 同一个节点
+    VER Fuzz18 20=2147483647 -3=2147483647
+
+======== 种子 836 ========
+add_clean Fuzz1 [行1{_version=1 f0=1 f1=nan f2=3 id=4 note=1 seq=0}, 行2{_version=7 f0=3 f1=0.0999755859375 f2=9223372036854775807 id=1 note=0 seq=1}]
+add_insert Fuzz1 行3{_version=0 f0=-2147483648 f1=0.0999755859375 f2=0 id=4 note=2 seq=0}
+update Fuzz1 行4{_version=2147483646 f0=0 f1=inf f2=3 id=18 note=2 seq=1}
+    ValueError: Row with id 18 not found in cache
+row_state Fuzz1 np.int64(5)
+mark_absent_id Fuzz1 4
+row_state Fuzz35 8
+update Fuzz35 行5{_version=7 f0=-2.5 f1=2 f2=nan f3=0 f4=nan f5=b'\xff' id=3 note=2}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz35'>, instance_name='pytest', cluster_id=1) not in cache
+update Fuzz1 行6{_version=1 f0=2147483647 f1=-2.5 f2=1 id=15 note=2 seq=2}
+    ValueError: Row with id 15 not found in cache
+add_clean Fuzz35 [行7{_version=7 f0=-2.5 f1=255 f2=1.5 f3=1 f4=nan f5=b'\xff' id=17 note=0}, 行8{_version=7 f0=nan f1=3 f2=-0.0 f3=1 f4=-0.0 f5=b'\xff' id=12 note=2}]
+add_range_observation Fuzz35 观察9{Fuzz35.id [12#12 .. 17]，查的是 Fuzz35.id [1 .. 17]，读到 [17#17, 12#12]}
+add_range_observation Fuzz1 观察10{Fuzz1.f0[9223372036854775807] [3#1 .. 3]，查的是 Fuzz1.f0[9223372036854775807] [0 .. 3]，读到 [3#1]}
+add_range_observation Fuzz1 观察10
+add_clean Fuzz35 [行11{_version=2147483646 f0=-2.5 f1=3 f2=-2.5 f3=0 f4=-0.0 f5=b'\x00b' id=5 note=3}, 行11]
+mark_absent_id Fuzz1 4
+filter Fuzz35 _version=np.int32(2147483646) f4=np.float32(-0.0)
+    [行11, 行11]
+现在的样子
+    is_dirty True
+    first_reference Fuzz1
+    get_dirty_rows Fuzz1 ([{'_version': '1', 'f0': '1', 'f1': 'nan', 'f2': '3', 'id': '4', 'note': '1', 'seq': '0'}, {'_version': '0', 'f0': '-2147483648', 'f1': '0.0999755859375', 'f2': '0', 'id': '4', 'note': '2', 'seq': '0'}], ([], []), [])
+    get_dirty_rows Fuzz35 ([], ([], []), [])
+    get_clean_rows Fuzz1 {1: '7'}
+    get_clean_rows Fuzz35 {17: '7', 12: '7', 5: '2147483646'}
+    get_absent_unique_fields Fuzz1 {4: ['id']}
+    range_observations Fuzz35 [观察9]
+    range_observations Fuzz1 [观察10]
+    range_observations_to_check Fuzz35 [观察9]
+    range_observations_to_check Fuzz1 [观察10]
+    提交，和 Fuzz1 1 同一个节点
+    NX Fuzz1 4 RACE 'Fuzz1.id id=4 insert'
+    UNIQ Fuzz1.id 4 RACE 'Fuzz1.id id=4 insert'
+    NX Fuzz1 4 RACE 'Fuzz1.id id=4 insert'
+    UNIQ Fuzz1.id 4 RACE 'Fuzz1.id id=4 insert'
+    VER Fuzz1 1=7
+    VER Fuzz35 17=7 12=7 5=2147483646
+    CNT Fuzz35.id [12#12 .. 17] = 2 'Fuzz35.id'
+    CNT Fuzz1.f0[9223372036854775807] [3#1 .. 3] = 1 'Fuzz1.f0'
+    HSET Fuzz1 4 _version=? f0=1 f1=nan f2=3 id=4 note=1 seq='' 发第 1 组的号，加进 Fuzz1.seq
+    ZADD Fuzz1 4: f0[3] 1, id 4
+    HSET Fuzz1 4 _version=? f0=-2147483648 f1=0.0999755859375 f2=0 id=4 note=2 seq='' 发第 1 组的号，加进 Fuzz1.seq
+    ZADD Fuzz1 4: f0[0] -2147483648, id 4
+    PUBLISH Fuzz1 4 4
+    INCRBY Fuzz1.seq 2
+    要发号的行 (Fuzz1, [4, 4])
+
+======== 种子 866 ========
+update Fuzz12 行1{_version=2147483646 f0=0.0999755859375 f1=0j f2='é长é' f3=2 f4='é长é长é长' id=4 note=2}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz12'>, instance_name='pytest', cluster_id=1) not in cache
+add_insert Fuzz12 行2{_version=0 f0=1.5 f1=0j f2='中' f3=3 f4='中' id=14 note=2}
+add_clean Fuzz12 []
+filter Fuzz12
+    [行2]
+update Fuzz12 行3{_version=2147483646 f0=nan f1=0j f2='b' f3=1 f4='b' id=-3 note=2147483647}
+    ValueError: Row with id -3 not found in cache
+mark_absent Fuzz12 'id' 1 观察4{Fuzz12.id [1 .. 1]，读到 []，point=1，absent=True}
+add_range_observation Fuzz12 观察5{Fuzz12.id [1 .. 1]，读到 []，point=1}
+add_range_observation Fuzz12 观察5
+filter Fuzz12 f4=1.0
+    []
+add_range_observation Fuzz12 观察6{Fuzz12.f4 ['b' .. 'é长é长é长']，读到 []，count=0}
+observed_absent Fuzz12 'id' 14
+    False
+update Fuzz12 行7{_version=0 f0=0.0999755859375 f1=0j f2='中' f3=255 f4='中' id=14 note=2}
+mark_deleted Fuzz12 5
+    ValueError: Row with id 5 not found in cache
+add_clean Fuzz12 行8{_version=7 f0=1.5 f1=(1+0j) f2='é长é' f3=1 f4='' id=-9223372036854775808 note=3}
+update Fuzz12 行9{_version=0 f0=1.5 f1=0j f2='中' f3=255 f4='b' id=14 note=2}
+现在的样子
+    is_dirty True
+    first_reference Fuzz12
+    get_dirty_rows Fuzz12 ([{'_version': '0', 'f0': '1.5', 'f1': '0j', 'f2': '中', 'f3': '255', 'f4': 'b', 'id': '14', 'note': '2'}], ([], []), [])
+    get_clean_rows Fuzz12 {-9223372036854775808: '7'}
+    range_observations Fuzz12 [观察5, 观察6]
+    range_observations_to_check Fuzz12 [观察5, 观察6]
+    提交，和 Fuzz12 1 同一个节点
+    VER Fuzz12 -9223372036854775808=7
+    CNT Fuzz12.id [1 .. 1] = 0 'Fuzz12.id'
+    CNT Fuzz12.f4 ['b' .. 'é长é长é长'] = 0 'Fuzz12.f4'
+    NX Fuzz12 14 UNIQUE 'Fuzz12.id id=14 insert'
+    UNIQ Fuzz12.f0['b', '中', 255] 1.5 UNIQUE 'Fuzz12.f0(f4,f2,f3) id=14 insert'
+    UNIQ Fuzz12.f2[255] '中' UNIQUE 'Fuzz12.f2(f3) id=14 insert'
+    UNIQ Fuzz12.id 14 UNIQUE 'Fuzz12.id id=14 insert'
+    HSET Fuzz12 14 _version=? f0=1.5 f1=0j f2=中 f3=255 f4=b id=14 note=2
+    ZADD Fuzz12 14: f0['b', '中', 255] 1.5, f2[255] '中', f4 'b', id 14
+    PUBLISH Fuzz12 14
+    PUBLISH Fuzz12.f4 'b'
+
+======== 种子 897 ========
+mark_absent_id Fuzz50 3
+observed_absent Fuzz50 'id' np.int64(0)
+    False
+add_insert Fuzz50 行1{_version=0 f0=-2.5 f1='a\x00b' f2=3 f3=3 f4=nan id=1 note=3}
+unique_conflict Fuzz50 行2{_version=0 f0=-2.5 f1='中' f2=3 f3=3 f4=nan id=1 note=3} 行1
+unique_conflict Fuzz50 行3{_version=1 f0=1.5 f1='a\x00b' f2=1 f3=2 f4=nan id=1000 note=3} None
+filter Fuzz50 f4=np.float64(nan)
+    []
+local_index Fuzz50 f0
+    放进来 1，走了 0，不算数 [1]
+add_clean Fuzz50 行4{id=0 _version=0 other=0}
+    AssertionError: row dtype([('id', '<i8'), ('_version', '<i4'), ('other', '<i4')]) does not match component class (Fuzz50, (hetu.row.Fuzz50, [('_version', '<i4'), ('f0', '<f2'), ('f1', '<U3'), ('f2', '<u8'), ('f3', 'i1'), ('f4', '<f8'), ('id', '<i8'), ('note', '<i4')]))
+mark_absent Fuzz50 'f0' 1.5 观察5{Fuzz50.f0 [1.5 .. 1.5]，读到 []，point=1.5，absent=True}
+add_insert Fuzz50 行6{_version=0 f0=1.5 f1='a\x00b' f2=3 f3=2 f4=nan id=9 note=1}
+local_index Fuzz50 f2
+    放进来 2，走了 0，不算数 [1, 9]
+mark_absent Fuzz50 'f0' 1.5 观察5
+add_range_observation Fuzz50 观察5
+get Fuzz50 np.int8(3)
+    (None, None)
+row_state Fuzz50 np.int64(9)
+    INSERT
+add_clean Fuzz50 []
+update Fuzz50 行6
+update Fuzz50 行7{_version=2147483646 f0=inf f1='a\x00b' f2=0 f3=1 f4=0.0 id=3 note=0}
+    ValueError: Row with id 3 not found in cache
+mark_deleted Fuzz50 np.int8(3)
+    ValueError: Row with id 3 not found in cache
+add_clean Fuzz50 []
+local_index Fuzz50 f2
+    放进来 2，走了 0，不算数 [1, 9]
+    在 Fuzz50.f2['a\x00b'] [1 .. 1] 里：放进来 []，走了 0 行
+add_clean Fuzz50 []
+local_index Fuzz50 f0
+    放进来 1，走了 0，不算数 [1]
+add_clean Fuzz50 []
+update Fuzz50 行6
+mark_absent Fuzz50 'f2' ('a\x00b', 1) 观察8{Fuzz50.f2['a\x00b'] [1 .. 1]，读到 []，point=('a\x00b', 1)，absent=True}
+add_range_observation Fuzz50 观察8
+add_range_observation Fuzz50 观察9{Fuzz50.f2['a\x00b'] [1 .. 1]，读到 []，point=('a\x00b', 1)，rows_only=True，absent=True}
+update Fuzz50 行6
+mark_deleted Fuzz50 np.int64(9)
+add_clean Fuzz50 行10{_version=2147483646 f0=nan f1='b' f2=3 f3=-128 f4=-2.5 id=9 note=0}
+local_index Fuzz50 f0
+    放进来 1，走了 0，不算数 [1]
+mark_absent_id Fuzz50 9
+unique_conflict Fuzz50 行11{_version=0 f0=-2.5 f1='a\x00b' f2=3 f3=0 f4=nan id=1 note=3} 行1
+现在的样子
+    is_dirty True
+    first_reference Fuzz50
+    get_dirty_rows Fuzz50 ([{'_version': '0', 'f0': '-2.5', 'f1': 'a\x00b', 'f2': '3', 'f3': '3', 'f4': 'nan', 'id': '1', 'note': '3'}], ([], []), [])
+    get_clean_rows Fuzz50 {9: '2147483646'}
+    absent_ids_to_check Fuzz50 [3, 9]
+    range_observations Fuzz50 [观察5, 观察8, 观察9]
+    range_observations_to_check Fuzz50 [观察5, 观察8]
+    提交，和 Fuzz50 1 同一个节点
+    VER Fuzz50 9=2147483646
+    NX Fuzz50 3 RACE 'Fuzz50.id id=3 observed absent'
+    NX Fuzz50 9 RACE 'Fuzz50.id id=9 observed absent'
+    CNT Fuzz50.f0 [1.5 .. 1.5] = 0 'Fuzz50.f0 observed absent'
+    CNT Fuzz50.f2['a\x00b'] [1 .. 1] = 0 'Fuzz50.f2 observed absent'
+    NX Fuzz50 1 UNIQUE 'Fuzz50.id id=1 insert'
+    UNIQ Fuzz50.f2['a\x00b'] 3 UNIQUE 'Fuzz50.f2(f1) id=1 insert'
+    UNIQ Fuzz50.id 1 UNIQUE 'Fuzz50.id id=1 insert'
+    HSET Fuzz50 1 _version=? f0=-2.5 f1='a\x00b' f2=3 f3=3 f4=nan id=1 note=3
+    ZADD Fuzz50 1: f0 -2.5, f2['a\x00b'] 3, id 1
+
+======== 种子 939 ========
+filter Fuzz9 f3=1
+    []
+add_clean Fuzz9 [行1{_version=2147483646 f0='' f1=nan f2=2 f3=1 f4=2 id=3 note=1 seq=3}]
+update Fuzz9 行1
+update Fuzz9 行2{_version=2147483646 f0='b' f1=-2.5 f2=255 f3=1 f4=1 id=5 note=-2147483648 seq=3}
+    ValueError: Row with id 5 not found in cache
+mark_deleted Fuzz9 18
+    ValueError: Row with id 18 not found in cache
+update Fuzz9 行1
+update Fuzz9 行3{_version=2147483646 f0='é长é' f1=nan f2=3 f3=1 f4=2 id=3 note=1 seq=3}
+local_index Fuzz9 f3
+    放进来 0，走了 0，不算数 []
+    在 Fuzz9.f3 [0 .. 1] 里：放进来 []，走了 0 行
+observed_absent Fuzz9 'id' 3
+    False
+filter Fuzz9 f0=np.str_('é长é')
+    [行3]
+mark_absent Fuzz9 'id' 0 观察4{Fuzz9.id [0 .. 0]，读到 []，point=0，absent=True}
+add_range_observation Fuzz9 观察5{Fuzz9.id [0 .. 0]，读到 []，point=0}
+update Fuzz9 行6{_version=2147483646 f0='é长é' f1=nan f2=3 f3=2 f4=2 id=3 note=3 seq=3}
+observed_absent Fuzz9 'f3' np.uint16(2)
+    False
+现在的样子
+    is_dirty True
+    first_reference Fuzz9
+    get_dirty_rows Fuzz9 ([], ([{'_version': '2147483646', 'f0': '', 'f1': 'nan', 'f2': '2', 'f3': '1', 'f4': '2', 'id': '3', 'note': '1', 'seq': '3'}], [{'f0': 'é长é', 'f1': 'nan', 'f2': '3', 'f3': '2', 'note': '3'}]), [])
+    range_observations Fuzz9 [观察5]
+    range_observations_to_check Fuzz9 [观察5]
+    ValueError: Fuzz9.seq 是 commit_seq 列：不能改它，有号的行也不能改分组列（id=3）
+
+======== 种子 940 ========
+add_insert Fuzz17 行1{_version=0 f0=b'\xff' f1=-0.0 f2='é长é' f3=inf f4=1 f5=nan id=1 note=3 seq=0}
+add_insert Fuzz17 行2{_version=0 f0=b'a' f1=1.5 f2='' f3=1.5 f4=3 f5=nan id=5 note=2 seq=0}
+local_index Fuzz17 id
+    放进来 2，走了 0，不算数 [1, 5]
+filter Fuzz17 f4=np.uint16(2) f2=np.str_('b') f0=np.bytes_(b'a')
+    []
+get Fuzz0 True
+    (None, None)
+现在的样子
+    is_dirty True
+    first_reference Fuzz17
+    get_dirty_rows Fuzz17 ([{'_version': '0', 'f0': b'\xff', 'f1': '-0.0', 'f2': 'é长é', 'f3': 'inf', 'f4': '1', 'f5': 'nan', 'id': '1', 'note': '3', 'seq': '0'}, {'_version': '0', 'f0': b'a', 'f1': '1.5', 'f2': '', 'f3': '1.5', 'f4': '3', 'f5': 'nan', 'id': '5', 'note': '2', 'seq': '0'}], ([], []), [])
+    提交，和 Fuzz17 1 同一个节点
+    NX Fuzz17 1 UNIQUE 'Fuzz17.id id=1 insert'
+    UNIQ Fuzz17.f0[1, 'é长é'] b'\xff' UNIQUE 'Fuzz17.f0(f4,f2) id=1 insert'
+    UNIQ Fuzz17.f1[b'\xff'] 0.0 UNIQUE 'Fuzz17.f1(f0) id=1 insert'
+    UNIQ Fuzz17.id 1 UNIQUE 'Fuzz17.id id=1 insert'
+    NX Fuzz17 5 UNIQUE 'Fuzz17.id id=5 insert'
+    UNIQ Fuzz17.f0[3, ''] b'a' UNIQUE 'Fuzz17.f0(f4,f2) id=5 insert'
+    UNIQ Fuzz17.f1[b'a'] 1.5 UNIQUE 'Fuzz17.f1(f0) id=5 insert'
+    UNIQ Fuzz17.id 5 UNIQUE 'Fuzz17.id id=5 insert'
+    HSET Fuzz17 1 _version=? f0=b'\xff' f1=-0.0 f2=é长é f3=inf f4=1 f5=nan id=1 note=3 seq='' 发第 1 组的号，加进 Fuzz17.seq
+    ZADD Fuzz17 1: f0[1, 'é长é'] b'\xff', f1[b'\xff'] 0.0, f2[b'\xff', 1] 'é长é', f3 inf, id 1
+    HSET Fuzz17 5 _version=? f0=a f1=1.5 f2='' f3=1.5 f4=3 f5=nan id=5 note=2 seq='' 发第 1 组的号，加进 Fuzz17.seq
+    ZADD Fuzz17 5: f0[3, ''] b'a', f1[b'a'] 1.5, f2[b'a', 3] '', f3 1.5, id 5
+    PUBLISH Fuzz17 1 5
+    INCRBY Fuzz17.seq 2
+    要发号的行 (Fuzz17, [1, 5])
+
+======== 种子 966 ========
+mark_deleted Fuzz21 5.0
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz21'>, instance_name='pytest', cluster_id=1) not in cache
+get Fuzz21 10
+    (None, None)
+现在的样子
+    is_dirty False
+    first_reference None
+mark_absent_id Fuzz21 1
+filter Fuzz21
+    []
+get Fuzz21 1180591620717411303424
+    (None, None)
+add_clean Fuzz21 [行1{_version=7 f0=b'\x00b' f1=b'' f2=nan id=15 note=1}, 行2{_version=7 f0=b'\x00b' f1=b'' f2=inf id=5 note=0}, 行3{_version=1 f0=b'abcd' f1=b'' f2=0.0 id=-3 note=0}]
+现在的样子
+    is_dirty False
+    first_reference Fuzz21
+    get_dirty_rows Fuzz21 ([], ([], []), [])
+    get_clean_rows Fuzz21 {15: '7', 5: '7', -3: '1'}
+    absent_ids_to_check Fuzz21 [1]
+    提交，和 Fuzz21 1 同一个节点
+    VER Fuzz21 15=7 5=7 -3=1
+    NX Fuzz21 1 RACE 'Fuzz21.id id=1 observed absent'
+filter Fuzz21 f2=np.float32(inf) f0=np.bytes_(b'\x00b')
+    [行2]
+update Fuzz21 行4{_version=123 f0=b'abcd' f1=b'' f2=0.0 id=-3 note=0}
+    AssertionError: 不得修改_version字段
+add_insert Fuzz21 行5{_version=0 f0=b'\x00b' f1=b'' f2=inf id=18 note=-2147483648}
+add_clean Fuzz21 [行6{_version=2147483646 f0=b'a' f1=b'abcd' f2=inf id=19 note=3}, 行7{_version=2147483647 f0=b'\xff' f1=b'\x00b' f2=inf id=17 note=2}, 行8{_version=7 f0=b'abcd' f1=b'\xff' f2=nan id=2 note=0}, 行9{_version=7 f0=b'\x00b' f1=b'abcd' f2=1.5 id=11 note=2}, 行10{_version=7 f0=b'\x00b' f1=b'\x00b' f2=-2.5 id=3 note=0}, 行11{_version=1 f0=b'\x00b' f1=b'' f2=inf id=20 note=1}, 行12{_version=1 f0=b'' f1=b'a' f2=0.0 id=14 note=1}, 行13{_version=2147483647 f0=b'\xff' f1=b'abcd' f2=0.0 id=10 note=0}]
+add_clean Fuzz21 [行14{_version=1 f0=b'a' f1=b'' f2=1.5 id=1 note=2147483647}]
+add_range_observation Fuzz21 观察15{Fuzz21.id [0 .. 1#1]，查的是 Fuzz21.id [0 .. 11]，读到 [1#1]}
+add_range_observation Fuzz21 观察16{Fuzz21.f0[b'abcd'] [b'\x00b' .. b'\xff']，读到 []，count=4}
+update Fuzz21 行17{_version=7 f0=b'abcd' f1=b'\xff' f2=nan id=2 note=3}
+add_clean Fuzz21 []
+filter Fuzz21 f1=np.bytes_(b'abcd')
+    [行6, 行9, 行13]
+mark_absent Fuzz21 'id' 14 None
+db_row Fuzz21 10
+    行13
+get Fuzz21 14
+    (行12, CLEAN)
+add_clean Fuzz21 []
+filter Fuzz21 f0=np.bytes_(b'\x00b')
+    [行1, 行2, 行5, 行9, 行10, 行11]
+现在的样子
+    is_dirty True
+    first_reference Fuzz21
+    get_dirty_rows Fuzz21 ([{'_version': '0', 'f0': b'\x00b', 'f1': b'', 'f2': 'inf', 'id': '18', 'note': '-2147483648'}], ([{'_version': '7', 'f0': b'abcd', 'f1': b'\xff', 'f2': 'nan', 'id': '2', 'note': '0'}], [{'note': '3'}]), [])
+    get_clean_rows Fuzz21 {15: '7', 5: '7', -3: '1', 19: '2147483646', 17: '2147483647', 11: '7', 3: '7', 20: '1', 14: '1', 10: '2147483647', 1: '1'}
+    absent_ids_to_check Fuzz21 [1]
+    range_observations Fuzz21 [观察15, 观察16]
+    range_observations_to_check Fuzz21 [观察15, 观察16]
+    提交，和 Fuzz21 1 同一个节点
+    VER Fuzz21 2=7 15=7 5=7 -3=1 19=2147483646 17=2147483647 11=7 3=7 20=1 14=1 10=2147483647 1=1
+    NX Fuzz21 1 RACE 'Fuzz21.id id=1 observed absent'
+    CNT Fuzz21.id [0 .. 1#1] = 1 'Fuzz21.id'
+    CNT Fuzz21.f0[b'abcd'] [b'\x00b' .. b'\xff'] = 4 'Fuzz21.f0'
+    NX Fuzz21 18 UNIQUE 'Fuzz21.id id=18 insert'
+    UNIQ Fuzz21.id 18 UNIQUE 'Fuzz21.id id=18 insert'
+    HSET Fuzz21 18 _version=? f0='\x00b' f1='' f2=inf id=18 note=-2147483648
+    ZADD Fuzz21 18: f0[b''] b'\x00b', f1 b'', id 18
+    HSET Fuzz21 2 _version=8 note=3
+    PUBLISH Fuzz21.f1 b''
+add_clean Fuzz21 [行18{_version=1 f0=b'\x00b' f1=b'\x00b' f2=-0.0 id=7 note=1}]
+add_range_observation Fuzz21 观察19{Fuzz21.id [0 .. 11#11]，查的是 Fuzz21.id [0 .. 11]，读到 [1#1, 2#2, 3#3, 5#5, 7#7, 10#10, 11#11]}
+add_insert Fuzz21 行20{_version=0 f0=b'a' f1=b'\x00b' f2=-2.5 id=9 note=1}
+update Fuzz21 行12
+mark_absent_id Fuzz21 20
+observed_absent Fuzz21 'id' 16
+    False
+add_range_observation Fuzz21 观察21{Fuzz21.f1 [b'a' .. b'a'#14]，查的是 Fuzz21.f1 [b'a' .. b'a']，读到 [b'a'#3, b'a'#14]，point=b'a'}
+add_range_observation Fuzz21 观察22{Fuzz21.id [0 .. 1#1]，查的是 Fuzz21.id [0 .. 7]，读到 [1#1]，rows_only=True}
+add_insert Fuzz21 行23{_version=3 f0=b'\xff' f1=b'\x00b' f2=nan id=8 note=0}
+    AssertionError: 不得修改_version字段，3
+db_row Fuzz21 20
+    行11
+add_clean Fuzz21 []
+db_row Fuzz21 15
+    行1
+filter Fuzz21 id=np.int64(1)
+    [行14]
+update Fuzz21 [行24{_version=0 f0=b'\xff' f1=b'a' f2=0.0 id=14 note=2}, 行24]
+    AssertionError: 不能用np.recarry类型，请用np.recarry[0]转换为record
+update Fuzz21 行25{_version=7 f0=b'\x00b' f1=b'' f2=nan id=-9223372036854775808 note=0}
+    ValueError: Row with id -9223372036854775808 not found in cache
+现在的样子
+    is_dirty True
+    first_reference Fuzz21
+    get_dirty_rows Fuzz21 ([{'_version': '0', 'f0': b'\x00b', 'f1': b'', 'f2': 'inf', 'id': '18', 'note': '-2147483648'}, {'_version': '0', 'f0': b'a', 'f1': b'\x00b', 'f2': '-2.5', 'id': '9', 'note': '1'}], ([{'_version': '7', 'f0': b'abcd', 'f1': b'\xff', 'f2': 'nan', 'id': '2', 'note': '0'}], [{'note': '3'}]), [])
+    get_clean_rows Fuzz21 {15: '7', 5: '7', -3: '1', 19: '2147483646', 17: '2147483647', 11: '7', 3: '7', 20: '1', 10: '2147483647', 1: '1', 7: '1', 14: '1'}
+    absent_ids_to_check Fuzz21 [1, 20]
+    get_absent_unique_fields Fuzz21 {14: ['id']}
+    range_observations Fuzz21 [观察15, 观察16, 观察19, 观察21, 观察22]
+    range_observations_to_check Fuzz21 [观察15, 观察16, 观察19, 观察21]
+    InconsistentRangeRead: RACE: Inconsistent range read Fuzz21.f1 id=3
+
+======== 种子 1037 ========
+update Fuzz28 行1{_version=1 f0=1 f1=1 id=6 note=0}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz28'>, instance_name='pytest', cluster_id=1) not in cache
+mark_absent_id Fuzz28 14
+add_clean Fuzz28 [行2{_version=7 f0=1 f1=1 id=12 note=3}, 行3{_version=1 f0=3 f1=3 id=2 note=1}, 行4{_version=2147483647 f0=255 f1=0 id=8 note=0}, 行5{_version=1 f0=1 f1=3 id=9 note=3}, 行6{_version=1 f0=2 f1=2 id=1 note=3}, 行7{_version=2147483646 f0=0 f1=2 id=17 note=0}]
+update Fuzz28 行8{_version=2147483646 f0=2 f1=3 id=17 note=1}
+unique_conflict Fuzz28 行9{_version=2147483647 f0=0 f1=1 id=1000 note=2147483647} None
+    'f1'
+mark_deleted Fuzz28 -18446744073709551616
+    ValueError: Row with id -18446744073709551616 not found in cache
+filter Fuzz28 f1=np.uint16(2)
+    [行6]
+现在的样子
+    is_dirty True
+    first_reference Fuzz28
+    get_dirty_rows Fuzz28 ([], ([{'_version': '2147483646', 'f0': '0', 'f1': '2', 'id': '17', 'note': '0'}], [{'f0': '2', 'f1': '3', 'note': '1'}]), [])
+    get_clean_rows Fuzz28 {12: '7', 2: '1', 8: '2147483647', 9: '1', 1: '1'}
+    absent_ids_to_check Fuzz28 [14]
+    提交，和 Fuzz28 1 同一个节点
+    VER Fuzz28 17=2147483646 12=7 2=1 8=2147483647 9=1 1=1
+    NX Fuzz28 14 RACE 'Fuzz28.id id=14 observed absent'
+    UNIQ Fuzz28.f1 3 UNIQUE 'Fuzz28.f1 id=17 update'
+    HSET Fuzz28 17 _version=2147483647 f0=2 f1=3 note=1
+    ZREM Fuzz28 17: f1 2
+    ZADD Fuzz28 17: f1 3
+    PUBLISH Fuzz28 17
+
+======== 种子 1075 ========
+unique_conflict Fuzz13 行1{_version=7 f0=0.10000000149011612 f1=3 f2=0 f3=0 id=1000 note=3} None
+update Fuzz2 行2{_version=2147483647 f0=3 f1=0 id=3 note=3}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz2'>, instance_name='pytest', cluster_id=1) not in cache
+add_clean Fuzz13 [行3{_version=2147483646 f0=nan f1=2 f2=0 f3=3 id=12 note=2}, 行4{_version=7 f0=0.10000000149011612 f1=1 f2=0 f3=3 id=14 note=1}]
+add_range_observation Fuzz13 观察5{Fuzz13.f1[3] [1#14 .. 3]，查的是 Fuzz13.f1[3] [1 .. 3]，读到 [2#12, 1#14]}
+mark_absent_id Fuzz2 13
+update Fuzz13 行6{_version=7 f0=0.10000000149011612 f1=65535 f2=2 f3=3 id=14 note=1}
+add_clean Fuzz13 [行7{_version=1 f0=inf f1=1 f2=18446744073709551615 f3=2 id=2 note=1}, 行8{_version=2147483647 f0=0.10000000149011612 f1=0 f2=2 f3=0 id=-3 note=0}]
+update Fuzz13 行3
+unique_conflict Fuzz2 行9{_version=7 f0=2 f1=1 id=1000 note=0} None
+filter Fuzz13
+    [行3, 行6, 行7, 行8]
+local_index Fuzz13 f1
+    放进来 1，走了 1，不算数 [14]
+    在 Fuzz13.f1[3] [1 .. 3] 里：放进来 []，走了 1 行
+get Fuzz13 2
+    (行7, CLEAN)
+现在的样子
+    is_dirty True
+    first_reference Fuzz13
+    get_dirty_rows Fuzz13 ([], ([{'_version': '7', 'f0': '0.10000000149011612', 'f1': '1', 'f2': '0', 'f3': '3', 'id': '14', 'note': '1'}], [{'f1': '65535', 'f2': '2'}]), [])
+    get_clean_rows Fuzz13 {2: '1', -3: '2147483647', 12: '2147483646'}
+    absent_ids_to_check Fuzz2 [13]
+    range_observations Fuzz13 [观察5]
+    range_observations_to_check Fuzz13 [观察5]
+    提交，和 Fuzz13 1 同一个节点
+    VER Fuzz13 14=7 2=1 -3=2147483647 12=2147483646
+    NX Fuzz2 13 RACE 'Fuzz2.id id=13 observed absent'
+    CNT Fuzz13.f1[3] [1#14 .. 3] = 2 'Fuzz13.f1'
+    HSET Fuzz13 14 _version=8 f1=65535 f2=2
+    ZREM Fuzz13 14: f1[3] 1
+    ZADD Fuzz13 14: f1[3] 65535
+
+======== 种子 1082 ========
+add_insert Fuzz55 行1{_version=0 f0=0 f1=3 id=7 note=0}
+row_state Fuzz55 7
+    INSERT
+mark_absent Fuzz55 'f0' 3 观察2{Fuzz55.f0 [3 .. 3]，读到 []，point=3，absent=True}
+add_range_observation Fuzz55 观察3{Fuzz55.f0 [3 .. 3]，读到 []，point=3}
+update Fuzz55 行4{_version=2147483647 f0=4294967295 f1=1 id=1 note=1}
+    ValueError: Row with id 1 not found in cache
+现在的样子
+    is_dirty True
+    first_reference Fuzz55
+    get_dirty_rows Fuzz55 ([{'_version': '0', 'f0': '0', 'f1': '3', 'id': '7', 'note': '0'}], ([], []), [])
+    range_observations Fuzz55 [观察3]
+    range_observations_to_check Fuzz55 [观察3]
+    提交，和 Fuzz55 1 同一个节点
+    CNT Fuzz55.f0 [3 .. 3] = 0 'Fuzz55.f0'
+    NX Fuzz55 7 UNIQUE 'Fuzz55.id id=7 insert'
+    UNIQ Fuzz55.f0 0 UNIQUE 'Fuzz55.f0 id=7 insert'
+    UNIQ Fuzz55.id 7 UNIQUE 'Fuzz55.id id=7 insert'
+    HSET Fuzz55 7 _version=? f0=0 f1=3 id=7 note=0
+    ZADD Fuzz55 7: f0 0, id 7
+    PUBLISH Fuzz55 7
+    PUBLISH Fuzz55.f0 0
+
+======== 种子 1106 ========
+unique_conflict Fuzz26 行1{_version=2147483647 f0=0 f1=2 f2=b'\x00b' f3=2 f4=3 f5=-128 f6=32767 id=1000 note=0 seq=1} None
+add_clean Fuzz21 [行2{_version=1 f0=b'' f1=b'a' f2=0.10000000149011612 id=11 note=3}, 行3{_version=7 f0=b'' f1=b'a' f2=nan id=8 note=2}]
+add_range_observation Fuzz21 观察4{Fuzz21.f0[b'a'] [b''#8 .. b'\x00b']，查的是 Fuzz21.f0[b'a'] [b'' .. b'\x00b']，读到 [b''#11, b''#8]}
+add_clean Fuzz26 [行5{_version=2147483646 f0=0 f1=0 f2=b'a' f3=0 f4=3 f5=3 f6=-32768 id=16 note=0 seq=1}]
+mark_absent Fuzz26 'f2' (3, 0, b'a') 观察6{Fuzz26.f2[3, 0] [b'a' .. b'a']，读到 []，point=(3, 0, b'a')，absent=True}
+add_range_observation Fuzz26 观察6
+mark_absent_id Fuzz26 16
+现在的样子
+    is_dirty False
+    first_reference Fuzz21
+    get_dirty_rows Fuzz21 ([], ([], []), [])
+    get_dirty_rows Fuzz26 ([], ([], []), [])
+    get_clean_rows Fuzz21 {11: '1', 8: '7'}
+    get_clean_rows Fuzz26 {16: '2147483646'}
+    absent_ids_to_check Fuzz26 [16]
+    range_observations Fuzz21 [观察4]
+    range_observations Fuzz26 [观察6]
+    range_observations_to_check Fuzz21 [观察4]
+    range_observations_to_check Fuzz26 [观察6]
+    提交，和 Fuzz21 1 同一个节点
+    VER Fuzz21 11=1 8=7
+    VER Fuzz26 16=2147483646
+    NX Fuzz26 16 RACE 'Fuzz26.id id=16 observed absent'
+    CNT Fuzz21.f0[b'a'] [b''#8 .. b'\x00b'] = 2 'Fuzz21.f0'
+    CNT Fuzz26.f2[3, 0] [b'a' .. b'a'] = 0 'Fuzz26.f2 observed absent'
+
+======== 种子 1180 ========
+filter Fuzz43
+    []
+add_insert Fuzz43 行1{_version=0 f0=-0.0 f1=2 id=3 note=3}
+现在的样子
+    is_dirty True
+    first_reference Fuzz43
+    get_dirty_rows Fuzz43 ([{'_version': '0', 'f0': '-0.0', 'f1': '2', 'id': '3', 'note': '3'}], ([], []), [])
+    提交，和 Fuzz43 1 同一个节点
+    NX Fuzz43 3 UNIQUE 'Fuzz43.id id=3 insert'
+    UNIQ Fuzz43.id 3 UNIQUE 'Fuzz43.id id=3 insert'
+    HSET Fuzz43 3 _version=? f0=-0.0 f1=2 id=3 note=3
+    ZADD Fuzz43 3: f0 0.0, f1 2, id 3
+unique_conflict Fuzz43 行2{_version=0 f0=-0.0 f1=2 id=3 note=0} 行1
+observed_absent Fuzz43 'id' 13
+    False
+add_insert Fuzz43 行3{_version=0 f0=0.10000000149011612 f1=0 id=9223372036854775807 note=2}
+local_index Fuzz43 f0
+    放进来 2，走了 0，不算数 [3, 9223372036854775807]
+mark_absent Fuzz25 'f1' (3, 0) 观察4{Fuzz25.f1[3] [0 .. 0]，读到 []，point=(3, 0)，absent=True}
+add_range_observation Fuzz25 观察4
+mark_deleted Fuzz43 np.int64(9223372036854775807)
+add_insert Fuzz43 行5{_version=0 f0=-2.5 f1=2 id=15 note=0}
+update Fuzz43 行6{_version=0 f0=2 f1=0 f2=-2.5 f3=0 f4=0 id=14 note=1 seq=0}
+    AssertionError: TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz43'>, instance_name='pytest', cluster_id=2) has different transaction context
+update Fuzz25 行7{_version=2147483646 f0=0 f1=1 f2=0.10000000149011612 f3=-128 f4=2 id=8 note=-2147483648 seq=1}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz25'>, instance_name='pytest', cluster_id=1) not in cache
+local_index Fuzz43 f0
+    放进来 2，走了 0，不算数 [3, 15]
+unique_conflict Fuzz43 行8{_version=1 f0=-2.5 f1=2 id=1000 note=3} None
+mark_deleted Fuzz43 1180591620717411303424
+    ValueError: Row with id 1180591620717411303424 not found in cache
+get Fuzz43 np.int64(3)
+    (行1, INSERT)
+get Fuzz25 np.int64(17)
+    (None, None)
+local_index Fuzz43 f1
+    放进来 2，走了 0，不算数 [3, 15]
+    在 Fuzz43.f1 [1 .. 3] 里：放进来 [2#3, 2#15]，走了 0 行
+filter Fuzz25
+    []
+add_insert Fuzz43 行9{_version=0 f0=1.5 f1=2 id=20 note=1}
+filter Fuzz43
+    [行1, 行5, 行9]
+local_index Fuzz43 f0
+    放进来 2，走了 0，不算数 [3, 15]
+    在 Fuzz43.f0 [0.0 .. 0.0] 里：放进来 [0.0#3]，走了 0 行
+local_index Fuzz43 f1
+    放进来 3，走了 0，不算数 [3, 15, 20]
+observed_absent Fuzz43 'id' 12
+    False
+absent_observation Fuzz25 'f1' (3, 1)
+mark_absent Fuzz25 'f4' 2 None
+现在的样子
+    is_dirty True
+    first_reference Fuzz43
+    get_dirty_rows Fuzz43 ([{'_version': '0', 'f0': '-0.0', 'f1': '2', 'id': '3', 'note': '3'}, {'_version': '0', 'f0': '-2.5', 'f1': '2', 'id': '15', 'note': '0'}, {'_version': '0', 'f0': '1.5', 'f1': '2', 'id': '20', 'note': '1'}], ([], []), [])
+    range_observations Fuzz25 [观察4]
+    range_observations_to_check Fuzz25 [观察4]
+    提交，和 Fuzz43 1 同一个节点
+    CNT Fuzz25.f1[3] [0 .. 0] = 0 'Fuzz25.f1 observed absent'
+    NX Fuzz43 3 UNIQUE 'Fuzz43.id id=3 insert'
+    UNIQ Fuzz43.id 3 UNIQUE 'Fuzz43.id id=3 insert'
+    NX Fuzz43 15 UNIQUE 'Fuzz43.id id=15 insert'
+    UNIQ Fuzz43.id 15 UNIQUE 'Fuzz43.id id=15 insert'
+    NX Fuzz43 20 UNIQUE 'Fuzz43.id id=20 insert'
+    UNIQ Fuzz43.id 20 UNIQUE 'Fuzz43.id id=20 insert'
+    HSET Fuzz43 3 _version=? f0=-0.0 f1=2 id=3 note=3
+    ZADD Fuzz43 3: f0 0.0, f1 2, id 3
+    HSET Fuzz43 15 _version=? f0=-2.5 f1=2 id=15 note=0
+    ZADD Fuzz43 15: f0 -2.5, f1 2, id 15
+    HSET Fuzz43 20 _version=? f0=1.5 f1=2 id=20 note=1
+    ZADD Fuzz43 20: f0 1.5, f1 2, id 20
+
+======== 种子 1214 ========
+row_state Fuzz7 np.int64(10)
+add_clean Fuzz7 [行1{_version=2147483647 f0=2 f1='' f2=0 f3=0 id=20 note=0 seq=3}]
+observed_absent Fuzz41 'id' 11
+    False
+update Fuzz7 行1
+unique_conflict Fuzz7 行2{_version=2147483647 f0=3 f1='' f2=3 f3=2 id=1000 note=3 seq=3} None
+mark_absent Fuzz41 'id' np.int64(18) 观察3{Fuzz41.id [0#0 .. 0]，查的是 Fuzz41.id [0 .. 0]，读到 [0#0]，point=0}
+local_index Fuzz7 f0
+    放进来 0，走了 0，不算数 []
+    在 Fuzz7.f0[''] [2 .. 2] 里：放进来 []，走了 0 行
+add_range_observation Fuzz41 观察4{Fuzz41.id [0 .. 0]，读到 []，count=1}
+add_clean Fuzz7 []
+现在的样子
+    is_dirty True
+    first_reference Fuzz7
+    get_dirty_rows Fuzz7 ([], ([], []), [])
+    get_clean_rows Fuzz7 {20: '2147483647'}
+    range_observations Fuzz41 [观察4]
+    range_observations_to_check Fuzz41 [观察4]
+    提交，和 Fuzz7 1 同一个节点
+    VER Fuzz7 20=2147483647
+    CNT Fuzz41.id [0 .. 0] = 1 'Fuzz41.id'
+
+======== 种子 1217 ========
+get Fuzz55 13
+    (None, None)
+filter Fuzz55 f1=np.uint8(0) f0=np.uint32(3)
+    []
+add_clean Fuzz55 [行1{_version=7 f0=0 f1=2 id=11 note=-2147483648}, 行2{_version=1 f0=4294967295 f1=3 id=-9223372036854775808 note=1}, 行3{_version=2147483646 f0=2 f1=3 id=20 note=3}, 行4{_version=1 f0=0 f1=0 id=13 note=2}, 行5{_version=2147483646 f0=3 f1=255 id=7 note=1}]
+add_clean Fuzz55 [行6{_version=2147483646 f0=1 f1=1 id=0 note=1}, 行7{_version=7 f0=2 f1=2 id=2 note=0}, 行8{_version=2147483646 f0=0 f1=3 id=5 note=3}, 行9{_version=2147483646 f0=4294967295 f1=1 id=6 note=3}, 行10{_version=2147483647 f0=3 f1=0 id=9 note=3}, 行11{_version=2147483646 f0=3 f1=2 id=14 note=-2147483648}, 行12{_version=7 f0=2 f1=1 id=15 note=0}]
+add_range_observation Fuzz55 观察13{Fuzz55.id [0 .. 15#15]，查的是 Fuzz55.id [0 .. 15]，读到 [0#0, 2#2, 5#5, 6#6, 7#7, 9#9, 11#11, 13#13, 14#14, 15#15]，rows_only=True}
+row_state Fuzz55 np.int64(5)
+    CLEAN
+add_clean Fuzz55 [行14{_version=2147483646 f0=4294967295 f1=0 id=-3 note=1}, 行15{_version=1 f0=3 f1=0 id=17 note=-2147483648}, 行16{_version=1 f0=3 f1=2 id=16 note=-2147483648}]
+add_clean Fuzz55 行17{_version=2147483646 f0=3 f1=0 id=9223372036854775807 note=3}
+add_insert Fuzz55 行18{_version=0 f0=3 f1=0 id=12 note=3}
+add_clean Fuzz55 []
+update Fuzz55 行19{_version=7 f0=2 f1=2 id=2 note=2}
+mark_deleted Fuzz55 6
+add_clean Fuzz55 [行9, 行6, 行15, 行20{_version=2147483646 f0=0 f1=1 id=6 note=3}]
+    ValueError: Row with id [np.int64(6), np.int64(0), np.int64(17), np.int64(6)] already exists in cache
+get Fuzz55 1180591620717411303424
+    (None, None)
+mark_deleted Fuzz55 np.int64(11)
+add_clean Fuzz55 []
+现在的样子
+    is_dirty True
+    first_reference Fuzz55
+    get_dirty_rows Fuzz55 ([{'_version': '0', 'f0': '3', 'f1': '0', 'id': '12', 'note': '3'}], ([{'_version': '7', 'f0': '2', 'f1': '2', 'id': '2', 'note': '0'}], [{'note': '2'}]), [{'_version': '7', 'f0': '0', 'f1': '2', 'id': '11', 'note': '-2147483648'}, {'_version': '2147483646', 'f0': '4294967295', 'f1': '1', 'id': '6', 'note': '3'}])
+    get_clean_rows Fuzz55 {-9223372036854775808: '1', 20: '2147483646', 13: '1', 7: '2147483646', 0: '2147483646', 5: '2147483646', 9: '2147483647', 14: '2147483646', 15: '7', -3: '2147483646', 17: '1', 16: '1', 9223372036854775807: '2147483646'}
+    range_observations Fuzz55 [观察13]
+    提交，和 Fuzz55 1 同一个节点
+    VER Fuzz55 2=7 11=7 6=2147483646 -9223372036854775808=1 20=2147483646 13=1 7=2147483646 0=2147483646 5=2147483646 9=2147483647 14=2147483646 15=7 -3=2147483646 17=1 16=1 9223372036854775807=2147483646
+    NX Fuzz55 12 UNIQUE 'Fuzz55.id id=12 insert'
+    UNIQ Fuzz55.f0 3 UNIQUE 'Fuzz55.f0 id=12 insert'
+    UNIQ Fuzz55.id 12 UNIQUE 'Fuzz55.id id=12 insert'
+    HSET Fuzz55 12 _version=? f0=3 f1=0 id=12 note=3
+    ZADD Fuzz55 12: f0 3, id 12
+    HSET Fuzz55 2 _version=8 note=2
+    ZREM Fuzz55 11: f0 0, id 11
+    DEL Fuzz55 11
+    ZREM Fuzz55 6: f0 4294967295, id 6
+    DEL Fuzz55 6
+    PUBLISH Fuzz55 12 2 11 6
+    PUBLISH Fuzz55.f0 3
+
+======== 种子 1218 ========
+row_state Fuzz32 1
+add_insert Fuzz32 行1{_version=0 f0=3 f1=2 id=17 note=2147483647 seq=0}
+unique_conflict Fuzz9 行2{_version=7 f0='' f1=0.0 f2=3 f3=1 f4=3 id=1000 note=1 seq=2} None
+add_clean Fuzz7 []
+unique_conflict Fuzz9 行3{_version=7 f0='中' f1=0.0 f2=0 f3=2 f4=0 id=1000 note=0 seq=0} None
+get Fuzz32 1.5
+    (None, None)
+现在的样子
+    is_dirty True
+    first_reference Fuzz32
+    get_dirty_rows Fuzz32 ([{'_version': '0', 'f0': '3', 'f1': '2', 'id': '17', 'note': '2147483647', 'seq': '0'}], ([], []), [])
+    get_dirty_rows Fuzz7 ([], ([], []), [])
+    提交，和 Fuzz32 1 同一个节点
+    NX Fuzz32 17 UNIQUE 'Fuzz32.id id=17 insert'
+    UNIQ Fuzz32.id 17 UNIQUE 'Fuzz32.id id=17 insert'
+    HSET Fuzz32 17 _version=? f0=3 f1=2 id=17 note=2147483647 seq='' 发第 1 组的号，加进 Fuzz32.seq[2]
+    ZADD Fuzz32 17: id 17
+    PUBLISH Fuzz32 17
+    INCRBY Fuzz32.seq[2] 1
+    要发号的行 (Fuzz32, [17])
+
+======== 种子 1245 ========
+mark_absent_id Fuzz33 20
+unique_conflict Fuzz2 行1{_version=1 f0=3 f1=2147483647 id=1000 note=1} None
+add_clean Fuzz33 行2{_version=7 f0=0 f1=0 f2=1.5 f3=2 f4=0j f5=3 id=12 note=3}
+get Fuzz10 20
+    (None, None)
+add_clean Fuzz2 [行3{_version=2147483646 f0=2 f1=2 id=7 note=2147483647}, 行4{_version=2147483646 f0=1 f1=2 id=14 note=1}]
+row_state Fuzz2 '5'
+mark_deleted Fuzz10 1
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz10'>, instance_name='pytest', cluster_id=1) not in cache
+mark_absent_id Fuzz2 7
+add_clean Fuzz10 [行5{_version=2147483647 f0=2 f1=b'\x00b' f2=2 f3=1 f4=0 f5=2 id=12 note=2}]
+update Fuzz10 行6{_version=123 f0=2 f1=b'\x00b' f2=2 f3=3 f4=3 f5=2 id=12 note=2}
+    AssertionError: 不得修改_version字段
+update Fuzz2 行3
+add_clean Fuzz33 [行7{_version=2147483647 f0=2 f1=0 f2=nan f3=3 f4=(1+1j) f5=1 id=9 note=3}, 行8{_version=2147483647 f0=3 f1=0 f2=nan f3=3 f4=1j f5=65535 id=0 note=1}]
+row_state Fuzz33 12
+    CLEAN
+add_insert Fuzz33 行9{_version=0 f0=0 f1=2 id=13 note=1}
+    AssertionError: TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz33'>, instance_name='pytest', cluster_id=2) has different transaction context
+mark_deleted Fuzz2 np.int64(14)
+absent_observation Fuzz10 'f4' (b'abcd', 1, 4294967295)
+update Fuzz33 行2
+add_clean Fuzz2 []
+db_row Fuzz2 np.int64(14)
+    行4
+local_index Fuzz2 f1
+    放进来 0，走了 1，不算数 [14]
+update Fuzz10 行10{_version=2147483647 f0=2 f1=b'abcd' f2=1 f3=1 f4=0 f5=2 id=12 note=2}
+mark_absent Fuzz33 'f2' (3, -0.0) 观察11{Fuzz33.f2[3] [0.0 .. 0.0]，读到 []，point=(3, -0.0)，absent=True}
+filter Fuzz10 f1=np.bytes_(b'abcd') f3=np.int8(3) f4=np.uint32(0)
+    []
+add_clean Fuzz33 [行12{_version=2147483647 f0=1 f1=0 f2=nan f3=3 f4=0j f5=0 id=15 note=2}, 行13{_version=2147483647 f0=3 f1=1 f2=-2.5 f3=3 f4=(1+0j) f5=3 id=11 note=2}]
+add_insert Fuzz10 行14{_version=0 f0=2 f1=b'abcd' f2=-128 f3=2 f4=0 f5=2 id=6 note=3}
+get Fuzz2 np.int64(14)
+    (行4, DELETE)
+现在的样子
+    is_dirty True
+    first_reference Fuzz33
+    get_dirty_rows Fuzz33 ([], ([], []), [])
+    get_dirty_rows Fuzz2 ([], ([], []), [{'_version': '2147483646', 'f0': '1', 'f1': '2', 'id': '14', 'note': '1'}])
+    get_dirty_rows Fuzz10 ([{'_version': '0', 'f0': '2', 'f1': b'abcd', 'f2': '-128', 'f3': '2', 'f4': '0', 'f5': '2', 'id': '6', 'note': '3'}], ([{'_version': '2147483647', 'f0': '2', 'f1': b'\x00b', 'f2': '2', 'f3': '1', 'f4': '0', 'f5': '2', 'id': '12', 'note': '2'}], [{'f1': b'abcd', 'f2': '1'}]), [])
+    get_clean_rows Fuzz33 {9: '2147483647', 0: '2147483647', 15: '2147483647', 11: '2147483647', 12: '7'}
+    get_clean_rows Fuzz2 {7: '2147483646'}
+    absent_ids_to_check Fuzz33 [20]
+    absent_ids_to_check Fuzz2 [7]
+    get_absent_unique_fields Fuzz2 {7: ['id']}
+    提交，和 Fuzz33 1 同一个节点
+    VER Fuzz2 14=2147483646
+    VER Fuzz10 12=2147483647
+    VER Fuzz33 9=2147483647 0=2147483647 15=2147483647 11=2147483647 12=7
+    VER Fuzz2 7=2147483646
+    NX Fuzz33 20 RACE 'Fuzz33.id id=20 observed absent'
+    NX Fuzz2 7 RACE 'Fuzz2.id id=7 observed absent'
+    NX Fuzz10 6 UNIQUE 'Fuzz10.id id=6 insert'
+    UNIQ Fuzz10.f4[b'abcd', 2] 0 UNIQUE 'Fuzz10.f4(f1,f3) id=6 insert'
+    UNIQ Fuzz10.f5[0] 2 UNIQUE 'Fuzz10.f5(f4) id=6 insert'
+    UNIQ Fuzz10.id 6 UNIQUE 'Fuzz10.id id=6 insert'
+    UNIQ Fuzz10.f4[b'abcd', 1] 0 UNIQUE 'Fuzz10.f4(f1,f3) id=12 update'
+    ZREM Fuzz2 14: f0[2] 1, f1 2, id 14
+    DEL Fuzz2 14
+    HSET Fuzz10 6 _version=? f0=2 f1=abcd f2=-128 f3=2 f4=0 f5=2 id=6 note=3
+    ZADD Fuzz10 6: f1 b'abcd', f4[b'abcd', 2] 0, f5[0] 2, id 6
+    HSET Fuzz10 12 _version=1 f1=abcd f2=1
+    ZREM Fuzz10 12: f1 b'\x00b', f4[b'\x00b', 1] 0
+    ZADD Fuzz10 12: f1 b'abcd', f4[b'abcd', 1] 0
+    PUBLISH Fuzz10 6 12
+    PUBLISH Fuzz10.f1 b'abcd'
+
+======== 种子 1268 ========
+row_state Fuzz46 4
+mark_absent Fuzz46 'id' np.int64(12) 观察1{Fuzz46.id [1 .. 2]，读到 []，absent=True}
+update Fuzz46 行2{_version=2147483646 f0='a' f1=1 id=-9223372036854775808 note=3 seq=3}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz46'>, instance_name='pytest', cluster_id=1) not in cache
+add_clean Fuzz46 [行3{_version=1 f0='a' f1=1 id=20 note=2 seq=1}, 行4{_version=1 f0='é长é长é长' f1=1 id=6 note=3 seq=2}]
+update Fuzz46 行4
+update Fuzz46 行3
+update Fuzz46 行3
+observed_absent Fuzz46 'id' 18
+    False
+filter Fuzz46 note=0.1
+    []
+update Fuzz46 行5{_version=1 f0='a' f1=32767 id=20 note=2 seq=1}
+update Fuzz46 行6{_version=123 f0='a' f1=32767 id=20 note=2 seq=1}
+    AssertionError: 不得修改_version字段
+add_clean Fuzz46 []
+filter Fuzz46 id=np.int64(1)
+    []
+absent_observation Fuzz46 'id' np.int64(6)
+mark_absent_id Fuzz46 6
+get Fuzz46 20
+    (行5, UPDATE)
+mark_absent Fuzz46 'id' np.int64(20) 观察7{Fuzz46.id [1 .. 2]，读到 []}
+db_row Fuzz46 20
+    行3
+update Fuzz46 行4
+filter Fuzz46
+    [行5, 行4]
+add_insert Fuzz46 行8{_version=0 f0='é长é长é长' f1=2 id=10 note=0 seq=0}
+add_clean Fuzz46 []
+add_range_observation Fuzz46 观察7
+row_state Fuzz46 np.int64(10)
+    INSERT
+filter Fuzz46 seq=np.int64(2) f1=0.1
+    []
+db_row Fuzz46 -18446744073709551616
+现在的样子
+    is_dirty True
+    first_reference Fuzz46
+    get_dirty_rows Fuzz46 ([{'_version': '0', 'f0': 'é长é长é长', 'f1': '2', 'id': '10', 'note': '0', 'seq': '0'}], ([{'_version': '1', 'f0': 'a', 'f1': '1', 'id': '20', 'note': '2', 'seq': '1'}], [{'f1': '32767'}]), [])
+    get_clean_rows Fuzz46 {6: '1'}
+    absent_ids_to_check Fuzz46 [6]
+    get_absent_unique_fields Fuzz46 {20: ['id'], 6: ['id']}
+    range_observations Fuzz46 [观察7]
+    range_observations_to_check Fuzz46 [观察7]
+    提交，和 Fuzz46 1 同一个节点
+    VER Fuzz46 20=1 6=1
+    NX Fuzz46 6 RACE 'Fuzz46.id id=6 observed absent'
+    CNT Fuzz46.id [1 .. 2] = 0 'Fuzz46.id'
+    NX Fuzz46 10 UNIQUE 'Fuzz46.id id=10 insert'
+    UNIQ Fuzz46.id 10 UNIQUE 'Fuzz46.id id=10 insert'
+    HSET Fuzz46 10 _version=? f0=é长é长é长 f1=2 id=10 note=0 seq='' 发第 1 组的号，加进 Fuzz46.seq
+    ZADD Fuzz46 10: f1['é长é长é长'] 2, id 10
+    HSET Fuzz46 20 _version=2 f1=32767
+    ZREM Fuzz46 20: f1['a'] 1
+    ZADD Fuzz46 20: f1['a'] 32767
+    INCRBY Fuzz46.seq 1
+    要发号的行 (Fuzz46, [10])
+
+======== 种子 1272 ========
+observed_absent Fuzz33 'id' np.int64(1)
+    False
+update Fuzz33 行1{_version=7 f0=2 f1=3 f2=0.0999755859375 f3=0 f4=0j f5=0 id=2 note=1}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz33'>, instance_name='pytest', cluster_id=1) not in cache
+row_state Fuzz33 16
+add_range_observation Fuzz33 观察2{Fuzz33.id [1 .. 2]，读到 []，absent=True}
+update Fuzz33 行3{_version=2147483646 f0=2 f1=1 f2=-2.5 f3=0 f4=0j f5=3 id=0 note=2}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz33'>, instance_name='pytest', cluster_id=1) not in cache
+mark_deleted Fuzz33 np.int8(3)
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz33'>, instance_name='pytest', cluster_id=1) not in cache
+update Fuzz33 行4{_version=7 f0=1 f1=1 f2=inf f3=2 f4=(1+1j) f5=0 id=1 note=0}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz33'>, instance_name='pytest', cluster_id=1) not in cache
+update Fuzz33 行5{_version=2147483646 f0=3 f1=1 f2=1.5 f3=3 f4=1j f5=0 id=9 note=1}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz33'>, instance_name='pytest', cluster_id=1) not in cache
+db_row Fuzz33 20
+row_state Fuzz33 np.int64(5)
+unique_conflict Fuzz33 行6{_version=1 f0=2 f1=1 f2=0.0 f3=1 f4=0j f5=0 id=1000 note=3} None
+update Fuzz33 行7{_version=2147483647 f0=2 f1=0 f2=-2.5 f3=2 f4=1j f5=3 id=0 note=-2147483648}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz33'>, instance_name='pytest', cluster_id=1) not in cache
+add_range_observation Fuzz33 观察8{Fuzz33.id [-9223372036854775808 .. 1]，读到 []，count=0}
+现在的样子
+    is_dirty False
+    first_reference Fuzz33
+    range_observations Fuzz33 [观察2, 观察8]
+    range_observations_to_check Fuzz33 [观察2, 观察8]
+
+======== 种子 1373 ========
+update Fuzz57 行1{_version=7 f0='a' f1=0 id=6 note=2}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz57'>, instance_name='pytest', cluster_id=1) not in cache
+mark_deleted Fuzz57 4
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz57'>, instance_name='pytest', cluster_id=1) not in cache
+add_insert Fuzz57 行2{_version=0 f0='' f1=3 id=19 note=3}
+mark_absent Fuzz57 'id' 0 观察3{Fuzz57.id [0 .. 0]，读到 []，point=0，absent=True}
+add_range_observation Fuzz57 观察3
+update Fuzz57 行2
+add_insert Fuzz57 行4{_version=0 f0='中' f1=-128 id=13 note=3}
+mark_absent Fuzz57 'id' 0 观察3
+update Fuzz57 行5{_version=0 f0='中' f1=-128 id=13 note=1}
+mark_absent_id Fuzz57 19
+update Fuzz57 行6{_version=0 f0='' f1=1 id=13 note=3}
+mark_absent Fuzz57 'f0' (-128, '') 观察7{Fuzz57.f0[-128] ['' .. '']，读到 []，point=(-128, '')，absent=True}
+add_range_observation Fuzz57 观察8{Fuzz57.f0[-128] ['' .. '']，读到 []，point=(-128, '')，rows_only=True}
+local_index Fuzz57 f0
+    放进来 2，走了 0，不算数 [13, 19]
+    在 Fuzz57.f0[2] ['' .. ''] 里：放进来 []，走了 0 行
+add_insert Fuzz57 行9{_version=0 f0='a' f1=1 id=16 note=2}
+mark_absent Fuzz57 'f0' (1, '') 观察10{Fuzz57.f0[1] ['' .. '']，读到 []，point=(1, '')，absent=True}
+add_range_observation Fuzz57 观察11{Fuzz57.f0[1] ['' .. '']，读到 []，point=(1, '')}
+local_index Fuzz57 f0
+    放进来 2，走了 0，不算数 [13, 19]
+mark_absent Fuzz57 'f0' (2, '') 观察12{Fuzz57.f0[2] ['' .. '']，读到 []，point=(2, '')，absent=True}
+add_range_observation Fuzz57 观察13{Fuzz57.f0[2] ['' .. '']，读到 []，point=(2, '')}
+observed_absent Fuzz57 'f0' (0, '中')
+    False
+update Fuzz57 行9
+local_index Fuzz57 id
+    放进来 3，走了 0，不算数 [13, 16, 19]
+update Fuzz57 行14{_version=0 f0='a' f1=0 id=16 note=2}
+row_state Fuzz57 '5'
+mark_absent Fuzz57 'id' np.int64(16) 观察15{Fuzz57.id [20 .. 20#20]，查的是 Fuzz57.id [20 .. 20]，读到 [20#20]，point=20}
+get Fuzz57 13
+    (行6, INSERT)
+add_clean Fuzz57 [行16{_version=2147483646 f0='b' f1=2 id=18 note=0}, 行17{_version=7 f0='a' f1=-128 id=12 note=3}, 行18{_version=2147483647 f0='a' f1=2 id=9 note=3}, 行19{_version=2147483646 f0='a' f1=2 id=7 note=1}, 行20{_version=7 f0='a' f1=1 id=20 note=3}, 行21{_version=1 f0='a\x00b' f1=1 id=8 note=0}]
+db_row Fuzz57 18
+    行16
+get Fuzz57 11
+    (None, None)
+add_clean Fuzz57 []
+update Fuzz57 行22{_version=123 f0='a' f1=2 id=7 note=0}
+    AssertionError: 不得修改_version字段
+mark_absent Fuzz57 'f0' (1, '') 观察10
+add_range_observation Fuzz57 观察23{Fuzz57.f0[1] ['' .. '']，读到 []，point=(1, '')，rows_only=True}
+row_state Fuzz57 20
+    CLEAN
+observed_absent Fuzz57 'id' 12
+    False
+现在的样子
+    is_dirty True
+    first_reference Fuzz57
+    get_dirty_rows Fuzz57 ([{'_version': '0', 'f0': '', 'f1': '3', 'id': '19', 'note': '3'}, {'_version': '0', 'f0': '', 'f1': '1', 'id': '13', 'note': '3'}, {'_version': '0', 'f0': 'a', 'f1': '0', 'id': '16', 'note': '2'}], ([], []), [])
+    get_clean_rows Fuzz57 {18: '2147483646', 12: '7', 9: '2147483647', 7: '2147483646', 20: '7', 8: '1'}
+    get_absent_unique_fields Fuzz57 {19: ['id'], 13: ['f0'], 16: ['id']}
+    range_observations Fuzz57 [观察3, 观察8, 观察11, 观察13, 观察23]
+    range_observations_to_check Fuzz57 [观察3, 观察13]
+    提交，和 Fuzz57 1 同一个节点
+    NX Fuzz57 19 RACE 'Fuzz57.id id=19 insert'
+    UNIQ Fuzz57.id 19 RACE 'Fuzz57.id id=19 insert'
+    UNIQ Fuzz57.f0[1] '' RACE 'Fuzz57.f0(f1) id=13 insert'
+    NX Fuzz57 16 RACE 'Fuzz57.id id=16 insert'
+    UNIQ Fuzz57.id 16 RACE 'Fuzz57.id id=16 insert'
+    VER Fuzz57 18=2147483646 12=7 9=2147483647 7=2147483646 20=7 8=1
+    CNT Fuzz57.id [0 .. 0] = 0 'Fuzz57.id observed absent'
+    CNT Fuzz57.f0[2] ['' .. ''] = 0 'Fuzz57.f0'
+    UNIQ Fuzz57.f0[3] '' UNIQUE 'Fuzz57.f0(f1) id=19 insert'
+    NX Fuzz57 13 UNIQUE 'Fuzz57.id id=13 insert'
+    UNIQ Fuzz57.id 13 UNIQUE 'Fuzz57.id id=13 insert'
+    UNIQ Fuzz57.f0[0] 'a' UNIQUE 'Fuzz57.f0(f1) id=16 insert'
+    HSET Fuzz57 19 _version=? f0='' f1=3 id=19 note=3
+    ZADD Fuzz57 19: f0[3] '', id 19
+    HSET Fuzz57 13 _version=? f0='' f1=1 id=13 note=3
+    ZADD Fuzz57 13: f0[1] '', id 13
+    HSET Fuzz57 16 _version=? f0=a f1=0 id=16 note=2
+    ZADD Fuzz57 16: f0[0] 'a', id 16
+    PUBLISH Fuzz57 19 13 16
+
+======== 种子 1375 ========
+add_insert Fuzz26 行1{_version=0 f0=0 f1=2 f2=b'a' f3=3 f4=1 f5=3 f6=3 id=17 note=1 seq=0}
+get Fuzz26 np.int64(17)
+    (行1, INSERT)
+add_clean Fuzz26 [行2{_version=7 f0=3 f1=0 f2=b'\x00b' f3=0 f4=0 f5=2 f6=0 id=19 note=2 seq=2}, 行3{_version=7 f0=0 f1=3 f2=b'\x00b' f3=3 f4=3 f5=0 f6=1 id=16 note=2 seq=1}]
+update Fuzz26 行2
+update Fuzz26 行4{_version=0 f0=0 f1=3 f2=b'a' f3=3 f4=1 f5=0 f6=3 id=17 note=1 seq=0}
+add_range_observation Fuzz26 观察5{Fuzz26.f3 [0#19 .. 0]，查的是 Fuzz26.f3 [0 .. 0]，读到 [0#19]，point=0}
+update Fuzz26 行2
+mark_deleted Fuzz26 16
+现在的样子
+    is_dirty True
+    first_reference Fuzz26
+    get_dirty_rows Fuzz26 ([{'_version': '0', 'f0': '0', 'f1': '3', 'f2': b'a', 'f3': '3', 'f4': '1', 'f5': '0', 'f6': '3', 'id': '17', 'note': '1', 'seq': '0'}], ([], []), [{'_version': '7', 'f0': '0', 'f1': '3', 'f2': b'\x00b', 'f3': '3', 'f4': '3', 'f5': '0', 'f6': '1', 'id': '16', 'note': '2', 'seq': '1'}])
+    get_clean_rows Fuzz26 {19: '7'}
+    range_observations Fuzz26 [观察5]
+    range_observations_to_check Fuzz26 [观察5]
+    提交，和 Fuzz26 1 同一个节点
+    VER Fuzz26 16=7 19=7
+    CNT Fuzz26.f3 [0#19 .. 0] = 1 'Fuzz26.f3'
+    NX Fuzz26 17 UNIQUE 'Fuzz26.id id=17 insert'
+    UNIQ Fuzz26.f1[b'a', 0, 3] 3 UNIQUE 'Fuzz26.f1(f2,f0,f3) id=17 insert'
+    UNIQ Fuzz26.f2[3, 3] b'a' UNIQUE 'Fuzz26.f2(f3,f1) id=17 insert'
+    UNIQ Fuzz26.f4[b'a', 3, 3] 1 UNIQUE 'Fuzz26.f4(f2,f6,f3) id=17 insert'
+    UNIQ Fuzz26.id 17 UNIQUE 'Fuzz26.id id=17 insert'
+    HSET Fuzz26 17 _version=? f0=0 f1=3 f2=a f3=3 f4=1 f5=0 f6=3 id=17 note=1 seq='' 发第 1 组的号，加进 Fuzz26.seq[3, 1]
+    ZADD Fuzz26 17: f1[b'a', 0, 3] 3, f2[3, 3] b'a', f3 3, f4[b'a', 3, 3] 1, id 17
+    ZREM Fuzz26 16: f1[b'\x00b', 0, 3] 3, f2[3, 3] b'\x00b', f3 3, f4[b'\x00b', 1, 3] 3, id 16, seq[3, 3] 1
+    DEL Fuzz26 16
+    PUBLISH Fuzz26 17 16
+    INCRBY Fuzz26.seq[3, 1] 1
+    要发号的行 (Fuzz26, [17])
+
+======== 种子 1397 ========
+unique_conflict Fuzz20 行1{_version=1 f0=3 f1=-2.5 f2=1 f3=nan f4=3 f5=3 f6=b'\x00b' id=1000 note=3 seq=0} None
+mark_absent_id Fuzz20 4
+update Fuzz20 行2{_version=1 f0=1 f1=-2.5 f2=0 f3=0.0 f4=1 f5=3 f6=b'abcd' id=11 note=0 seq=0}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz20'>, instance_name='pytest', cluster_id=1) not in cache
+update Fuzz20 行3{_version=7 f0=1 f1=-2.5 f2=2 f3=nan f4=2 f5=0 f6=b'\x00b' id=8 note=0 seq=1}
+    ValueError: Component TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz20'>, instance_name='pytest', cluster_id=1) not in cache
+unique_conflict Fuzz20 行4{_version=2147483646 f0=2 f1=1.5 f2=2 f3=-0.0 f4=1 f5=2 f6=b'\xff' id=1000 note=2 seq=3} None
+add_clean Fuzz20 [行5{_version=2147483647 f0=0 f1=0.0999755859375 f2=9223372036854775807 f3=0.0 f4=1 f5=1 f6=b'\xff' id=13 note=1 seq=1}]
+add_clean Fuzz20 [行6{_version=1 f0=0 f1=-2.5 f2=2 f3=1.5 f4=0 f5=3 f6=b'\x00b' id=14 note=0 seq=1}, 行7{_version=1 f0=0 f1=0.0 f2=0 f3=0.1 f4=65535 f5=2 f6=b'\x00b' id=16 note=3 seq=2}, 行8{_version=1 f0=0 f1=0.0999755859375 f2=0 f3=0.1 f4=2 f5=3 f6=b'' id=18 note=0 seq=1}]
+add_range_observation Fuzz20 观察9{Fuzz20.f0 [0 .. 0#18]，查的是 Fuzz20.f0 [0 .. 0]，读到 [0#13, 0#14, 0#16, 0#18]，point=0，rows_only=True}
+add_range_observation Fuzz20 观察10{Fuzz20.f0 [0 .. 0#18]，查的是 Fuzz20.f0 [0 .. 0]，读到 [0#13, 0#14, 0#16, 0#18]，point=0}
+add_insert Fuzz20 行11{_version=0 f0=3 f1=nan f2=3 f3=0.1 f4=2 f5=2 f6=b'' id=7 note=2 seq=0}
+update Fuzz20 行11
+local_index Fuzz20 f1
+    放进来 1，走了 0，不算数 [7]
+    在 Fuzz20.f1[1, 0] [inf .. inf] 里：放进来 []，走了 0 行
+unique_conflict Fuzz20 行12{_version=0 f0=3 f1=nan f2=3 f3=1.5 f4=2 f5=2 f6=b'' id=7 note=2 seq=0} 行11
+add_range_observation Fuzz20 观察13{Fuzz20.f0 [0 .. 0]，读到 []，point=0，count=4}
+add_insert Fuzz20 行14{_version=0 f0=0 f1=0.0 f2=2 f3=nan f4=2 f5=1 f6=b'\x00b' id=9 note=2 seq=0}
+filter Fuzz20 seq=np.int64(1)
+    [行5, 行6, 行8]
+update Fuzz20 行15{_version=2147483647 f0=0 f1=1.5 f2=3 f3=-0.0 f4=2 f5=0 f6=b'' id=-9223372036854775808 note=1 seq=2}
+    ValueError: Row with id -9223372036854775808 not found in cache
+add_clean Fuzz20 [行16{_version=7 f0=2 f1=nan f2=2 f3=1.5 f4=2 f5=1 f6=b'' id=2 note=2 seq=1}, 行17{_version=2147483646 f0=0 f1=-2.5 f2=0 f3=-0.0 f4=3 f5=0 f6=b'\x00b' id=11 note=0 seq=1}]
+mark_absent_id Fuzz20 16
+add_range_observation Fuzz20 观察18{Fuzz20.f0 [0 .. 0#18]，查的是 Fuzz20.f0 [0 .. 0]，读到 [0#11, 0#13, 0#14, 0#16, 0#18]，point=0}
+add_clean Fuzz20 []
+update Fuzz20 行19{_version=2147483646 f0=3 f1=-2.5 f2=0 f3=-0.0 f4=3 f5=0 f6=b'\x00b' id=11 note=0 seq=1}
+get Fuzz20 5.0
+    (None, None)
+add_clean Fuzz20 []
+add_range_observation Fuzz20 观察20{Fuzz20.f6[3] [b''#7 .. b'']，查的是 Fuzz20.f6[3] [b'' .. b'']，读到 [b''#7]，point=(3, b'')}
+absent_observation Fuzz20 'f0' np.uint8(2)
+mark_deleted Fuzz20 13
+get Fuzz20 np.int64(11)
+    (行19, UPDATE)
+unique_conflict Fuzz20 行7 行7
+add_range_observation Fuzz20 观察21{Fuzz20.f0 [0 .. 0#11]，查的是 Fuzz20.f0 [0 .. 0]，读到 [0#11]，point=0，rows_only=True}
+filter Fuzz20 f2=np.int64(0) f6=np.bytes_(b'\x00b')
+    [行7, 行19]
+mark_deleted Fuzz20 20
+    ValueError: Row with id 20 not found in cache
+update Fuzz20 行22{_version=0 f0=3 f1=nan f2=1 f3=0.1 f4=2 f5=2 f6=b'' id=7 note=0 seq=0}
+local_index Fuzz20 f1
+    放进来 3，走了 2，不算数 [7, 9, 11, 13]
+    在 Fuzz20.f1[3, 0] [-2.5 .. 0.0] 里：放进来 []，走了 0 行
+update Fuzz20 行14
+local_index Fuzz20 seq
+    放进来 1，走了 2，不算数 [7, 9, 11, 13]
+local_index Fuzz20 f6
+    放进来 2，走了 1，不算数 [7, 9, 13]
+    在 Fuzz20.f6[9223372036854775807] [b'' .. b'a'] 里：放进来 []，走了 0 行
+update Fuzz20 行7
+local_index Fuzz20 f1
+    放进来 3，走了 2，不算数 [7, 9, 11, 13]
+update Fuzz20 行19
+add_insert Fuzz20 行23{_version=0 f0=2 f1=1.5 f2=3 f3=inf f4=0 f5=1 f6=b'\xff' id=12 note=3 seq=0}
+    AssertionError: TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz20'>, instance_name='pytest', cluster_id=2) has different transaction context
+mark_absent_id Fuzz20 13
+add_insert Fuzz20 行24{_version=0 f0=2 f1=nan f2=0 f3=nan f4=2 f5=3 f6=b'abcd' id=9223372036854775807 note=3 seq=0}
+mark_deleted Fuzz20 1180591620717411303424
+    ValueError: Row with id 1180591620717411303424 not found in cache
+add_clean Fuzz20 []
+update Fuzz20 行7
+add_clean Fuzz20 []
+mark_deleted Fuzz20 np.int64(13)
+update Fuzz20 行5
+    ValueError: Row with id 13 is marked as DELETE and cannot be updated
+add_insert Fuzz20 [行25{_version=0 f0=3 f1=-2.5 f2=3 f3=-0.0 f4=1 f5=3 f6=b'abcd' id=0 note=1 seq=0}, 行25]
+    AssertionError: 不能用np.recarry类型，请用np.recarry[0]转换为record
+update Fuzz20 行26{_version=1 f0=0 f1=0.0 f2=0 f3=0.0 f4=65535 f5=2 f6=b'\xff' id=16 note=3 seq=9}
+update Fuzz20 行27{_version=0 f0=3 f1=-0.0 f2=2 f3=inf f4=0 f5=1 f6=b'abcd' id=4 note=-2147483648 seq=0}
+    AssertionError: TableReference(comp_cls=<class 'fixtures.txn_script.Fuzz20'>, instance_name='pytest', cluster_id=2) has different transaction context
+db_row Fuzz20 np.int64(9223372036854775807)
+add_range_observation Fuzz20 观察28{Fuzz20.f3 [0.0 .. 0.0#13]，查的是 Fuzz20.f3 [0.0 .. 0.0]，读到 [0.0#11, 0.0#13]，point=-0.0}
+add_insert Fuzz20 行29{_version=0 f0=2 f1=0.0 f2=3 f3=nan f4=1 f5=3 f6=b'' id=4 note=2 seq=0}
+absent_observation Fuzz20 'f0' 3
+update Fuzz20 行14
+mark_deleted Fuzz20 14
+现在的样子
+    is_dirty True
+    first_reference Fuzz20
+    get_dirty_rows Fuzz20 ([{'_version': '0', 'f0': '3', 'f1': 'nan', 'f2': '1', 'f3': '0.1', 'f4': '2', 'f5': '2', 'f6': b'', 'id': '7', 'note': '0', 'seq': '0'}, {'_version': '0', 'f0': '0', 'f1': '0.0', 'f2': '2', 'f3': 'nan', 'f4': '2', 'f5': '1', 'f6': b'\x00b', 'id': '9', 'note': '2', 'seq': '0'}, {'_version': '0', 'f0': '2', 'f1': 'nan', 'f2': '0', 'f3': 'nan', 'f4': '2', 'f5': '3', 'f6': b'abcd', 'id': '9223372036854775807', 'note': '3', 'seq': '0'}, {'_version': '0', 'f0': '2', 'f1': '0.0', 'f2': '3', 'f3': 'nan', 'f4': '1', 'f5': '3', 'f6': b'', 'id': '4', 'note': '2', 'seq': '0'}], ([{'_version': '1', 'f0': '0', 'f1': '0.0', 'f2': '0', 'f3': '0.1', 'f4': '65535', 'f5': '2', 'f6': b'\x00b', 'id': '16', 'note': '3', 'seq': '2'}, {'_version': '2147483646', 'f0': '0', 'f1': '-2.5', 'f2': '0', 'f3': '-0.0', 'f4': '3', 'f5': '0', 'f6': b'\x00b', 'id': '11', 'note': '0', 'seq': '1'}], [{'f3': '0.0', 'f6': b'\xff', 'seq': '9'}, {'f0': '3'}]), [{'_version': '2147483647', 'f0': '0', 'f1': '0.0999755859375', 'f2': '9223372036854775807', 'f3': '0.0', 'f4': '1', 'f5': '1', 'f6': b'\xff', 'id': '13', 'note': '1', 'seq': '1'}, {'_version': '1', 'f0': '0', 'f1': '-2.5', 'f2': '2', 'f3': '1.5', 'f4': '0', 'f5': '3', 'f6': b'\x00b', 'id': '14', 'note': '0', 'seq': '1'}])
+    get_clean_rows Fuzz20 {18: '1', 2: '7'}
+    absent_ids_to_check Fuzz20 [13, 16]
+    get_absent_unique_fields Fuzz20 {16: ['id'], 4: ['id']}
+    range_observations Fuzz20 [观察9, 观察10, 观察13, 观察18, 观察20, 观察21, 观察28]
+    range_observations_to_check Fuzz20 [观察10, 观察13, 观察18, 观察20, 观察28]
+    ValueError: Fuzz20.seq 是 commit_seq 列：不能改它，有号的行也不能改分组列（id=16）
+
+======== 种子 1473 ========
+add_clean Fuzz41 行1{_version=7 f0=inf f1=3 f2=65535 f3='中' f4=nan id=8 note=1}
+mark_deleted Fuzz41 np.uint64(9223372036854775813)
+    ValueError: Row with id 9223372036854775813 not found in cache
+mark_deleted Fuzz41 -18446744073709551616
+    ValueError: Row with id -18446744073709551616 not found in cache
+mark_deleted Fuzz41 8
+mark_absent Fuzz41 'id' np.int64(13) 观察2{Fuzz41.id [1 .. 3]，读到 []，count=0}
+update Fuzz41 行1
+    ValueError: Row with id 8 is marked as DELETE and cannot be updated
+local_index Fuzz41 f1
+    放进来 0，走了 1，不算数 [8]
+现在的样子
+    is_dirty True
+    first_reference Fuzz41
+    get_dirty_rows Fuzz41 ([], ([], []), [{'_version': '7', 'f0': 'inf', 'f1': '3', 'f2': '65535', 'f3': '中', 'f4': 'nan', 'id': '8', 'note': '1'}])
+    提交，和 Fuzz41 1 同一个节点
+    VER Fuzz41 8=7
+    ZREM Fuzz41 8: f0['中'] inf, f1[65535, '中'] 3, id 8
+    DEL Fuzz41 8
+
+======== 一批里同一行读到三次 ========
+改成 3
+    放进来的 [2, 2, 3]
+    走了的 [2]
+    VER Hero 1=1 1=1
+    UNIQ Hero.slot[3] 1 UNIQUE 'Hero.slot(guild) id=1 update'
+    HSET Hero 1 _version=2 guild=3
+    ZREM Hero 1: guild 2, slot[2] 1
+    ZADD Hero 1: guild 3, slot[3] 1
+改成 4
+    放进来的 [2, 2, 3, 4]
+    走了的 [2]
+    VER Hero 1=1 1=1
+    UNIQ Hero.slot[4] 1 UNIQUE 'Hero.slot(guild) id=1 update'
+    HSET Hero 1 _version=2 guild=4
+    ZREM Hero 1: guild 2, slot[2] 1
+    ZADD Hero 1: guild 4, slot[4] 1
+改成 2
+    放进来的 [3, 4]
+    走了的 []
+    VER Hero 1=1

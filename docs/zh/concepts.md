@@ -29,6 +29,7 @@ class ChatMessage(hetu.BaseComponent):
 几个让新用户惊讶的不变规则：
 
 - **字符串是固定宽度的。** `dtype="U256"` 是一个 256 字符的 UTF-32 列；更长的值在赋值时就被悄悄截断了，这是使用类 NumPy C 结构存储的代价。查询值却不会截断，所以之后拿原值查不到这一行（`get` 返回 None、`range` 为空）；`upsert` 要新建行时锚定值放不下会直接报 `ValueError`。客户端传来的字符串（名字、单号之类）存进去或拿来查询之前，先用 `MyComp.str_max_len("name")` 检查长度，超长的拒绝掉。
+- **列的类型只能是数字、字符串、bytes。** 写成 `list`、`dict` 或别的 Python 类，定义组件时就报错。枚举要写明数字类型：`kind: ItemKind = hetu.property_field(ItemKind.SWORD, dtype=np.int8)`；读出来是整数，枚举继承 `IntEnum` 就能直接比较。
 - **bytes 列也是固定宽度的，结尾的 `\x00` 存不住。** `dtype="S16"` 是 16 字节的列，更长的值同样会被截断（存 UTF-8 文本时可能切在多字节字符中间，读出来解码失败，文本请用 str 列），不足 16 字节的用 `\x00` 补齐，所以值结尾的 `\x00` 会被当成补齐丢掉（中间的不受影响）：`b"ab\x00"` 读回是 `b"ab"`，和 `b"ab"` 是同一个值，查询、unique 都按这个算。str 列结尾的 `"\x00"` 也一样。可能以 `\x00` 结尾的二进制（小端打包的整数、msgpack、哈希、uuid 的 bytes）不要原样存：定长的读出来用 `.ljust(16, b"\x00")` 补回原长，变长的转成 hex 或 base64 再存，数值直接用整数列。
 - **没有空值。** 每一列都有默认值；您无法判断某个值是“已设置”还是“仍为默认值”。如果您需要可选数据，请将其拆分为单独的组件，并通过 `owner` 进行连接。
 - **字段名不能和 NumPy 行属性同名。** 单行数据是 `np.record`，多行是 `np.recarray`，读属性时 NumPy 自己的属性优先：字段若叫 `size`，`row.size` 读到的是 NumPy 的 `size`，而不是字段值。所以 `size`、`item`、`shape`、`data`、`round`、`sort` 这类名字（以及 Python / C# 关键字）在定义时就会报错，请换成 `bag_size`、`item_id` 这样更具体的名字。
@@ -118,7 +119,7 @@ async def pay(ctx, order_id):
 
 ### `RaceCondition` 和自动重试
 
-HeTu 使用乐观并发。每个会话维护一个它所读取或写入的行的 `IdentityMap`。提交时，引擎会针对 Redis 检查每个行的版本、每次 `range` 读过的区间（区间里新增了行也算变化），以及按 id 读空（`get(id=)`、`get_by_id`）的行仍然不存在。如果底层有任何变化，提交会因 `RaceCondition` 而中止，引擎会自动从顶层**重新运行 `系统`**，最多重试 `retry=` 次（默认 9999）。
+HeTu 使用乐观并发。每个会话缓存它读取或写入过的行。提交时，引擎会针对 Redis 检查每个行的版本、每次 `range` 读过的区间（区间里新增了行也算变化），以及按 id 读空（`get(id=)`、`get_by_id`）的行仍然不存在。如果底层有任何变化，提交会因 `RaceCondition` 而中止，引擎会自动从顶层**重新运行 `系统`**，最多重试 `retry=` 次（默认 9999）。
 
 两个含义：
 
@@ -296,7 +297,7 @@ class Room(hetu.BaseComponent):
 
 ## 事务
 
-每次 `系统` 调用都会打开一个 `会话`。一个会话持有一个 `IdentityMap`（接触到的行集），通过每个 `组件` 的 `SessionRepository` 路由读写，并在最后原子性地提交所有写入。如果两个会话在某一行上冲突，则第二个提交的会话会引发 `RaceCondition`，引擎会重试。
+每次 `系统` 调用都会打开一个 `会话`。一个会话持有一份缓存（接触到的行集），通过每个 `组件` 的 `SessionRepository` 路由读写，并在最后原子性地提交所有写入。如果两个会话在某一行上冲突，则第二个提交的会话会引发 `RaceCondition`，引擎会重试。
 
 不需要 `BEGIN` / `COMMIT`——`系统` 就是事务边界。如果您需要共享事务的多个步骤，请将它们放在一个 `系统` 中，或使用 [`depends`](#使用-depends-调用另一个系统)。如果您需要提前提交，请使用 [session_commit](advanced.md#早期-session_commit--session_discard)。
 

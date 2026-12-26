@@ -12,12 +12,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fixtures.commit_payload import FIRST_VERSIONS, pack_payload
 from fixtures.testdata import create_ref, def_item, def_rls_test
 
 from hetu.common.snowflake_id import SnowflakeID
 from hetu.data.backend import Backend
 from hetu.data.backend.base import MQClient
-from hetu.data.backend.redis_model import FIRST_VERSION_SPAN, msg_packer
 from hetu.data.backend.sqlite import SQLiteBackendClient
 from hetu.data.backend.sqlite.commit import run_commit
 from hetu.data.backend.sqlite.mq import (
@@ -309,8 +309,7 @@ async def test_rows_are_readable(tmp_path, new_component_env):
     assert set(names[1:]) == set(comp.dtype_map_)
     assert values["name"] == "河图"
     assert (values["owner"], values["model"]) == ("7", "0.5")
-    # 新插入的行版本号随机起步（见 FIRST_VERSION_SPAN）
-    assert 1 <= int(values["_version"]) <= FIRST_VERSION_SPAN
+    assert int(values["_version"]) in FIRST_VERSIONS  # 新插入的行版本号随机起步
 
 
 async def test_bytes_field_roundtrip(tmp_path, new_component_env):
@@ -493,9 +492,9 @@ def test_zset_lex_semantics(tmp_path):
 # ============ 提交与通知 ============
 
 
-def _commit(store, *, checks=(), pushes=(), deleted=None, table_pubs=(), chans=()):
-    payload = [list(checks), list(pushes), deleted or {}, list(table_pubs), list(chans)]
-    return run_commit(store, msg_packer.pack(payload))
+def _commit(store, *, checks=(), pushes=(), table_pubs=(), chans=()):
+    payload = [list(checks), list(pushes), list(table_pubs), list(chans)]
+    return run_commit(store, pack_payload(payload))
 
 
 def test_commit_notifies_like_keyspace(tmp_path):
@@ -511,14 +510,14 @@ def test_commit_notifies_like_keyspace(tmp_path):
         resp = _commit(
             store,
             pushes=[hset, ["ZADD", idx, "0", b"m1"]],
-            table_pubs=[[table_ch, msg_packer.pack(["1"])]],
+            table_pubs=[[table_ch, pack_payload(["1"])]],
             chans=[value_ch],
         )
         assert resp == b"committed"
         assert _notify_rows(store) == [
             ("__keyspace@0__:" + row, None),
             ("__keyspace@0__:" + idx, None),
-            (table_ch, msg_packer.pack(["1"])),
+            (table_ch, pack_payload(["1"])),
             (value_ch, None),
         ]
 
@@ -597,7 +596,7 @@ async def test_notify_cleanup_survives_failed_commit(tmp_path, monkeypatch):
     校验不过时本来就什么都没写，清理照做；出错时下一次提交接着清
     """
     client = SQLiteBackendClient(_dsn(tmp_path / "n.db"), False)
-    racing = msg_packer.pack([[["VER", "t:C:{CLU1}:id:1", "7"]], [], {}, [], []])
+    racing = pack_payload([[["VER", "t:C:{CLU1}:id:1", "7"]], [], [], []])
 
     def seed_old_notify() -> None:
         old = time.time() - client.NOTIFY_TTL_SECONDS - 60
@@ -713,8 +712,8 @@ async def test_hub_table_channel_payload(hub_client):
     hub = _quiet_hub(hub_client)
     mq = SQLiteMQClient(hub)
     await mq.subscribe("t:C:{CLU1}:table", "t:C:{CLU1}:index:v:tok")
-    _publish(hub_client, "t:C:{CLU1}:table", payload=msg_packer.pack(["1", "2"]))
-    _publish(hub_client, "t:C:{CLU1}:table", payload=msg_packer.pack(["3"]))
+    _publish(hub_client, "t:C:{CLU1}:table", payload=pack_payload(["1", "2"]))
+    _publish(hub_client, "t:C:{CLU1}:table", payload=pack_payload(["3"]))
     _publish(hub_client, "t:C:{CLU1}:index:v:tok")
     assert await hub.poll_once() == (3, 3)
     assert mq.pulled_payload["t:C:{CLU1}:table"] == {"1", "2", "3"}

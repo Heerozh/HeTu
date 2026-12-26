@@ -1,6 +1,11 @@
 [build-system]
-# babel：setup.py 打 wheel 时把 hetu/i18n 的 .po 编译成 .mo
-requires = ["setuptools>=80", "setuptools-scm[simple]>=8", "babel>=2.18.0"]
+# babel：setup.py 打 wheel 时把 hetu/i18n 的 .po 编译成 .mo；numpy：编译 C++ 内核要它的头文件
+requires = [
+    "setuptools>=80",
+    "setuptools-scm[simple]>=8",
+    "babel>=2.18.0",
+    "numpy>=2.3.2,<3",
+]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -98,7 +103,18 @@ exclude = ["tests*", "benchmark*", "docs*"]
 [tool.setuptools.package-data]
 # Docker 镜像构建时没有 .git，setuptools-scm 列不出受版本控制的文件，包里只有这里列出的数据文件
 # （tests/test_packaging.py 检查有没有漏）
-hetu = ["CONFIG_TEMPLATE.yml", "llms.txt", "skills/*/*", "data/backend/redis/*.lua"]
+hetu = ["CONFIG_TEMPLATE.yml", "llms.txt", "skills/*/*", "data/backend/redis/*.lua", "_native.pyi"]
+
+[tool.cibuildwheel]
+# 发版用的平台 wheel（.github/workflows/wheels.yml）。本机试编 Linux 的：uvx cibuildwheel --platform linux
+build = "cp314-*"
+archs = "auto64"
+# 装上 wheel 跑内核自己的测试：各平台走的代码不完全一样，比如 arm64 上 char 没有符号，macOS 的标准库没有浮点的
+# from_chars。用例要 import 别的包，得加进 test-requires。
+# DOCKER_HOST：没有 Docker 时要用 Redis 的用例会跳过；Windows 的 runner 上有个只能跑 Windows 镜像的，别连它
+test-requires = ["pytest", "pytest-asyncio", "docker"]
+test-environment = { DOCKER_HOST = "tcp://127.0.0.1:1" }
+test-command = 'pytest -o "python_files=test_native_*.py" {project}/tests'
 
 [tool.pytest.ini_options]
 # 限定 collect 路径，避免 9p mount 下 pytest 递归扫描整个仓库（hetu/、examples/、build/ 等）
@@ -127,6 +143,14 @@ line-length = 88
 # PYI041：int | float 比单写 float 直观，不依赖类型检查器的数字提升隐式规则
 # TRY401：日志消息里带 {type(e).__name__}:{e} 是有意的，首行摘要 / replay 日志要用
 ignore = ["PYI041", "TRY401"]
+
+[tool.uv]
+# C++ 内核的源码改了，uv run / uv sync 会自动重新编译
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.py" },
+    { file = "native/src/*" },
+]
 
 [tool.uv.workspace]
 members = ["benchmark", "ClientSDK/python"]

@@ -4,6 +4,7 @@ ZREM 掉（值被挪到了别的行，比如换槽位），就不算冲突。被
 就是本次要 ZREM 的那个。组内 unique（复合索引）的用例见 test_composite_index.py。
 """
 
+import msgpack
 import numpy as np
 import pytest
 from fixtures.backends import raw_index_members
@@ -166,15 +167,15 @@ async def test_nan_sign_update_no_self_collision(pair_ref, mod_auto_backend):
     # 编码没变就不写索引、不查 unique：只有版本校验和改行。光看提交成功守不住这一点（就算发了
     # UNIQ，查到的也是本次要 ZREM 的自己，会被豁免）
     master = backend.master
-    original = master.build_commit_payload_
+    original = master.commit_script_
     payloads: list[list] = []
 
-    def capture(idmap):
-        keys, payload, seq_rows = original(idmap)
-        payloads.append(payload)
-        return keys, payload, seq_rows
+    def capture(keys, args):
+        # 在提交脚本的入口看 payload：Python、C++ 两种组装都经过这里。索引 member 不是合法的 UTF-8
+        payloads.append(msgpack.unpackb(args[0], unicode_errors="surrogateescape"))
+        return original(keys, args)
 
-    master.build_commit_payload_ = capture  # type: ignore
+    master.commit_script_ = capture  # type: ignore
     try:
         async with backend.session("pytest", 1) as session:
             repo = session.using(comp)
@@ -182,7 +183,7 @@ async def test_nan_sign_update_no_self_collision(pair_ref, mod_auto_backend):
             mine.f = -np.nan
             await repo.update(mine)
     finally:
-        del master.build_commit_payload_
+        del master.commit_script_
     checks, pushes = payloads[-1][0], payloads[-1][1]
     assert [check[0] for check in checks] == ["VER"]
     assert [push[0] for push in pushes] == ["HSET"]
