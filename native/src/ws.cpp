@@ -9,6 +9,7 @@
 // 调 Python 代码（写 transport、过管道的各层）期间连接可能被 fail，所以调完要重新看一眼状态。parser_ 给出的内容只在下次用它
 // 之前有效，先变成 Python 对象再调别的。
 #include "pipeline.hpp"
+#include "rpc.hpp"
 #include "ws_frame.hpp"
 
 #include <algorithm>
@@ -97,7 +98,9 @@ public:
 
     void open(Options options);
     bool opened() const { return bool(loop_); }
-    void start(PyObject* codec);
+    void start(PyObject* codec, PyObject* calls);
+    // 直通 RPC 用的，不直通就是空
+    const std::shared_ptr<const RpcContext>& calls() const { return calls_; }
 
     // ---- aiohttp 调 ----
     void feed(std::string_view data);
@@ -167,6 +170,7 @@ private:
     Ref loop_, transport_, protocol_, drain_;
     Ref codec_object_;
     Codec* codec_ = nullptr;
+    std::shared_ptr<const RpcContext> calls_;
     ws::Parser parser_;
 
     bool closed_ = true;     // 不能再发了：本端 fail 了，或者对端关了、违反了协议、不回 ping、断线了
@@ -195,7 +199,8 @@ WsConn& conn_of(PyObject* o) { return *reinterpret_cast<WsObject*>(o)->impl; }
 
 // ============ 可等待的操作 ============
 
-// 收一条消息。raw：原样交出，否则过一遍管道
+// 收一条消息。raw：原样交出，否则过一遍管道；能直通的 RPC 当场做完、回复，接着收下一条，直到有一条要 Python 处理。直通的调用
+// 抛了异常就交出 None，这时日志已经记了
 class ReceiveOp final : public Op {
 public:
     ReceiveOp(PyObject* owner, bool raw, double timeout) : owner_(Ref::borrow(owner)), conn_(conn_of(owner)), raw_(raw), timeout_(timeout) {}
@@ -205,17 +210,24 @@ public:
         conn_.holds.push_back(Ref::borrow(awaitable()));
         conn_.receiver = this;
         if (timeout_ != kNever) deadline_ = now() + timeout_;
+        if (!raw_) calls_ = conn_.calls();
         return step();
     }
-    bool resume() override { return step(); }
+    bool resume() override { return phase_ == Phase::Receiving ? step() : proceed(); }
+    void awaited(Ref result) override {
+        if (phase_ == Phase::Calling) result_ = std::move(result);
+    }
     Ref result() override {
         leave();
         return std::move(message_);
     }
     void cancel() noexcept override { leave(); }
     int traverse(visitproc visit, void* arg) override {
-        if (int stop = visit_ref(message_, visit, arg)) return stop;
-        return visit_ref(owner_, visit, arg);
+        for (const Ref* r : {&owner_, &message_, &result_, &error_, &request_.func}) {
+            if (int stop = visit_ref(*r, visit, arg)) return stop;
+        }
+        // 和连接共用一份，每个引用只能报一次：连接还拿着的话由它去报
+        return calls_ && calls_ != conn_.calls() ? calls_->traverse(visit, arg) : 0;
     }
 
     // 有动静了（来了消息、断开了、不收了）。没在等就什么也不做：它自己接着往下走时会看到
@@ -265,19 +277,83 @@ private:
                     message_ = raw_ ? conn_.raw(m) : conn_.decode(m);
                     // 过管道的途中被 fail 了：不再交出去
                     conn_.check_receiving();
+                    if (calls_ && PyList_CheckExact(message_.get()) && calls_->accept(message_.get(), request_)) return call();
                     return true;
                 default:
                     break;
             }
         }
     }
+    // 直通一次调用。返回值同 step()
+    bool call() {
+        phase_ = Phase::Calling;
+        return attempt([&] { return calls_->invoke(message_.get(), request_); }) ? false : proceed();
+    }
+    // 等一个协程，它抛的异常（建它时抛的也算）留在 error_ 里。返回 false 就是没得等
+    template <class F>
+    bool attempt(F make) {
+        try {
+            await_on(make());
+            return true;
+        } catch (const PyError&) {
+            failed();
+            return false;
+        }
+    }
+    // 等的东西有结果了，接着往下做。返回值同 step()
+    bool proceed() {
+        if (phase_ == Phase::Calling) {
+            if (error_) report();
+            if (calls_->just_logged_in(request_)) {
+                phase_ = Phase::LoggingIn;
+                if (attempt([&] { return calls_->logged_in(); })) return false;
+            }
+        }
+        if (phase_ == Phase::LoggingIn && error_) report();
+        if (failed_call_) {
+            message_ = Ref::borrow(Py_None);
+            return true;
+        }
+        if (phase_ != Phase::Queueing) {
+            Ref reply = calls_->reply_to(result_.get(), request_, rsp_);
+            result_.reset();
+            if (!conn_.try_reply(reply.get())) {
+                phase_ = Phase::Queueing;
+                await_on(calls_->queue(reply.get()));
+                return false;
+            }
+        }
+        if (rsp_ && request_.sync_id) calls_->sync(request_.sync_id);
+        phase_ = Phase::Receiving;
+        request_ = {};
+        message_.reset();
+        return step();
+    }
+    void report() {
+        Ref error = std::move(error_);
+        failed_call_ = true;
+        calls_->report(message_.get(), request_, error.get());
+    }
     void failed() override {
-        // 等写缓冲疏通时断线了。已经收到的照样要交完
-        if (!PyErr_ExceptionMatches(PyExc_ConnectionError)) throw PyError{};
-        PyErr_Clear();
+        switch (phase_) {
+            case Phase::Receiving:
+                // 等写缓冲疏通时断线了。已经收到的照样要交完
+                if (!PyErr_ExceptionMatches(PyExc_ConnectionError)) throw PyError{};
+                PyErr_Clear();
+                return;
+            case Phase::Calling:
+            case Phase::LoggingIn:
+                // 只算这次调用失败。取消之类照样往外抛
+                if (!PyErr_ExceptionMatches(PyExc_Exception)) throw PyError{};
+                error_ = take_error();
+                return;
+            case Phase::Queueing:
+                throw PyError{};
+        }
     }
     void leave() noexcept {
         waiting_ = false;
+        const auto calls = std::move(calls_);
         if (conn_.receiver != this) return;
         conn_.receiver = nullptr;
         conn_.release(awaitable());
@@ -290,6 +366,19 @@ private:
     double deadline_ = kNever;
     bool waiting_ = false, expired_ = false;
     Ref message_;
+
+    // 直通的调用走到哪了
+    enum class Phase : std::uint8_t {
+        Receiving,  // 没在调用
+        Calling,    // 在等它做完
+        LoggingIn,  // 它登录了，在等 logged_in()
+        Queueing,   // 回复不能当场发，在等排队
+    };
+    std::shared_ptr<const RpcContext> calls_;
+    Phase phase_ = Phase::Receiving;
+    RpcRequest request_;  // 里面借的名字、sync_id 在 message_ 里
+    Ref result_, error_;
+    bool rsp_ = false, failed_call_ = false;
 };
 
 // 发一条编好的消息，写完发现堵了就等疏通。data 为空：什么也不发，只等疏通
@@ -369,9 +458,10 @@ void WsConn::open(Options options) {
     wake_at(last_data_ + ping_interval_, last_data_);
 }
 
-void WsConn::start(PyObject* codec) {
+void WsConn::start(PyObject* codec, PyObject* calls) {
     codec_ = &codec_from(codec);
     codec_object_ = Ref::borrow(codec);
+    calls_ = calls == Py_None ? nullptr : std::make_shared<const RpcContext>(calls);
 }
 
 void WsConn::wake_receiver() noexcept {
@@ -410,8 +500,10 @@ void WsConn::feed(std::string_view data) {
 void WsConn::lost() noexcept {
     timer_.stop();
     closed_ = true;
-    // 和 aiohttp 互相拿着，这里断开。放手时可能执行别的代码，等状态都改好了再放
+    // 和 aiohttp、push_queue 都是互相拿着，这里断开。放手时可能执行别的代码，等状态都改好了再放。正在收消息的那个自己还留着
+    // calls，把已经收到的做完
     Ref transport = std::move(transport_), protocol = std::move(protocol_), drain = std::move(drain_);
+    const auto calls = std::move(calls_);
     wake_receiver();
     wake_closers();
 }
@@ -686,6 +778,9 @@ int WsConn::traverse(visitproc visit, void* arg) const {
     for (const Ref& r : holds) {
         if (int stop = visit_ref(r, visit, arg)) return stop;
     }
+    if (calls_) {
+        if (int stop = calls_->traverse(visit, arg)) return stop;
+    }
     return timer_.traverse(visit, arg);
 }
 
@@ -693,6 +788,7 @@ void WsConn::clear() noexcept {
     closed_ = ended_ = true;
     timer_.stop();
     Ref transport = std::move(transport_), protocol = std::move(protocol_), drain = std::move(drain_);
+    const auto calls = std::move(calls_);
     std::vector<Ref> held = std::exchange(holds, {});
 }
 
@@ -802,9 +898,11 @@ PyObject* ws_recv(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObj
     });
 }
 
-PyObject* ws_start(PyObject* self, PyObject* codec) noexcept {
-    return guarded([&] {
-        conn_of(self).start(codec);
+// start(codec, calls=None)：calls 见 RpcContext，None 是不直通
+PyObject* ws_start(PyObject* self, PyObject* const* args, Py_ssize_t nargs) noexcept {
+    return guarded([&]() -> Ref {
+        if (nargs < 1 || nargs > 2) raise(PyExc_TypeError, "start() takes 1 or 2 arguments: codec, calls");
+        conn_of(self).start(args[0], nargs > 1 ? args[1] : Py_None);
         return Ref::borrow(Py_None);
     });
 }
@@ -874,7 +972,7 @@ PyMethodDef ws_methods[] = {
     {"feed_data", ws_feed_data, METH_O, nullptr},
     {"feed_eof", ws_feed_eof, METH_NOARGS, nullptr},
     {"recv", as_function(ws_recv), METH_FASTCALL | METH_KEYWORDS, nullptr},
-    {"start", ws_start, METH_O, nullptr},
+    {"start", as_function(ws_start), METH_FASTCALL, nullptr},
     {"next_message", ws_next_message, METH_NOARGS, nullptr},
     {"send", ws_send, METH_O, nullptr},
     {"drain", ws_drain, METH_NOARGS, nullptr},
@@ -912,6 +1010,7 @@ PyType_Spec ws_spec = {
 }  // namespace
 
 void init_ws(PyObject* module) {
+    init_rpc();
     auto intern = [](const char* text) { return Ref::checked(PyUnicode_InternFromString(text)).release(); };
     s_write = intern("write");
     s_close = intern("close");

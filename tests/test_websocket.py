@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from typing import Any, Callable, cast
 
 import pytest
+import redis
 from fixtures.server_harness import ServerHarness, routine_timeout_for
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
@@ -36,8 +37,12 @@ def ws_redis_url(ses_redis_service) -> str:
     return ses_redis_service[0]
 
 
-@pytest.fixture
+@pytest.fixture(params=["ERROR", "DEBUG"], ids=["直通", "走Python"])
 def test_server(request, ws_redis_url):
+    """RPC 由 C++ 内核直接做完、都由 Python 处理（开着回放日志就是这样），各跑一遍"""
+    # 用户 id 都是写死的，上一遍留下的数据会串过来
+    with redis.Redis.from_url(ws_redis_url) as client:
+        client.flushall()
     SystemClusters()._clear()
     EndpointDefines()._clear()
     # webext 注册表按 模块名.函数名 记路由：别的测试 `import app` 过之后再以 HeTuApp 之名 exec
@@ -46,8 +51,13 @@ def test_server(request, ws_redis_url):
     webext.clear()
 
     app_file = os.path.join(os.path.dirname(__file__), "app.py")
-    logging_cfg = DEFAULT_LOGGING_CONFIG
-    logging_cfg["loggers"]["HeTu.replay"]["level"] = logging.DEBUG
+    # 只换掉改的这一层，别动到共用的默认配置
+    loggers = DEFAULT_LOGGING_CONFIG["loggers"]
+    replay = {**loggers["HeTu.replay"], "level": request.param}
+    logging_cfg = {
+        **DEFAULT_LOGGING_CONFIG,
+        "loggers": {**loggers, "HeTu.replay": replay},
+    }
     harness = ServerHarness(
         {
             "APP_FILE": app_file,

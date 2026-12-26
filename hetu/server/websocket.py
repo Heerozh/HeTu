@@ -29,7 +29,13 @@ from .config import max_range_limit, rate_limits
 from .conn import ConnectionClosed, Draining
 from .pipeline import ServerMessagePipeline
 from .poke import PokeRunner, call_poke_system, on_poke_defined
-from .receiver import PUSH_CLOSE, PUSH_DRAINED, client_handler, close_connection
+from .receiver import (
+    PUSH_CLOSE,
+    PUSH_DRAINED,
+    client_handler,
+    close_connection,
+    direct_calls,
+)
 
 if TYPE_CHECKING:
     from .admission import AnonymousSlot
@@ -225,7 +231,6 @@ async def _serve_connection(
 
     # 之后的消息都由内核编解码
     codec = msg_pipe.codec(pipe_ctx)
-    conn.start(codec)
 
     # 初始化Context，一个连接一个Context
     context = SystemContext(
@@ -413,6 +418,18 @@ async def _serve_connection(
         # 接收频率上限（CLIENT_SEND_LIMITS，超了断开）与推送额度（SERVER_SEND_LIMITS，不够了推送就等着）
         flood_checker = connection.ConnectionFloodChecker()
         push_budget = connection.PushBudget(context)
+
+        # 常见的 RPC 由内核直接做完，其余的消息交给 client_handler
+        conn.start(
+            codec,
+            direct_calls(
+                endpoint_executor,
+                broker,
+                push_queue,
+                flood_checker,
+                int(runtime.config.get("DEBUG", 0)),
+            ),
+        )
 
         def pack(reply) -> bytes:
             log_sent(reply)

@@ -56,9 +56,11 @@ class WsConnection(Protocol):
 
     - `recv`：收一整条消息（分片已经重组），原样交出：文本帧是 str、二进制帧是 bytes；给了 timeout 时超时返回
       None。握手用它。
-    - `start`：握完手调一次，之后的消息由 codec 编解码。
+    - `start`：握完手调一次，之后的消息由 codec 编解码。calls 是直通 RPC 要用到的东西（见 receiver.py 的
+      `direct_calls`），None 就不直通。
     - `next_message`：收下一条消息，已经解开的，是个非空的 list。文本帧、空帧不解，原样交出（str、b""），由调用方
-      拒绝。解不开、不是 list、是空的，抛 `ValueError`。
+      拒绝。解不开、不是 list、是空的，抛 `ValueError`。能直通的 RPC 当场做完、回复，不交出来；其中有一次抛了异常就
+      返回 None（日志已经记了），由调用方断开。
     - 收的两个方法同一时刻只能有一个在等。要求停止接收（关服排空）之后抛 `Draining`，正在等的也醒来抛它；没读的
       消息不再交出去。本端 fail 之后马上抛 `ConnectionClosed`；对端断开的，先把已经收到的交完再抛。
     - `send`：发一条编好的消息，str 发文本帧、bytes 发二进制帧，写缓冲堵着就等它疏通。连接已断开或已 fail 时抛
@@ -96,7 +98,9 @@ class WsConnection(Protocol):
 
     def recv(self, timeout: float | None = None) -> Awaitable[str | bytes | None]: ...
 
-    def start(self, codec: core.Codec, /) -> None: ...
+    def start(
+        self, codec: core.Codec, calls: tuple[Any, ...] | None = None, /
+    ) -> None: ...
 
     def next_message(self) -> Awaitable[Any]: ...
 

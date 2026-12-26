@@ -198,28 +198,43 @@ class EndpointExecutor:
             rtn = await ep.func(context, *args)
             # logger.debug(f"✅ [📞Endpoint] 调用Endpoint成功: {ep_name}")
             return True, rtn
-        except Exception as e:
-            err_msg = _(
-                "❌ [📞Endpoint] [调用异常] {context} | {ep_name}{args}，"
-                "异常：{exc_type}:{exc}"
-            ).format(
-                context=context,
-                ep_name=ep_name,
-                args=brief(args),
-                exc_type=type(e).__name__,
-                exc=e,
-            )
-            replay.info(err_msg)
-            logger.exception(err_msg)
+        except Exception as e:  # noqa: BLE001 用户的代码，抛什么都只算这次调用失败
+            self.call_failed_(ep_name, args, e)
             return False, f"{type(e).__name__}: {e}"
-        finally:
-            pass
+
+    def call_failed_(self, ep_name: str, args: tuple, e: Exception) -> None:
+        """一次调用抛了异常：记日志。C++ 内核直通的调用也用它"""
+        err_msg = _(
+            "❌ [📞Endpoint] [调用异常] {context} | {ep_name}{args}，"
+            "异常：{exc_type}:{exc}"
+        ).format(
+            context=self.context,
+            ep_name=ep_name,
+            args=brief(args),
+            exc_type=type(e).__name__,
+            exc=e,
+        )
+        replay.info(err_msg)
+        logger.error(err_msg, exc_info=e)
+
+    async def logged_in_(self) -> None:
+        """
+        某次调用里登录成功了（`elevate` 是一次性的，caller 只会从 0 变成 user_id），在那次调用返回之前调。C++ 内核
+        直通的调用也用它
+        """
+        # 登录时插入的行 last_active 就是当时，登录后的第一次调用不用再写心跳
+        self.alive_checker.last_active_cache = now()
+        if self.on_elevated is not None:
+            await self.on_elevated(self.context.caller)
 
     async def execute(
         self, endpoint: str, *args
     ) -> tuple[bool, ResponseToClient | RejectResponse | str | None]:
         """
-        调用Endpoint，返回True表示调用成功，
+        调用Endpoint。常见的调用由 C++ 内核直接做完（native/src/rpc.cpp），不经过这里；改了这里的规则，
+        `EndpointDefines.direct_calls`、`ConnectionAliveChecker.quiet_until` 要跟着看一遍。
+
+        返回True表示调用成功，
         返回False表示内部失败或非法调用，此时需要立即调用terminate断开连接：
         执行抛异常时第二个返回值是异常原因字符串（仅server debug模式下回传客户端），
         没通过调用检查（非法调用、被顶号）时是None。服务器据此选断开用的close码。
@@ -255,10 +270,6 @@ class EndpointExecutor:
         # 开始调用
         caller_before = self.context.caller
         result = await self.execute_(ep, *args)
-        # 本次调用里登录成功了（elevate 是一次性的，caller 只会从 0 变成 user_id）
         if self.context.caller and not caller_before:
-            # 登录时插入的行 last_active 就是当时，登录后的第一次调用不用再写心跳
-            self.alive_checker.last_active_cache = now()
-            if self.on_elevated is not None:
-                await self.on_elevated(self.context.caller)
+            await self.logged_in_()
         return result

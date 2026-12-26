@@ -139,6 +139,22 @@ class TokenBuckets:
                 over = i
         return over
 
+    def try_take(self, limits: Any, count: float, now: float) -> bool:
+        """
+        同 `take`，但有桶会透支时一个都不扣，返回假。
+
+        Like `take`, but takes nothing and returns False if any bucket would overdraw.
+        """
+        self._refill(now)
+        self._use(limits)
+        tokens = self._tokens
+        for left in tokens:
+            if left - count < -_EPSILON:
+                return False
+        for i in range(len(tokens)):
+            tokens[i] -= count
+        return True
+
     def wait(self, limits: Any, count: float, now: float) -> float:
         """
         从 now 起还要等多少秒，每个桶才都攒够 count 个（已经够了返回 0，某档的容量比 count 还小时永远等不到，

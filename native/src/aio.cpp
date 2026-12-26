@@ -355,6 +355,10 @@ void Op::wake() noexcept {
 }
 
 void Op::await_on(Ref o) {
+    if (PyCoro_CheckExact(o.get())) {  // 和 await 一样，直接推进协程本身
+        self_->inner = o.release();
+        return;
+    }
     const PyAsyncMethods* methods = Py_TYPE(o.get())->tp_as_async;
     if (!methods || !methods->am_await) raise(PyExc_TypeError, "'%s' object can't be awaited", Py_TYPE(o.get())->tp_name);
     self_->inner = Ref::checked(methods->am_await(o.get())).release();
