@@ -641,7 +641,7 @@ class MemoryReal(Real):
 ARGUMENT_ERRORS = (ValueError, TypeError, OverflowError, AssertionError)
 
 
-def _agree(want: Any, got: Any) -> bool:
+def agree(want: Any, got: Any) -> bool:
     """want 是模型说的，got 是真的"""
     match want, got:
         case BadCall(), Exception():
@@ -656,7 +656,7 @@ def _agree(want: Any, got: Any) -> bool:
         case Exception(), _:
             return type(want) is type(got)
         case list(), list():
-            return len(want) == len(got) and all(map(_agree, want, got))
+            return len(want) == len(got) and all(map(agree, want, got))
         case (set() as columns, bool() as is_race), tuple():
             return got[1] == is_race and got[0] in (columns or {None})
         case _:
@@ -821,7 +821,7 @@ class Fuzz:
         want, got = [await side.run(op) for side in self.sides]
         if self.log:
             self.record(op, want, got)
-        if not _agree(want, got):
+        if not agree(want, got):
             self.fail("结果对不上", want, got)
         if self.model.last_id != self.real.last_id:
             self.fail("新建的行的 id 对不上", self.model.last_id, self.real.last_id)

@@ -4,31 +4,37 @@
 
 - 随机的事务：对模型。种子固定，哪个种子失败了，用 `HETU_FUZZ_SEEDS=种子:种子+1` 重放；给大的范围就是长时间的模糊测试。
   Redis 上 C++ 自己收发，内存后端上是 C++ 等客户端的 Python 方法，两条路都走；内存后端上另有随便凑的组件；
+- 几个协程、别的事务同时在写，读到的是哪一刻的库没有约定，不能逐步对：提交成功的，要能排出一个先后，在模型上照做一遍，结果都一样；
 - 少见的写法、不合法的参数、各种来历的行，随机碰不全，另外挨个试一遍。和走哪条路没关系的，在内存后端上跑，快得多，没有 Docker 也
   能跑。
 
 改事务的语义：先改模型，再改内核，然后重新录，见 fixtures/recorded.py。
 """
 
+import asyncio
+import copy
 import itertools
 import math
 import os
 import random
-from collections.abc import AsyncIterator, Callable
+import re
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 import numpy as np
 import pytest
 import redis.asyncio
 from fixtures.recorded import Recording, recorded
-from fixtures.redis_tap import RedisTap
+from fixtures.redis_tap import Command, RedisTap
 from fixtures.txn_fuzz import (
     INSTANCE,
     SHAPES,
     Fuzz,
     MemoryReal,
+    Model,
     Real,
     RedisReal,
+    agree,
     describe,
     error_text,
 )
@@ -50,7 +56,7 @@ from fixtures.txn_script import (
 )
 
 from hetu.common.snowflake_id import SnowflakeID
-from hetu.data.backend import Backend, Session
+from hetu.data.backend import Backend, RaceCondition, Session, UniqueViolation
 
 SnowflakeID().init(1, 0)
 
@@ -138,6 +144,105 @@ async def test_recorded_transactions_in_memory(seed, start_fuzz):
     """不经过内核连接池的后端，要的东西和 Redis 上发出去的命令一样"""
     with recorded("native_repo_transactions", f"种子 {seed}") as log:
         await start_fuzz(seed, MemoryReal(COMPONENTS), log).run(10)
+
+
+# ================================ 几个协程交错 ================================
+
+
+def _orders(first: int, second: int) -> Iterator[list[int]]:
+    """两个协程各做几步，各自的先后不变，一共有哪些穿插的次序：每一步轮到 0 还是 1"""
+    for places in itertools.combinations(range(first + second), first):
+        yield [int(i not in places) for i in range(first + second)]
+
+
+async def _replays(model: Model, lines: list[list[Op]], seen: list[list[Any]]) -> bool:
+    """有没有一个先后次序，照着在 model 现在的库上一步步做，看到的都和 seen 一样"""
+    for order in _orders(*map(len, lines)):
+        replay = Model()
+        replay.db.tables.update(copy.deepcopy(model.db.tables))
+        replay.db.numbers.update(model.db.numbers)
+        await replay.session.__aenter__()
+        steps = iter(zip(lines[0], seen[0])), iter(zip(lines[1], seen[1]))
+        for turn in order:
+            op, got = next(steps[turn])
+            if agree(await replay.run(op), got):
+                continue
+            # get 只保证返回的那一行没变，不保证它排在同值的行最前面
+            if op[2] != "get" or not (row_id := re.search(r"'id': (-?\d+)", str(got))):
+                break
+            again = "call", op[1], "get_by_id", (int(row_id[1]),), {}
+            if await replay.run(again) != got:
+                break
+        else:
+            return True
+    return False
+
+
+@pytest.mark.parametrize("seed", _seeds(40))
+async def test_siblings_have_an_order(seed, start_fuzz):
+    """
+    两个协程用同一个事务交错着读写（asyncio.gather），别的事务也随时在写。只要提交成功，就一定有某个先后次序，照着在提交那一刻的库上一步
+    步做，每一步看到的都一样
+    """
+    rng = random.Random(seed)
+    comp = rng.choice(list(COMPONENTS))
+    real = MemoryReal([comp])
+    fuzz = start_fuzz(seed, real, comps={comp: 1})
+    script = fuzz.script
+    outsider = asyncio.Lock()
+    committed = 0
+
+    async def nap(_command: Command) -> None:
+        for _ in range(rng.randrange(4)):
+            await asyncio.sleep(0)
+        if rng.random() < 0.1:
+            async with outsider:  # 两边的库按同样的先后写
+                await fuzz.both(script.others(comp))
+
+    def step() -> Op:
+        name, _comp, *args = script.sibling(comp, script.row_id(comp))
+        if name == "insert" and args[0] is None:  # 自动发的 id 看谁先谁后，重放时对不上
+            args[0] = script.free_id(comp)
+        if name == "call":  # 关掉校验的不保证
+            args = [args[0], args[1][:5], args[2] | {"phantom_check": True}]
+            if args[0] not in ("range", "count"):
+                del args[2]["phantom_check"]
+        return name, comp, *args
+
+    async def work(ops: list[Op], seen: list[Any]) -> None:
+        for op in ops:
+            for _ in range(rng.randrange(3)):
+                await asyncio.sleep(0)
+            seen.append(await real.run(op))
+
+    for _ in range(25):
+        await fuzz.reset()
+        script.begin()
+        await fuzz.begin()
+        with script.plain_values():
+            lines = [[step() for _ in range(rng.randint(1, 3))] for _ in range(2)]
+        for command, point in itertools.product(
+            ("HGETALL", "ZRANGE", "ZLEXCOUNT"), ("before", "after")
+        ):
+            getattr(real.tap, point)(command, nap, times=None)
+        seen: list[list[Any]] = [[], []]
+        await asyncio.gather(*map(work, lines, seen))
+        real.tap.clear_traps()
+        await fuzz.same_database()
+        try:
+            written = real.session.idmap.is_dirty
+            await real.session.commit()
+        except RaceCondition, UniqueViolation:
+            written = False
+        fuzz.discard()
+        if written:
+            committed += 1
+            assert await _replays(fuzz.model, lines, seen), "\n".join(
+                f"{who} {describe(op, [])}\n      {got}"
+                for who, ops, results in zip("甲乙", lines, seen)
+                for op, got in zip(ops, results)
+            )
+    assert committed
 
 
 # ================================ 查询的各种写法 ================================

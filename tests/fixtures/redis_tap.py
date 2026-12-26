@@ -254,6 +254,10 @@ class RedisTap(CommandLog):
         if trap in self._traps:
             self._traps.remove(trap)
 
+    def clear_traps(self) -> None:
+        """撤掉全部钩子"""
+        self._traps.clear()
+
     def hold_command(self, name: str, **options) -> Hold:
         """扣下一条命令，不发给 Redis。options 同 `before`"""
         hold = Hold()
