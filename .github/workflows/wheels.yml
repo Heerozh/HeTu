@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   # 编哪些、怎么测，都在 pyproject.toml 的 [tool.cibuildwheel]。
-  # 没有 Intel Mac 的：只用来开发，从 sdist 装就行
+  # 没有 Intel Mac 的：只用来开发，从 sdist 编译着装就行
   wheel:
     name: Wheel (${{ matrix.os }})
     timeout-minutes: 20
@@ -48,10 +48,10 @@ jobs:
           fetch-depth: 0  # 版本号按 git tag 算
       - name: Build the sdist
         run: pipx run build --sdist
-      # python:3.14-slim 里没有编译器：没有对应 wheel 的平台就是这样装的，要能退回纯 Python
-      - name: Install it without a compiler
+      # 没有对应 wheel 的平台就是这样装的。这个镜像里有编译器
+      - name: Install it from source
         run: >-
-          docker run --rm -v "$PWD/dist:/dist:ro" python:3.14-slim
+          docker run --rm -v "$PWD/dist:/dist:ro" python:3.14
           sh -c 'pip install /dist/*.tar.gz && hetu --help'
       - name: Upload the sdist
         uses: actions/upload-artifact@v7

@@ -21,7 +21,7 @@ in_container() {
     # - undefined：没对齐的读写。行里的字段是紧挨着的，忘了用 memcpy 在 x86 上平时没事，编译器用上对齐的
     #   向量指令才崩
     # - 标准库的断言：vector、string_view 的下标超过了长度、但还在它底下那块内存里
-    HETU_NATIVE_BUILD=1 HETU_NATIVE_SANITIZE=address,undefined \
+    HETU_NATIVE_SANITIZE=address,undefined \
         CPPFLAGS="-D_GLIBCXX_ASSERTIONS ${CPPFLAGS-}" python setup.py -q build_ext --inplace
 
     python scripts/docker_test_ports.py &
@@ -43,7 +43,6 @@ in_container() {
         ASAN_OPTIONS=log_path=/tmp/asan:handle_abort=1:detect_leaks=0:suppressions=/tmp/asan.supp
         UBSAN_OPTIONS=halt_on_error=1:abort_on_error=1
         PYTHONMALLOC=malloc
-        HETU_NATIVE=1
     )
     local status=0
     env "${checks[@]}" python -c 'from hetu.native import core; print("已加载", core.__file__)' \

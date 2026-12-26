@@ -4,8 +4,7 @@
 - Docker 镜像（Dockerfile 里 pip wheel .）构建时没有 .git，setuptools-scm 列不出受版本控制的文件，包里只有
   pyproject.toml 的 package-data 显式列出的数据文件。漏列的文件镜像里没有：commit_v2.lua 漏过，官方镜像跑
   Redis 后端时开服就报 FileNotFoundError。
-- C++ 内核是可选的，出错时很容易悄悄退回纯 Python：发出去的 wheel 里没有内核，或者 sdist 里少了源码，谁也不会
-  发现。所以真的打一遍包来查。
+- C++ 内核必须在包里：wheel 里没有它、sdist 里少了源码，装上就用不了。所以真的打一遍包来查。
 """
 
 import os
@@ -62,10 +61,9 @@ def test_every_data_file_is_declared_as_package_data():
     assert missing == [], f"这些文件要加进 pyproject.toml 的 package-data：{missing}"
 
 
-def start_uv_build(*args: str | Path, mode: str, log: Path) -> subprocess.Popen:
+def start_uv_build(*args: str | Path, log: Path) -> subprocess.Popen:
     """
-    后台跑 uv build，mode 是 HETU_NATIVE_BUILD。优先级调低：编译会占满所有核，同时在别的 xdist worker 里跑的
-    用例有些对时序敏感
+    后台跑 uv build。优先级调低：编译会占满所有核，同时在别的 xdist worker 里跑的用例有些对时序敏感
     """
     cmd = ["uv", "build", *args]
     flags = 0
@@ -76,7 +74,6 @@ def start_uv_build(*args: str | Path, mode: str, log: Path) -> subprocess.Popen:
     with log.open("wb") as out:
         return subprocess.Popen(
             cmd,
-            env={**os.environ, "HETU_NATIVE_BUILD": mode},
             stdout=out,
             stderr=subprocess.STDOUT,
             creationflags=flags,
@@ -88,14 +85,15 @@ class Build:
     """一次 uv build --wheel 的结果"""
 
     ok: bool
-    log: Path
+    log: str
     unpacked: Path
 
-    def native_files(self) -> list[str]:
-        assert self.ok, self.log.read_text(encoding="utf-8", errors="replace")
-        return [p.name for p in (self.unpacked / "hetu").glob("_native.*")]
+    def native_files(self) -> list[Path]:
+        assert self.ok, self.log
+        found = (self.unpacked / "hetu").glob("_native.*")
+        return [path for path in found if path.suffix != ".pyi"]
 
-    def run(self, code: str, **env: str) -> str:
+    def run(self, code: str) -> str:
         """
         在另一个进程里用这个 wheel 里的 hetu 跑一段代码，依赖用当前环境的。-S 不处理 .pth：hetu 在当前
         环境里多半是 editable 安装，它的导入钩子会把 wheel 里没有的 hetu._native 指回源码树里那份
@@ -104,9 +102,9 @@ class Build:
         return subprocess.run(
             [sys.executable, "-S", "-c", code],
             cwd=self.unpacked,
-            env={**os.environ, "PYTHONPATH": path, **env},
+            env={**os.environ, "PYTHONPATH": path, "PYTHONUTF8": "1"},
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=True,
         ).stdout.strip()
 
@@ -130,7 +128,7 @@ def sdist(tmp_path_factory) -> Path:
             else:
                 shutil.copy(ROOT / name, src / name)
     log = tmp / "log"
-    build = start_uv_build("--sdist", "--out-dir", tmp / "out", src, mode="", log=log)
+    build = start_uv_build("--sdist", "--out-dir", tmp / "out", src, log=log)
     assert build.wait() == 0, log.read_text(encoding="utf-8", errors="replace")
     (path,) = (tmp / "out").glob("*.tar.gz")
     return path
@@ -138,27 +136,18 @@ def sdist(tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="module")
 def wheels(sdist: Path, tmp_path_factory) -> dict[str, Build]:
-    """从 sdist 打出的几种 wheel。每种几秒到十几秒，一起打"""
+    """从 sdist 打 wheel：原样的，和改坏了源码、编不过的。一起打"""
     tmp = tmp_path_factory.mktemp("wheels")
-    variants = {
-        # {名字: (HETU_NATIVE_BUILD, 源码编不编得过)}
-        "native": ("1", True),
-        "pure": ("0", True),
-        "fallback": ("", False),
-        "strict": ("1", False),
-    }
     running = {}
-    for name, (mode, compiles) in variants.items():
+    for name in ("good", "broken"):
         with tarfile.open(sdist) as tar:
             tar.extractall(tmp / name, filter="data")
         (src,) = (tmp / name).iterdir()
-        if not compiles:
+        if name == "broken":
             for path in (src / "native").rglob("*.cpp"):
                 path.write_text("#error broken on purpose\n")
         out, log = tmp / name / "out", tmp / f"{name}.log"
-        running[name] = start_uv_build(
-            "--wheel", "--out-dir", out, src, mode=mode, log=log
-        )
+        running[name] = start_uv_build("--wheel", "--out-dir", out, src, log=log)
     builds = {}
     for name, process in running.items():
         ok, unpacked = process.wait() == 0, tmp / name / "unpacked"
@@ -166,12 +155,13 @@ def wheels(sdist: Path, tmp_path_factory) -> dict[str, Build]:
             (wheel,) = (tmp / name / "out").glob("*.whl")
             with zipfile.ZipFile(wheel) as archive:
                 archive.extractall(unpacked)
-        builds[name] = Build(ok, tmp / f"{name}.log", unpacked)
+        log = (tmp / f"{name}.log").read_text(encoding="utf-8", errors="replace")
+        builds[name] = Build(ok, log, unpacked)
     return builds
 
 
 def test_sdist_has_all_native_sources(sdist: Path):
-    """没有对应 wheel 的平台从 sdist 装：头文件也要在里面，否则一律编不过、悄悄退回纯 Python"""
+    """没有对应 wheel 的平台从 sdist 装：头文件也要在里面，否则一律编不过"""
     with tarfile.open(sdist) as tar:
         names = {PurePosixPath(*PurePosixPath(n).parts[1:]) for n in tar.getnames()}
     sources = {
@@ -184,29 +174,34 @@ def test_sdist_has_all_native_sources(sdist: Path):
 
 
 def test_wheel_has_native_core(wheels: dict[str, Build]):
-    from hetu.native import core
-
-    wheel = wheels["native"]
-    if not wheel.ok and core is None:
-        pytest.skip("这台机器编译不了 C++ 内核")
+    wheel = wheels["good"]
     assert len(wheel.native_files()) == 1
-    loaded = wheel.run(
-        "from hetu.native import core; print(core.__file__)", HETU_NATIVE="1"
-    )
+    loaded = wheel.run("from hetu.native import core; print(core.__file__)")
     assert Path(loaded).is_relative_to(wheel.unpacked)
 
 
-@pytest.mark.parametrize("name", ["pure", "fallback"])
-def test_wheel_without_native_core_works(wheels: dict[str, Build], name: str):
-    """不编译内核（HETU_NATIVE_BUILD=0）、编译失败时照样能装能用"""
-    wheel = wheels[name]
-    assert wheel.native_files() == []
-    code = "import hetu.native, hetu.__main__; print(hetu.native.core, hetu.__file__)"
-    core, path = wheel.run(code, HETU_NATIVE="").split(" ", 1)
-    assert core == "None"
-    assert Path(path).is_relative_to(wheel.unpacked)
+def test_build_fails_without_native_core(wheels: dict[str, Build]):
+    """编不过就是打包、安装失败，不能做出一个没有内核的包；报错里说清楚要装什么"""
+    assert not wheels["broken"].ok
+    assert "broken on purpose" in wheels["broken"].log
+    assert "C++20" in wheels["broken"].log
 
 
-def test_native_build_is_mandatory_when_asked(wheels: dict[str, Build]):
-    """HETU_NATIVE_BUILD=1（发版、镜像、CI）：编译失败就是打包失败"""
-    assert not wheels["strict"].ok
+def test_missing_or_stale_core_is_explained(wheels: dict[str, Build]):
+    """内核没了、和源码对不上（拉了新代码没重新编译）：一导入就报错，并告诉人怎么办"""
+    wheel = wheels["good"]
+    code = """
+import {patch}
+try:
+    import hetu
+except ImportError as e:
+    print(e)
+"""
+    missing = "sys; sys.modules['hetu._native'] = None"
+    stale = (
+        "types, sys; old = types.ModuleType('hetu._native'); old.API_VERSION = 0; "
+        "sys.modules['hetu._native'] = old"
+    )
+    for patch in (missing, stale):
+        said = wheel.run(code.format(patch=patch))
+        assert "C++" in said and "uv sync --reinstall-package hetudb" in said, said

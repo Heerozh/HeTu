@@ -1,9 +1,8 @@
 """
 只为构建钩子存在，包的元数据都在 pyproject.toml。
 
-C++ 内核（native/src，编译成 hetu._native）是可选的：没有编译器、编译失败时照常装，运行时退回纯 Python
-实现（见 hetu/native.py）。环境变量 HETU_NATIVE_BUILD：0 不编译；1 编译失败就算安装失败（发版、CI 用）；
-HETU_NATIVE_SANITIZE=address 编带 ASan 的（只支持 GCC / Clang）。
+C++ 内核（native/src，编译成 hetu._native）是必需的，编译失败就是安装失败。常见平台有编译好的 wheel，别的从源码
+装要有支持 C++20 的编译器。环境变量 HETU_NATIVE_SANITIZE=address 编带 ASan 的（只支持 GCC / Clang）。
 
 .mo 不进 git（.gitignore），打 wheel 时由这里把 hetu/i18n 下各语言的 messages.po
 编译进包；没有 .mo 时 hetu.i18n 的 gettext 静默回落成原文（中文），译文等于没发出去。
@@ -17,6 +16,7 @@ from pathlib import Path
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
 from setuptools.command.build_py import build_py
+from setuptools.errors import CCompilerError, CompileError, PlatformError
 
 
 class BuildPyWithCatalogs(build_py):
@@ -65,8 +65,7 @@ class ParallelBuildExt(build_ext):
         compile_ = self.compiler.compile
 
         def compile_parallel(sources, **kwargs):
-            # MSVC 的编译器对象到第一次编译才初始化，几个线程同时进去会重复初始化。放在这里而不是外面：没装
-            # MSVC 时它抛的异常要算编译失败，才会退回纯 Python
+            # MSVC 的编译器对象到第一次编译才初始化，几个线程同时进去会重复初始化
             if not getattr(self.compiler, "initialized", True):
                 self.compiler.initialize()
             with ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -74,13 +73,18 @@ class ParallelBuildExt(build_ext):
             return [obj for objects in done for obj in objects]
 
         self.compiler.compile = compile_parallel
-        super().build_extensions()
+        try:
+            super().build_extensions()
+        except (CCompilerError, PlatformError) as e:
+            raise CompileError(
+                f"{e}\n\n编译 HeTu 的 C++ 内核失败。从源码安装需要支持 C++20 的编译器：Linux 上的 g++、macOS 的 "
+                "Xcode 命令行工具、Windows 的 Visual Studio 生成工具。\n"
+                "Failed to build HeTu's C++ core: installing from source needs a C++20 "
+                "compiler."
+            ) from e
 
 
-def native_extensions() -> list[Extension]:
-    mode = os.environ.get("HETU_NATIVE_BUILD", "").strip()
-    if mode == "0":
-        return []
+def native_extension() -> Extension:
     import numpy
 
     src = Path("native", "src")
@@ -99,23 +103,20 @@ def native_extensions() -> list[Extension]:
             flags = [f"-fsanitize={sanitize}", "-fno-omit-frame-pointer", "-g", "-O1"]
             compile_args += flags
             link_args += flags
-    return [
-        Extension(
-            "hetu._native",
-            # 用相对路径、正斜杠：setuptools 不收绝对路径
-            sources=sorted(p.as_posix() for p in src.glob("*.cpp")),
-            depends=sorted(p.as_posix() for p in src.glob("*.hpp")),
-            include_dirs=[src.as_posix(), numpy.get_include()],
-            extra_compile_args=compile_args,
-            extra_link_args=link_args,
-            libraries=libraries,
-            language="c++",
-            optional=mode != "1",
-        )
-    ]
+    return Extension(
+        "hetu._native",
+        # 用相对路径、正斜杠：setuptools 不收绝对路径
+        sources=sorted(p.as_posix() for p in src.glob("*.cpp")),
+        depends=sorted(p.as_posix() for p in src.glob("*.hpp")),
+        include_dirs=[src.as_posix(), numpy.get_include()],
+        extra_compile_args=compile_args,
+        extra_link_args=link_args,
+        libraries=libraries,
+        language="c++",
+    )
 
 
 setup(
     cmdclass={"build_py": BuildPyWithCatalogs, "build_ext": ParallelBuildExt},
-    ext_modules=native_extensions(),
+    ext_modules=[native_extension()],
 )

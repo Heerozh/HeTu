@@ -20,18 +20,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 有、没有 C++ 内核各跑一遍全量测试，两边行为要一样。
-  # 前一个仍叫 run：分支保护里可能把它设成了必过的检查
   run:
-    name: ${{ matrix.native == '1' && 'run' || 'run (pure Python)' }}
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        native: ["1", "0"]
-    env:
-      HETU_NATIVE: ${{ matrix.native }}
-      HETU_NATIVE_BUILD: ${{ matrix.native }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -53,19 +43,17 @@ jobs:
       # tests/test_packaging.py 用它打包，没有就跳过那几个用例
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
-      # 覆盖率只收有内核的那一遍：SQLite 和 cluster 后端照样走纯 Python，两种实现都覆盖得到
       - name: Run tests and collect coverage
         run: |
           PWD=$(pwd)
           export PYTHONPATH=$PWD/:$PYTHONPATH
           echo "PYTHONPATH=$PYTHONPATH"
           mkdir -p ./logs
-          pytest -n 4 ${{ matrix.native == '1' && '--cov-config=.coveragerc --cov=hetu' || '' }} tests/ ${{ env.CODECOV_ATS_TESTS }}
+          pytest -n 4 --cov-config=.coveragerc --cov=hetu tests/ ${{ env.CODECOV_ATS_TESTS }}
       # Python 客户端 SDK 自己的单元测试：用它自己的 pytest 配置（根配置的 norecursedirs 排除了 ClientSDK）
       - name: Run client SDK tests
         run: pytest -c ClientSDK/python/pyproject.toml ClientSDK/python/tests
       - name: Upload coverage to Codecov
-        if: matrix.native == '1'
         uses: codecov/codecov-action@v5
         with:
           verbose: true
@@ -83,7 +71,7 @@ jobs:
       - name: Run native tests with AddressSanitizer
         run: bash scripts/native_asan.sh
 
-  # 发版要发的包先编一遍（编译警告当错误），并在各平台上跑内核的对照测试
+  # 发版要发的包先编一遍（编译警告当错误），并在各平台上跑内核自己的测试
   packages:
     permissions:
       contents: read

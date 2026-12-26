@@ -103,21 +103,17 @@ exclude = ["tests*", "benchmark*", "docs*"]
 [tool.setuptools.package-data]
 # Docker 镜像构建时没有 .git，setuptools-scm 列不出受版本控制的文件，包里只有这里列出的数据文件
 # （tests/test_packaging.py 检查有没有漏）
-hetu = ["CONFIG_TEMPLATE.yml", "llms.txt", "skills/*/*", "data/backend/redis/*.lua"]
+hetu = ["CONFIG_TEMPLATE.yml", "llms.txt", "skills/*/*", "data/backend/redis/*.lua", "_native.pyi"]
 
 [tool.cibuildwheel]
 # 发版用的平台 wheel（.github/workflows/wheels.yml）。本机试编 Linux 的：uvx cibuildwheel --platform linux
 build = "cp314-*"
-# Alpine 从 sdist 装：有编译器就编，没有就用纯 Python 实现
-skip = "*-musllinux_*"
 archs = "auto64"
-environment = { HETU_NATIVE_BUILD = "1" }
-# 装上 wheel 跑内核与 Python 版的对照测试：各平台走的代码不完全一样，比如 arm64 上 char 没有符号，macOS 的标准库
-# 没有浮点的 from_chars。用例要 import 别的包，得加进 test-requires。
-# HETU_NATIVE=1：内核加载不了就报错。DOCKER_HOST：没有 Docker 时要用 Redis 的用例会跳过；Windows 的 runner 上有个
-# 只能跑 Windows 镜像的，别连它
+# 装上 wheel 跑内核自己的测试：各平台走的代码不完全一样，比如 arm64 上 char 没有符号，macOS 的标准库没有浮点的
+# from_chars。用例要 import 别的包，得加进 test-requires。
+# DOCKER_HOST：没有 Docker 时要用 Redis 的用例会跳过；Windows 的 runner 上有个只能跑 Windows 镜像的，别连它
 test-requires = ["pytest", "pytest-asyncio", "docker"]
-test-environment = { HETU_NATIVE = "1", DOCKER_HOST = "tcp://127.0.0.1:1" }
+test-environment = { DOCKER_HOST = "tcp://127.0.0.1:1" }
 test-command = 'pytest -o "python_files=test_native_*.py" {project}/tests'
 
 [tool.pytest.ini_options]

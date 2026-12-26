@@ -7,13 +7,12 @@ WORKDIR /src/hetu
 COPY ./pyproject.toml ./README.md ./setup.py ./
 COPY ./native ./native
 COPY ./hetu ./hetu
-# HETU_NATIVE_BUILD=1：内核编译失败就是构建失败，不要悄悄做出一个没有内核的镜像
-RUN HETU_NATIVE_BUILD=1 pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
+RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
 
-# 第二段：运行用的镜像。装完确认内核在这里能加载（HETU_NATIVE=1，加载不了就报错）
+# 第二段：运行用的镜像。装完确认内核在这里能加载
 FROM python:3.14-slim
 RUN --mount=from=build,source=/wheels,target=/wheels \
-    pip install --no-cache-dir /wheels/*.whl && HETU_NATIVE=1 python -c "import hetu.native"
+    pip install --no-cache-dir /wheels/*.whl && python -c "import hetu.native"
 
 # 创建一个非 root 用户和工作目录
 RUN addgroup --system --gid 1001 hetu
