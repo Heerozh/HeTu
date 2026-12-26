@@ -756,16 +756,23 @@ def test_sigterm_to_the_manager_shuts_every_worker_down_cleanly(tmp_path):
 
         async def scenario() -> list[int | None]:
             clients = []
-            workers: set[int] = set()
-            for user_id in range(101, 141):
-                (index, _pid), ws = await _call(
-                    cluster.port, "login", user_id, keep=True
-                )
+
+            async def login() -> tuple[int, int]:
+                user_id = 101 + len(clients)
+                worker, ws = await _call(cluster.port, "login", user_id, keep=True)
                 clients.append(ws)
-                workers.add(index)
-                if workers == {0, 1} and len(clients) >= 4:
-                    break
-            assert workers == {0, 1}
+                return worker
+
+            # 两个 worker 抢同一个监听端口，一条接一条地连多半全被同一个接走。先停住接到第一条的，下一条就一定落在另一个上
+            one, pid = await login()
+            os.kill(pid, signal.SIGSTOP)
+            try:
+                other, _pid = await login()
+            finally:
+                os.kill(pid, signal.SIGCONT)
+            assert {one, other} == {0, 1}
+            await login()
+            await login()
             os.kill(cluster.proc.pid, signal.SIGTERM)
             return [await _close_code(ws) for ws in clients]
 
