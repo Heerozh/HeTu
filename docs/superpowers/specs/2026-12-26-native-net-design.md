@@ -2,7 +2,7 @@
 
 - 日期：2026-12-26
 - 分支：`feat/native-net`（基于 dev `c7b476de`）
-- 状态：设计稿，等确认，还没开始实现。文中的数都来自一次性的原型，测法见 §9
+- 状态：已实现，结果见 §8。§1、§2 里的数来自动手之前的原型，测法见 §9
 - 前一份：`2026-12-25-native-core-design.md`（下面叫「内核设计稿」）。它 §4 的代码约定、§5.2 的可等待对象，这里照用
 
 ## 1. 要做什么
@@ -22,7 +22,7 @@ Python 上。这次把这段搬进内核。
 
 零件本来就是 C / Rust 写的，慢在用 Python 协程把它们串起来。所以要搬的是「串」这件事，只换掉 socket 收发不够。
 
-分三步，每步都在原型上量过（单 worker 绑一个核；推送是每帧的 user 态周期）：
+分三步，每步都先在原型上量过（单 worker 绑一个核；推送是每帧的 user 态周期）：
 
 | 做到哪一步（逐步累加） | hello_world | just_get | upsert | 推送一帧 |
 |---|---:|---:|---:|---:|
@@ -92,9 +92,12 @@ Python 里的一份，现有的用例也都还有效。这条路自己也会变�
 
 | 文件（`native/src/`） | 内容 | 换掉的 Python 代码 |
 |---|---|---|
-| `ws_frame.*` | 拆帧、封帧。纯 C++，不碰 Python，好单独做模糊测试 | aiohttp 的 WebSocket reader、writer |
+| `ws_frame.*` | 拆帧、封帧。纯 C++，不碰 Python | aiohttp 的 WebSocket reader、writer |
 | `pipeline.*` | `core.Codec`：一条连接的管道 | `MessagePipeline` 逐条消息的 `encode` / `decode` |
-| `ws.*` | `core.WsConn`：连接的状态、定时器、背压，RPC 直通 | aiohttp 的 `WebSocketResponse`（握手除外）；`rpc()` 的常见情况 |
+| `ws.cpp` | `core.WsConn`：连接的状态、定时器、背压、收发 | aiohttp 的 `WebSocketResponse`（握手除外） |
+| `rpc.*` | RPC 直通：能不能直通的判定、调用、组装回复 | `rpc()`、`EndpointExecutor.execute()` 的常见情况 |
+
+连接池的定时器抽成 `aio.*` 里的 `Timer`，两边共用。
 
 Python 侧：
 
@@ -124,12 +127,14 @@ CI 当场红。
 
 ```python
 class WsConn:
+    unsent_replies: int                                     # 见 §5.5
     def feed_data(self, data) -> tuple[bool, bytes]: ...    # aiohttp 调：来了数据
     def feed_eof(self) -> None: ...                         # aiohttp 调：断线了
-    async def recv(self, timeout) -> bytes | str | None: ... # 握手那一条，原样交出
+    async def recv(self, timeout) -> bytes | str | None: ... # 收一条，原样交出。握手用
     def start(self, codec, calls) -> None: ...              # 握手完：之后按 codec 解码；calls 见 §5.4，None 是不直通
     def next_message(self) -> Awaitable[Any]: ...           # 下一条要 Python 处理的消息
     def send(self, frame) -> Awaitable[None]: ...           # 发一条编好的消息；写缓冲堵着就等
+    def drain(self) -> Awaitable[None]: ...                 # 等写缓冲疏通
     def try_reply(self, message) -> bool: ...               # 能当场发就编码、写出，见 §5.5
     # fail / stop_receiving / wait_closed / protocol_error / close_code：含义不变
 ```
@@ -143,7 +148,8 @@ class WsConn:
 
 **背压**：
 
-- 读：缓冲超过 64 KB，而且里面已经有完整的一条（是处理不过来，不是消息大），就停读 socket，降到一半再恢复；
+- 读：缓冲超过 64 KB，而且里面已经有完整的一帧（是处理不过来，不是消息大），就停读 socket，降到一半、或者剩下的凑不出一条
+  时再恢复。停读期间不算心跳：收不到 pong 是因为我们没去读；
 - 写：`send()` 写完发现堵了就等 `drain()`。断线时 `drain()` 也正常返回、不抛异常，醒来要再看连接还在不在。
 
 **定时器**：每条连接最多挂一个，定在最早的那个期限（该发 ping、等 pong、等对端的 close、强行断开）。收到数据只记下时刻，不动定时器，到点
@@ -154,7 +160,7 @@ class WsConn:
 
 ### 5.3 编解码 `core.Codec`
 
-握手仍由 Python 的管道做，握完按各层的结果建 `Codec`。每层自己给出内核该直接调什么：
+握手仍由 Python 的管道做，握完按各层的结果建 `Codec`。每层由 `native_step_()` 给出内核该直接调什么：
 
 | 层 | 内核直接调 |
 |---|---|
@@ -172,33 +178,33 @@ class WsConn:
 
 ### 5.4 RPC 直通
 
-`start()` 时把要用的一次给齐：直通表、`ctx`、`alive_checker`、`flood_checker`、`push_queue`、下面的两个回调。开着 DEBUG（配置或日志
-级别）、replay 日志的不给，这条连接的 RPC 就都走 Python，日志一条不少。
+`start()` 时把要用的一次给齐（`receiver.py` 的 `direct_calls()`）：直通表、`ctx`、`alive_checker`、记接收频率的、排队的、下面的几个
+回调。开着 DEBUG（配置或日志级别）、replay 日志的不给，这条连接的 RPC 就都走 Python，日志一条不少。
 
 **走直通要全部满足**，都在动手之前判：
 
 1. 形状对：`["rpc", 名字, 参数…]` 或 `["rpcs", sync_id, 名字, 参数…]`；
-2. 名字在直通表里。表由 `EndpointDefines` 按 namespace 建，只收没有守卫、权限是 `EVERYBODY` 或 `USER` 的，记着函数、参数个数的上下限、
-   要不要登录；
+2. 名字在直通表里。表由 `EndpointDefines` 按 namespace 建、各连接共用，只收没有守卫、权限是 `EVERYBODY` 或 `USER` 的，记着函数、
+   参数个数的上下限、要不要登录；
 3. 参数个数对；要登录的，`ctx.caller` 不为 0；
 4. 已登录的连接，这时不用查顶号、不用写心跳：`now < alive_checker.quiet_until`；
-5. 没超过接收频率。
+5. 没超过接收频率。放在最后：过了就算记下了这一条，会超的不记，交回去由 `client_handler` 照旧记、告警。
 
 有一条不满足，`next_message()` 就把消息原样返回，由 `client_handler` 照现在的路处理：该拒的拒，该查的查，该断的断。
 
 `quiet_until` 是新加的一个数：在这之前又没收到顶号通知，就什么都不用查。`ConnectionAliveChecker` 每次查完、写完心跳算一次，收到通知、确认
 被顶号时清零。规则还在 Python 里，C++ 只比大小。
 
-接收频率仍用 Python 的令牌桶：直通的由内核去记，交回去的由 `client_handler` 照旧记。模板默认开四档，记一次约 0.5 µs。先不搬，真觉得多了
-再说。
+接收频率仍用 Python 的令牌桶。模板默认开四档，记一次约 0.8 µs：`hello_world` 从 22.5 万降到 18.8 万。没有搬：一条连接一秒也就
+十来条消息，只有压测才会在意，而压测本来就要关掉限流。
 
 **执行**：设好 `ctx.timestamp`，调函数，在接收协程里接着跑它的协程。做完之后：
 
 - 返回 `ResponseToClient` 就回 `["rsp", message]`，`RejectResponse` 回 `rej`，其余回 `["rsp", "ok"]`；
 - 这次调用里登录了的，先等 `executor.logged_in_()`（订顶号通知等，从 `execute()` 里拆出来），再回复；
 - `rpcs` 回了 `rsp` 之后调 `broker.sync_()` 起栅栏；
-- 抛了异常，由 `executor.call_failed_()` 记日志（从 `execute_()` 里拆出来），`next_message()` 返回一个 `FailedCall`，`client_handler`
-  以 1011 断开；
+- 抛了异常，由 `executor.call_failed_()` 记日志（从 `execute_()` 里拆出来），`next_message()` 返回 None，`client_handler` 以 1011
+  断开；
 - 被取消就照协程的规矩往里传。
 
 连着处理了 64 条都没等过，就让出一次事件循环，免得一个客户端灌一大批把别人饿着。
@@ -209,27 +215,30 @@ SDK 按先后把回复对上请求，所以当场发的不能越过前面还没�
 
 > 前面排着的回复（含订阅回复的占位）都写出去了，写缓冲又没堵，才当场发；否则进 `push_queue` 排队。
 
-`PushQueue` 为此多记一个数：排进去、还没写出的回复有几条。`PushQueue.put()` 遇到回复也先试 `try_reply()`，所以走 Python 那条路的回复同样
-省掉一次叫醒：第 2 步的 16.1 万里有它一份，没有它是 12.7 万。
+连接为此多记一个数 `unsent_replies`：排进去、还没写出的回复有几条，`PushQueue` 加、发送循环减。`PushQueue.put()` 遇到回复也先试
+`try_reply()`，所以走 Python 那条路的回复同样省掉一次叫醒：第 2 步的 16.1 万里有它一份，没有它是 12.7 万。
 
 - 推送不会饿死：当场发的回复不经过发送循环，hub 交来推送时照常叫醒它；
-- `["sync", id]` 仍由发送循环发，栅栏在回复之后才起，先后不变。
+- `["sync", id]` 仍由发送循环发，栅栏在回复之后才起，先后不变；
+- 关服排空时，当场发的回复可能还堵在写缓冲里，发送循环等它疏通了再断开。
 
 ## 6. 行为上的变化
 
-- 解压后的大小有上限，出错日志里的封包截短，见 §11；
 - 断线发现得更早：aiohttp 一通知就算关了，原来要等下一次收或发。关服排空因此少等；
 - DEBUG、replay 日志开没开，每条连接只在握手完看一次。运行中才打开 replay 的，已有连接上直通的调用不会记；
-- 协议错误的异常从 aiohttp 的 `WebSocketError` 换成自己的，只出现在日志里。
+- 停读期间不再因为收不到 pong 断开连接，见 §5.2；
+- 协议错误的异常从 aiohttp 的 `WebSocketError` 换成自己的 `ProtocolError`，只出现在日志里。
 
 close 码、各个超时、心跳、统计都不变。
 
 ## 7. 测试
 
 - **现有用例**：真网络的（`test_websocket.py`、`test_client_sdk_*.py`）和连接语义的（`test_aiohttp_adapter.py`）照跑，只有直接看 aiohttp
-  内部的三处要跟着改；
-- **两条路径结果一样**：`test_ws_serve.py` 的假连接换成真的 `core.WsConn` 加内存里的 transport，直通开、关各跑一遍；
-- **拆帧**：随机的帧、任意切块，和 aiohttp 的纯 Python 版 reader 比对；再用 Autobahn 测试套件（Docker 镜像）手动跑一遍，结果记进本文；
+  内部的三处跟着改；
+- **两条路径结果一样**：`test_ws_serve.py` 的假连接换成真的 `core.WsConn` 加内存里的 transport，和 `test_websocket.py` 一起，直通开、
+  关各跑一遍；
+- **拆帧**：随机的帧、任意切块，和 aiohttp 的纯 Python 版 reader 比对。Autobahn 套件手动跑过一遍（1～7、9、10 共 301 条）：没有失败，
+  294 条 OK，3 条只供参考，4 条 NON-STRICT（6.4.1～6.4.4，分片文本里的坏 UTF-8 要等收全了才报）；
 - **编解码**：和 Python 各层逐字节比对，包括各种组合和自定义的层；
 - **直通的判定**：随机的端点定义、身份、参数，内核说能过的，`execute_check()` 一定也过；
 - **回复的先后**：直通的、走 Python 的、订阅的占位、推送、写缓冲堵住，随机交错，客户端收到的回复要和请求一一对上；
@@ -239,23 +248,28 @@ close 码、各个超时、心跳、统计都不变。
 
 一个分支、一个 PR，按步分组提交，每步各自通过全部测试和内存检查：
 
-| 步 | 内容 | 过关线（`hello_world`，万次/秒） |
-|---|---|---:|
-| 1 | `core.Codec`，接到接收协程和发送循环上 | 9 |
-| 2 | `ws_frame`、`core.WsConn`，`PushQueue` 当场回复 | 14 |
-| 3 | RPC 直通 | 20 |
-| 4 | C++ 压测端放进 `benchmark/`，更新 AGENTS.md、运维文档，本文补上实测结果 | |
+| 步 | 内容 | 过关线（`hello_world`，万次/秒） | 实测 |
+|---|---|---:|---:|
+| 1 | `core.Codec`，接到接收协程和发送循环上 | 9 | 9.5 |
+| 2 | `ws_frame`、`core.WsConn`，`PushQueue` 当场回复 | 14 | 15.7 |
+| 3 | RPC 直通 | 20 | 22.3 |
+| 4 | C++ 压测端（`benchmark/rpc_ceiling.py`），更新 AGENTS.md、运维文档，本文补上实测结果 | | |
 
-第 3 步要连带改 `benchmark/sub_scenarios_app.py`：它靠替换 `receiver.rpcs` 计时，直通之后就碰不到了。
+全部做完，和现状同机、同样的测法比：
 
-全部做完要达到（和现状同机、同样的测法比）：
+| | 现状 | 要求 | 实测 |
+|---|---:|---:|---:|
+| `hello_world`，万次/秒 | 7.9 | 20 | 22.5 |
+| `just_get` | 4.3 | 7.5 | 8.2 |
+| `upsert` | 2.8 | 4.4 | 4.6 |
+| 推送一条聊天给 1000 人，worker 的 user 态周期 | 6815 万 | 少 8% | 6005 万（少 12%） |
+| 定速 3.5 万次/秒，`hello_world` 的 p99 | 0.15 ms | 不高于现状 | 0.02 ms |
+| 2000 条连接时 worker 的常驻内存 | 623 MB | 不高于现状 | 621 MB |
 
-- `hello_world` ≥ 20 万、`just_get` ≥ 7.5 万、`upsert` ≥ 4.4 万。比原型低一些，留给它没做的那些活；
-- 推送每帧的周期少 8% 以上；
-- 定速 3.5 万次/秒时 p99 不高于现在；
-- 2000 条连接时 worker 的常驻内存不高于现在。
+这些都是在笔记本的 Linux 上量的，日志用缺省的级别。配置模板把 `HeTu.root`、`HeTu.replay` 开在 `DEBUG`，那样不直通，`hello_world` 只有
+1 万（原来 0.85 万），运维文档里写了生产环境要关。
 
-Windows 上我测不了，要请你跑一遍测试和 `ya`。注意 `ya` 的总数不会同比例涨，原因见 §9。
+Windows 上还没测，要跑一遍测试和 `ya`。注意 `ya` 的总数不会同比例涨，原因见 §9。
 
 ## 9. 原型怎么测的
 
@@ -274,13 +288,14 @@ Windows 上我测不了，要请你跑一遍测试和 `ya`。注意 `ya` 的总�
 
 - **直接解析外网来的字节**。Python 里的失误只是断一条连接，C++ 里可能崩掉整个 worker，甚至更糟。拆帧单独成文件、不碰 Python、先查长度再动
   内存，靠 §7 的随机比对和 ASan 压低；
-- **aiohttp 升级**。依赖是 `aiohttp~=3.14`，只用到一个私有方法，有用例守着；
+- **aiohttp 升级**。依赖是 `aiohttp~=3.14`，只用到一个私有方法，有用例守着（`test_aiohttp_parser_hook_contract`）；
 - **没有退路**。同内核设计稿：不留旧实现，出了问题只能回滚版本；
 - **写入的总上限不会变**。它在 Redis 主库，这次省的是 worker 的机器。读和不碰库的调用才会直接提高上限。
 
-## 11. 待定
+## 11. 解压后的大小
 
-**解压后的大小上限取多少。** `WEBSOCKET_MAX_SIZE` 只管压缩后的大小，解压结果现在没有上限，`core.Codec` 要补上。建议取它的 16 倍（按模板是
-8 MB），超了当非法报文，以 4002 断开，不加新配置；出错日志里的封包截到 1 KB。
+`WEBSOCKET_MAX_SIZE` 对解压之后的大小同样算数，超了当非法报文，以 4002 断开，不加新配置；出错日志里的封包只留开头一截。这一条先在 dev 上
+单独改掉（`fix/inflate-limit`），`core.Codec` 沿用。
 
-建议不等这次重写，先在 dev 上单独改掉（zlib、zstd、brotli 三层都要），这里沿用。
+上限最初想取它的 16 倍（按模板是 8 MB），量过之后改成 1 倍：几 KB 的一帧解开、再反序列化成 Python 对象，8 MB 能占几百 MB 内存、卡住
+worker 几百毫秒；取 1 倍，最坏情况就和一帧没压缩的最大消息一样。

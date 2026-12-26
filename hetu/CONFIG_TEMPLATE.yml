@@ -220,9 +220,9 @@ LOGGING:
       level: DEBUG # 接受日志级别，生产用INFO
       handlers: # 输出目标，这里输出到进程安全的log_queue，这样可以把多进程的日志合并到一起
         - log_queue
-    HeTu.root: # 河图的日志记录器
+    HeTu.root: # 河图的日志记录器，生产用INFO：DEBUG会记录每次RPC，比大多数System本身还费CPU
       level: DEBUG
-    HeTu.replay: # replay日志记录器，用于回放复现BUG，level为DEBUG起效，设为ERROR完全关闭。
+    HeTu.replay: # replay日志记录器，用于回放复现BUG，level为DEBUG起效，设为ERROR完全关闭（生产用，同上）。
       level: DEBUG
       propagate: false # 不向上级传递，不然会传递给root
       handlers:

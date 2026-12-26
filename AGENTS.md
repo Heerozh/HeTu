@@ -85,7 +85,8 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
 
 1. Client 通过 WebSocket 连接到 `/hetu/<instance_name>`，并经过 message pipeline （jsonb →
    zlib → crypto）。
-2. RPC 调用（`callSystem`）经由 `EndpointExecutor` → `SystemCaller` 路由，后者会 打开
+2. RPC 调用（`callSystem`）经由 `EndpointExecutor` → `SystemCaller` 路由（常见的由 C++ 内核直接调 Endpoint，不经过
+   `EndpointExecutor`，见下），后者会 打开
    `Session`（transaction）、为每个 Component 创建 `SessionRepository`、执行 System function
    并 commit。
 3. 数据订阅（`select`/`query`）会创建 `RowSubscription`/`IndexSubscription`/`TableSubscription`
@@ -117,8 +118,9 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
 ### C++ 内核（`native/src/`，编译成 `hetu._native`）
 
 事务的读写都在这里，没有 Python 版：`SessionRepository` 的方法就是 C++ 的（`repo.py` 只有文档、少见写法的参数
-换算和报错文案），改事务语义改 `native/src`。经 `hetu.native.core` 使用，接口见 `hetu/_native.pyi`，设计见
-`docs/superpowers/specs/2026-12-25-native-core-design.md`。
+换算和报错文案），改事务语义改 `native/src`。连接的收发也在这里：WebSocket 的帧、三层管道、心跳、关闭，和常见的 RPC。经
+`hetu.native.core` 使用，接口见 `hetu/_native.pyi`，设计见 `docs/superpowers/specs/2026-12-25-native-core-design.md`、
+`2026-12-26-native-net-design.md`。
 
 - `session.*`：事务缓存，写了每样东西为什么要记；`session_object.cpp` 是给 Python 的方法。
 - `repo.cpp`：`ctx.repo` 的 get / range / count / insert / update / upsert / delete。
@@ -126,6 +128,13 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
 - `net.*`、`resp.*`、`aio.*`：Redis 连接池、协议、可 await 的对象。连不了的（SQLite、`raw_clustering`、
   `rediss://`……）由 `repo.cpp` 去 await 客户端的 `zrange_bylex_` / `hgetall_many_` / `zlexcount_`。
 - `schema.*`、`codec.cpp`、`records.cpp`、`query.*`：组件定义、行的编解码、行对象、查询条件。
+- `ws_frame.*`、`ws.cpp`：WebSocket 拆帧封帧（纯 C++，直接吃外网的字节）；一条连接 `core.WsConn`，约定见
+  `hetu/server/conn.py`。字节仍走 aiohttp 的 transport。
+- `pipeline.*`：握完手之后一条连接的编解码 `core.Codec`，把各层底下的库函数串起来，每层给它什么见
+  `MessageProcessLayer.native_step_`；自定义的层调它自己的 `encode` / `decode`。
+- `rpc.*`：RPC 直通。没有守卫、`EVERYBODY` / `USER` 权限、参数个数对、这时不用查顶号的调用，在内核里做完、回复；拿不准的
+  原样交给 `receiver.py`，拒绝、报错、断开的规则只在 Python 里。改了 `rpc()`、`EndpointExecutor.execute`、
+  `ConnectionAliveChecker` 的规则，看一遍 `RpcContext::accept` 那几条还对不对。
 
 改了 `.cpp` 之后 `uv run` 会自动重新编译（要有 C++20 编译器）。提交前用 `bash scripts/native_asan.sh` 带内存检查跑
 一遍（要 Docker），CI 也跑它。
@@ -148,11 +157,13 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
   worker，经控制管道通知停服、收 ready；ready 之前的失败整体中止，之后崩溃的以同一序号退避重启；DEBUG 时
   自动重载。测试用假 worker（`tests/fixtures/fake_workers.py`）。
 - `forwarded.py`：从反向代理头取客户端地址（`PROXIES_COUNT` 等），规则同原来的 Sanic。
-- `conn.py`：`WsConnection` 接口（recv / send / fail / protocol_error）和 `ConnectionClosed`，
-  处理连接的代码只经它收发，不碰 Web 框架。
+- `conn.py`：`WsConnection` 接口（recv / next_message / send / try_reply / fail……）和 `ConnectionClosed`，
+  处理连接的代码只经它收发，不碰 Web 框架。实现是 C++ 的 `core.WsConn`。
 - `websocket.py`：`serve_connection` —— 为每个连接创建 `EndpointExecutor`、
   `SystemCaller`、`SubscriptionBroker`，收、发各起一个协程，任意一边结束就拆连接。
-- `receiver.py`：message dispatcher —— 路由 `rpc`、`rpcs`、`sub`、`unsub`、`motd` 命令。
+- `receiver.py`：message dispatcher —— 路由 `rpc`、`rpcs`、`sub`、`unsub`、`motd` 命令。常见的 `rpc` / `rpcs` 由内核
+  直接做完，不到这里（`direct_calls`）；开着 `DEBUG`、回放日志时都到这里。回复能当场发就不进 `push_queue`，先后靠
+  `unsent_replies` 保证。
   `rpcs` 是等推送的调用：照常回 rsp，再在 `SubscriptionHub` 里起栅栏（`fence_`），这次调用
   引起的推送发出之后发 `["sync", id]`（设计见
   `docs/superpowers/specs/2026-10-10-rpcs-sync-design.md`）。
@@ -180,7 +191,7 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
 | `hetu/system/context.py` | `SystemContext` —— 带 `repo` dict 的 transaction context                                |
 | `hetu/endpoint/`         | `@define_endpoint`, `Context`, `elevate()`, `EndpointExecutor`                          |
 | `hetu/data/backend/`     | `Backend`, `Session`, `SessionRepository`, `Table`                                      |
-| `native/src/`, `hetu/native.py` | C++ 内核：事务缓存、`ctx.repo`、提交组装、行编解码、Redis 收发                    |
+| `native/src/`, `hetu/native.py` | C++ 内核：事务缓存、`ctx.repo`、提交组装、行编解码、Redis 收发；WebSocket 收发、管道、RPC 直通 |
 | `hetu/data/sub.py`       | `SubscriptionHub`（worker 级）, `SubscriptionBroker`（每连接）, 三种 Subscription      |
 | `hetu/server/`           | aiohttp workers、多进程 supervisor、WebSocket handler、message pipeline                 |
 | `hetu/manager.py`        | `ComponentTableManager` —— 将 Components 映射到 backend Tables                          |
@@ -219,5 +230,6 @@ Client (Unity/JS/C#/Python) ─WebSocket─► aiohttp Worker ──► Endpoint
 
 协议约束：
 
-- 改 `hetu/server/pipeline/` 的握手 / 编解码，或 `receiver.py` / `websocket.py` 的消息约定时，C#（`ClientSDK/unity`）和
+- 改 `hetu/server/pipeline/` 的握手 / 编解码（C++ 那份在 `native/src/pipeline.cpp`，
+  `tests/test_native_pipeline.py` 逐字节比对），或 `receiver.py` / `websocket.py` 的消息约定时，C#（`ClientSDK/unity`）和
   Python（`ClientSDK/python`）两个客户端 SDK 同一个提交跟着改；`tests/test_client_sdk_*.py` 会当场红。
