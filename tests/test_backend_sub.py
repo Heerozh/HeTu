@@ -133,8 +133,11 @@ async def test_redis_notify_configuration(mod_auto_backend):
 
     assert type(master) is RedisBackendClient and type(servant) is RedisBackendClient
 
-    # 测试master不应该有通知（如果有servants时）
+    # 测试master不应该有通知（如果有servants时）。Redis 是整个测试进程共用的，别的文件里只连 master 的服务器会给它
+    # 开上、一直留着，所以先关掉，再新建一个后端，看这一步会不会给它开
     if master.endpoint != servant.endpoint:
+        master.io.config_set("notify-keyspace-events", "")  # type: ignore
+        mod_auto_backend("notify_configuration")
         assert (
             master.io.config_get("notify-keyspace-events")["notify-keyspace-events"]  # type: ignore
             == ""
