@@ -6,6 +6,7 @@ repo 读库读到一半时出事：别的事务改了库、同一个事务的别
 
 import asyncio
 import gc
+import socket
 import sys
 import warnings
 from collections.abc import AsyncIterator
@@ -26,7 +27,7 @@ from hetu.data.backend import (
     Session,
     SessionRepository,
 )
-from hetu.data.backend.redis import RedisBackendClient
+from hetu.data.backend.redis import RedisBackendClient, native
 
 SnowflakeID().init(1, 0)
 
@@ -722,6 +723,49 @@ async def test_gap_confirmed_on_lagging_replica_is_race(redis_tap, backend, dire
     async with _session(backend) as session:
         assert await _consume(session.using(Log), limit=10) == [1, 2, 3, 4]
         await session.using(Item).insert(_item(1))
+
+
+@pytest.mark.parametrize("limit", [3, -1])
+async def test_connection_breaks_between_trips(
+    redis_tap, backend, direct, monkeypatch, limit
+):
+    """
+    本事务改过这个索引的 range 分两趟，查完索引要先回到 Task 里合并。取行的命令写不出去（连接刚刚坏了）：换一条连接接着取，索引不用重
+    查，结果一样
+    """
+    await _insert(direct, *(_item(i, owner=6) for i in range(1, 5)))
+    loop = asyncio.get_running_loop()
+    create_future, open_socket = loop.create_future, native._open_socket
+    opened: list[socket.socket] = []
+    reading: asyncio.Task | None = None
+
+    async def noting(params) -> socket.socket:
+        opened.append(await open_socket(params))
+        return opened[-1]
+
+    def breaking() -> asyncio.Future:
+        future = create_future()
+        if reading and asyncio.current_task() is reading and len(opened) == 1:
+            # 收到索引时叫醒 Task 的就是它，这个回调排在 Task 前面
+            future.add_done_callback(lambda _: opened[0].shutdown(socket.SHUT_WR))
+        return future
+
+    monkeypatch.setattr(native, "_open_socket", noting)
+    monkeypatch.setattr(loop, "create_future", breaking)
+    expected = [-5, 1, 2, 3, 4][: limit if limit > 0 else None]
+    async with _session(backend) as session:
+        session.only_master = True  # 每个节点各有一个连接池
+        repo = session.using(Item)
+        await repo.insert(_item(-5, owner=6))
+        assert await repo.get(id=1) is not None  # 这条连接用过了
+        redis_tap.log.clear()
+        reading = asyncio.create_task(repo.range(owner=(6, 6), limit=limit))
+        assert _ids(await reading) == expected
+        index, *rows = redis_tap.log
+        session.discard()
+    assert index.name == "ZRANGE"
+    assert [row.name for row in rows] == ["HGETALL"] * len(expected[2:])
+    assert {row.conn for row in rows} == {index.conn + 1}
 
 
 async def test_large_gap_is_one_read(redis_tap, backend, direct):

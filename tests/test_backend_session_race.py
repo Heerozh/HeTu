@@ -1610,3 +1610,32 @@ async def test_range_is_checked_as_far_as_it_finally_saw(
             got = await repo.range(time=(1, 99), limit=1)
         assert got.time.tolist() == [10]
         await intrude(delete=int(stored.id))
+
+
+async def test_range_read_again_is_checked_to_the_new_end(
+    item_ref, mod_auto_backend, client_reads
+):
+    """
+    本事务的行占着 limit 的一个名额，range 等回复时别的协程又把它撤掉：空出来的名额要从头再读一次才补得上。提交时要校验到补上的那一
+    行，不是第一次看到的那行：别的事务往两行中间插一行是冲突
+    """
+    backend: Backend = mod_auto_backend()
+    comp = item_ref.comp_cls
+    await _insert_rows(
+        backend, comp, *(_item(comp, time=t, name=f"n{t}") for t in (50, 70))
+    )
+    mine = _item(comp, time=10, name="mine")
+    with pytest.raises(RaceCondition, match="Range changed"):
+        async with backend.session("pytest", 1) as s1:
+            s1.only_master = True
+            repo = s1.using(comp)
+            await repo.insert(mine)
+
+            async def undo():
+                repo.delete(int(mine.id))
+
+            with before_row_fetch(backend, undo):
+                got = await repo.range(time=(1, 99), limit=2)
+            assert got.time.tolist() == [50, 70]
+            await _insert_rows(backend, comp, _item(comp, time=60, name="between"))
+            await repo.insert(_item(comp, time=100, name="other"))
