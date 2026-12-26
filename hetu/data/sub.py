@@ -2523,7 +2523,7 @@ class SubscriptionBroker:
                 logger.warning(
                     _(
                         "⚠️ [📡Subscription] {sub_id} 数据重复订阅，检查客户端代码"
-                    ).format(sub_id=sub_id)
+                    ).format(sub_id=sub_id[:200])
                 )
             reg = self._regs[sub_id]
             if existing.share_key is not None:
@@ -2784,7 +2784,7 @@ class SubscriptionBroker:
         if (existing := self._subs.get(sub_id)) is not None:
             logger.warning(
                 _("⚠️ [📡Subscription] {sub_id} 数据重复订阅，检查客户端代码").format(
-                    sub_id=sub_id
+                    sub_id=sub_id[:200]
                 )
             )
             reg = self._regs[sub_id]
@@ -3027,7 +3027,7 @@ class SubscriptionBroker:
         if (existing := self._subs.get(sub_id)) is not None:
             logger.warning(
                 _("⚠️ [📡Subscription] {sub_id} 数据重复订阅，检查客户端代码").format(
-                    sub_id=sub_id
+                    sub_id=sub_id[:200]
                 )
             )
             reg = self._regs[sub_id]

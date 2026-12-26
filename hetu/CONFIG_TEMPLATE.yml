@@ -67,7 +67,8 @@ STARTUP_TIMEOUT: 60
 # SHUTDOWN_DRAIN_TIMEOUT + 3 × GRACEFUL_SHUTDOWN_TIMEOUT + 10，按默认值是 60 秒，见运维文档的"停服"
 # GRACEFUL_SHUTDOWN_TIMEOUT: 15
 
-# 传入消息的最大字节；ping间隔秒（等pong的时间是它的一半，等不到就断开连接；0为不发ping）
+# 传入消息的最大字节，压缩过的按解压前、解压后都算，超过就断开连接；ping间隔秒（等pong的时间是它的一半，等不到就断开
+# 连接；0为不发ping）
 # !eval表示返回后面中括号内的代码执行结果
 WEBSOCKET_MAX_SIZE: !eval [ 2 ** 19 ] # 0.5MB
 # WEBSOCKET_PING_INTERVAL: 20

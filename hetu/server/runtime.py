@@ -42,7 +42,7 @@ from ..system import lock as system_lock
 from ..system.future import future_call_task
 from . import pipeline
 from .admission import AnonymousConnectionLimiter, ShortConnectionLimiter
-from .config import rate_limits, stats_interval
+from .config import DEFAULTS, rate_limits, stats_interval
 from .stats import stats_task
 
 logger = logging.getLogger("HeTu.root")
@@ -206,6 +206,9 @@ def setup_message_pipeline(config: Mapping[str, Any]) -> None:
     for layer_cfg in config.get("PACKET_LAYERS", []):
         layer = pipeline.MessageProcessLayerFactory.create(**layer_cfg)
         msg_pipe.add_layer(layer)
+    # 上限对解压之后的大小同样算数：不然很小的一帧就能解出几百 MB，没登录的连接也能发
+    max_size = config.get("WEBSOCKET_MAX_SIZE", DEFAULTS["WEBSOCKET_MAX_SIZE"])
+    msg_pipe.max_decoded_size = None if max_size is None else int(max_size)
 
 
 class TaskRegistry:

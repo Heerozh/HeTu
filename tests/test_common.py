@@ -4,11 +4,14 @@ import os
 import subprocess
 import sys
 import time
+import tracemalloc
 from typing import Any, cast
 
 import pytest
 from fixtures.backends import raw_hset, use_redis_family_backend_only
 from redis.asyncio.cluster import RedisCluster
+
+from hetu.common.helper import brief
 
 # 导入即注册 core 组件 WorkerLease，必须赶在 mod_test_app 建簇之前，不然簇里没有它
 from hetu.server.runtime import WorkerRuntime
@@ -1107,3 +1110,59 @@ def test_mask_url_password(url, expected):
     from hetu.common.helper import mask_url_password
 
     assert mask_url_password(url) == expected
+
+
+# ---- brief：日志里带客户端发来的内容时用 ----
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ["rpc", "buy", 1, -2.5, None, True, {"a": [1, (2, 3)], 4: b"\x00z"}],
+        [],
+        (),
+        (1,),
+        {},
+        "带 引号' 的 \n 字符串",
+        b"bytes",
+        7,
+        ["嵌套", [[[[[["深"]]]]]]],
+    ],
+)
+def test_brief_keeps_short_values_as_they_are(value):
+    """短的内容和 repr 一个样，排查问题时看到的不变"""
+    assert brief(value) == repr(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x" * 5_000_000,
+        b"\x00" * 5_000_000,
+        [{}] * 1_000_000,
+        [["y" * 1000] * 1000] * 1000,
+        {i: i for i in range(300_000)},
+        {"k" * 3_000_000: 1},
+        ("z" * 3_000_000,) * 3,
+    ],
+    ids=["str", "bytes", "很多空字典", "列表的列表", "大字典", "很长的键", "元组"],
+)
+def test_brief_cuts_huge_values_without_rendering_them(value):
+    """长的截短，而且只转需要的那一截：先整个转成文本再截的话，内存、时间都会跟着客户端给的大小涨"""
+    tracemalloc.start()
+    try:
+        text = brief(value, 200)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(text) < 260
+    assert text.endswith("…")
+    assert peak < 100_000
+
+
+def test_brief_survives_deep_nesting():
+    """嵌套很深的也不会撞上递归上限"""
+    value: list = []
+    for _ in range(5000):
+        value = [value]
+    assert brief(value).endswith("…")

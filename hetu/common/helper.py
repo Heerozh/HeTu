@@ -6,6 +6,7 @@ import re
 import secrets
 import sys
 import uuid
+from typing import Any
 
 from ..i18n import _
 
@@ -40,6 +41,60 @@ def batched(iterable, n):
     it = iter(iterable)
     while batch := tuple(itertools.islice(it, n)):
         yield batch
+
+
+def brief(value: Any, limit: int = 1024) -> str:
+    """
+    value 的 repr，最多约 limit 个字符，长的截断、以 "…" 结尾。日志、报错里带客户端发来的内容时用它：只转需要的那一截，
+    不会先把整个对象转成文本（内容多大由客户端说了算）。没截断的和 repr 一模一样。
+
+    repr(value) cut to about ``limit`` characters, without rendering the rest of it.
+    """
+    out: list[str] = []
+    fits = _brief_into(out, value, limit, 0) >= 0
+    return "".join(out) if fits else "".join(out)[:limit] + "…"
+
+
+# brief 最多往里看几层。msgpack 能嵌套得很深，每层都要递归一次
+_BRIEF_DEPTH = 32
+
+
+def _brief_into(out: list[str], value: Any, room: int, depth: int) -> int:
+    """把 value 的 repr 接到 out 后面，返回还剩几个字符的位置；放不下就写到放不下为止，返回负数"""
+    kind = type(value)
+    if kind in (dict, list, tuple) and value and depth >= _BRIEF_DEPTH:
+        return -1
+    if kind is dict and value:
+        out.append("{")
+        room -= 2
+        for i, (key, item) in enumerate(value.items()):
+            if i:
+                out.append(", ")
+                room -= 2
+            if room < 0 or (room := _brief_into(out, key, room, depth + 1)) < 0:
+                return -1
+            out.append(": ")
+            if (room := _brief_into(out, item, room - 2, depth + 1)) < 0:
+                return -1
+        out.append("}")
+        return room
+    if kind in (list, tuple) and value:
+        out.append("[" if kind is list else "(")
+        room -= 2
+        for i, item in enumerate(value):
+            if i:
+                out.append(", ")
+                room -= 2
+            if room < 0 or (room := _brief_into(out, item, room, depth + 1)) < 0:
+                return -1
+        out.append("]" if kind is list else ",)" if len(value) == 1 else ")")
+        return room
+    if kind in (str, bytes, bytearray) and len(value) > room:
+        out.append(repr(value[: max(room, 0)]))
+        return -1
+    text = repr(value)
+    out.append(text)
+    return room - len(text)
 
 
 def is_container_env():
