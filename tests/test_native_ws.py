@@ -613,10 +613,21 @@ async def test_send_refuses_other_types(bad):
         await conn.send(bad)
 
 
-async def test_write_error_before_the_disconnect_notice():
-    """写出错了、断线的通知还没到：当断开处理；不是断线引起的异常照抛"""
-    conn = MemoryConnection()
+@pytest.mark.parametrize("silent", [False, True], ids=["uvloop", "标准循环"])
+async def test_write_error_before_the_disconnect_notice(silent):
+    """
+    写出错了、断线的通知还没到：当断开处理，不再写。这时再写，uvloop 抛异常；标准库的循环（Windows 上用的）悄悄丢掉，丢多了
+    每次记一条 socket.send() raised exception
+    """
+    conn = _open(MemoryConnection())
     conn.wire.broken = True
+    written = []
+
+    def drop(data):
+        written.append(data)
+
+    if silent:
+        conn.wire.write = drop
     waiting = asyncio.ensure_future(conn.recv())
     await _settle()
     with pytest.raises(ConnectionClosed):
@@ -624,7 +635,12 @@ async def test_write_error_before_the_disconnect_notice():
     assert conn.closed and conn.close_code is None
     with pytest.raises(ConnectionClosed):
         await waiting
+    assert conn.try_reply(["rsp", "ok"]) is False
+    assert not written
 
+
+async def test_other_write_errors_are_raised():
+    """不是断线引起的异常照抛"""
     conn = MemoryConnection()
 
     def explode(data):

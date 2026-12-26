@@ -614,21 +614,20 @@ bool WsConn::congested() {
 }
 
 void WsConn::write(ws::Opcode opcode, std::string_view payload) {
+    Ref transport = transport_;
+    if (!transport) raise_closed();
+    // 上次写出错了、断线的通知还没到：不能再写了。uvloop 会抛异常；标准库的循环（Windows 上用的）悄悄丢掉，丢多了每次记一条警告
+    if (is_true(Ref::checked(PyObject_CallMethodNoArgs(transport.get(), s_is_closing)))) {
+        if (!closed_) shut(false);
+        raise_closed();
+    }
+
     char header[ws::kMaxHeader];
     const std::size_t size = ws::write_header(header, opcode, payload.size());
     Ref frame = Ref::checked(PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(size + payload.size())));
     std::memcpy(PyBytes_AS_STRING(frame.get()), header, size);
     if (!payload.empty()) std::memcpy(PyBytes_AS_STRING(frame.get()) + size, payload.data(), payload.size());
-
-    Ref transport = transport_;
-    if (!transport) raise_closed();
-    if (!Ref::steal(PyObject_CallMethodOneArg(transport.get(), s_write, frame.get()))) {
-        // 写出错之后，断线的通知还没到：uvloop 这时抛 RuntimeError
-        Ref error = take_error();
-        if (!is_true(Ref::checked(PyObject_CallMethodNoArgs(transport.get(), s_is_closing)))) raise_object(std::move(error));
-        if (!closed_) shut(false);
-        raise_closed();
-    }
+    Ref::checked(PyObject_CallMethodOneArg(transport.get(), s_write, frame.get()));
     congested_ = true;  // 可能堵了，congested() 去看
 }
 
