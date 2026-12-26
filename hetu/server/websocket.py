@@ -29,7 +29,13 @@ from .config import max_range_limit, rate_limits
 from .conn import ConnectionClosed, Draining
 from .pipeline import ServerMessagePipeline
 from .poke import PokeRunner, call_poke_system, on_poke_defined
-from .receiver import PUSH_CLOSE, PUSH_DRAINED, client_handler, close_connection
+from .receiver import (
+    PUSH_CLOSE,
+    PUSH_DRAINED,
+    client_handler,
+    close_connection,
+    direct_calls,
+)
 
 if TYPE_CHECKING:
     from .admission import AnonymousSlot
@@ -54,18 +60,36 @@ THROTTLE_MIN_WAIT = 0.001
 
 class PushQueue(asyncio.Queue[Any]):
     """
-    连接的 push_queue：按请求顺序排着要发的回复（RPC 回复、订阅回复的占位）和几个哨兵。另记着排在
-    里面的订阅回复占位（future）有几个：一个都没有时，登记过的订阅的回复都已发出（占位先于登记入队），
+    连接的 push_queue：按请求顺序排着要发的回复（RPC 回复、订阅回复的占位）和几个哨兵。
+
+    回复能当场发就不排队（`conn.try_reply`），省掉叫醒发送循环。排进来的计入 `conn.unsent_replies`，发送循环写出去之后
+    减掉：前面还有没写出去的，后面的回复就都得排队，先后不乱。
+
+    另记着排在里面的订阅回复占位（future）有几个：一个都没有时，登记过的订阅的回复都已发出（占位先于登记入队），
     发送循环据此判断推送能不能插到排着的回复前面（见 send_loop）
     """
+
+    def __init__(self, conn: WsConnection, maxsize: int = 0) -> None:
+        self._conn = conn
+        super().__init__(maxsize)
 
     def _init(self, maxsize: int) -> None:
         super()._init(maxsize)
         self.placeholders = 0
 
+    async def put(self, item: Any) -> None:
+        # 哨兵、占位都不是 list
+        if type(item) is list and self._conn.try_reply(item):
+            log_sent(item)
+            return
+        await super().put(item)
+
     def _put(self, item: Any) -> None:
         if isinstance(item, asyncio.Future):
             self.placeholders += 1
+            self._conn.unsent_replies += 1
+        elif type(item) is list:
+            self._conn.unsent_replies += 1
         super()._put(item)
 
     def _get(self) -> Any:
@@ -73,6 +97,12 @@ class PushQueue(asyncio.Queue[Any]):
         if isinstance(item, asyncio.Future):
             self.placeholders -= 1
         return item
+
+
+def log_sent(message: Any) -> None:
+    """回放日志里记一条发给客户端的消息。关着的时候不转成文本"""
+    if replay.isEnabledFor(logging.DEBUG):
+        replay.debug(">>> " + str(message))
 
 
 async def serve_connection(
@@ -198,6 +228,9 @@ async def _serve_connection(
         finally:
             close_connection(conn, connection.CLOSE_REJECTED)
         return False
+
+    # 之后的消息都由内核编解码
+    codec = msg_pipe.codec(pipe_ctx)
 
     # 初始化Context，一个连接一个Context
     context = SystemContext(
@@ -380,17 +413,27 @@ async def _serve_connection(
         endpoint_executor.on_elevated = on_elevated
 
         # 初始化push消息队列
-        push_queue = PushQueue(PUSH_QUEUE_SIZE)
+        push_queue = PushQueue(conn, PUSH_QUEUE_SIZE)
 
         # 接收频率上限（CLIENT_SEND_LIMITS，超了断开）与推送额度（SERVER_SEND_LIMITS，不够了推送就等着）
         flood_checker = connection.ConnectionFloodChecker()
         push_budget = connection.PushBudget(context)
 
+        # 常见的 RPC 由内核直接做完，其余的消息交给 client_handler
+        conn.start(
+            codec,
+            direct_calls(
+                endpoint_executor,
+                broker,
+                push_queue,
+                flood_checker,
+                int(runtime.config.get("DEBUG", 0)),
+            ),
+        )
+
         def pack(reply) -> bytes:
-            # 如果关闭了replay，为了速度不执行下面的字符串序列化
-            if replay.isEnabledFor(logging.DEBUG):
-                replay.debug(">>> " + str(reply))
-            return msg_pipe.encode(pipe_ctx, reply)
+            log_sent(reply)
+            return codec.encode(reply)
 
         # 订阅推送不另开协程：hub 交到门面的待发区时，发送循环空闲就塞 PUSH_UPDATES 叫醒它，由它
         # 直接取走发送。队列满时不塞：那时发送循环不会等在 get() 上，发完队列会回来取待发区
@@ -406,7 +449,6 @@ async def _serve_connection(
         recv_task = runtime.tasks.spawn(
             client_handler(
                 conn,
-                pipe_ctx,
                 endpoint_executor,
                 broker,
                 push_queue,
@@ -523,7 +565,7 @@ async def send_loop(
     budget: connection.PushBudget,
 ) -> None:
     """
-    连接的发送循环：按顺序发 push_queue 里的回复（RPC 回复、订阅回复的占位），
+    连接的发送循环：按顺序发 push_queue 里的回复（没能当场发的 RPC 回复、订阅回复的占位），
     队列空了就取门面的待发区发订阅推送。订阅推送不进队列，留在待发区里按 sub_id / row_id 合并。
     订阅回复的占位先于登记放进队列，队列空了就说明登记之前放的占位都已发出，推送不会抢到它的回复
     前面（设计稿 2026-09-29-push-path-and-gc §2）。
@@ -535,7 +577,8 @@ async def send_loop(
     等到补回来，等的是 push_queue，回复照常随到随发。回复和 sync 不计额度，发送这一侧不再因为超限断开。
     等推送的调用（rpcs）的 ["sync", id] 随推送一起取、排在它等的推送后面发（门面的 take_synced_，设计稿
     2026-10-10-rpcs-sync §4.5、2026-12-10-push-throttle §3.5），推送被延后时它跟着延后。
-    pack 把一条回复 / 推送编成要发的帧。
+    pack 把一条回复 / 推送编成要发的帧。压缩、加密都是按顺序的流，接收协程那边又可能当场发回复，所以编好一帧要马上交给
+    conn.send，中间不能 await。
     返回时连接已在断开：收到 PUSH_CLOSE（接收协程已经 fail 了连接）、订阅初始化失败、关服排空（收到
     PUSH_DRAINED，发完排在前面的回复和待发区的推送之后以 1001 断开）。连接已断开时 send 抛出的
     ConnectionClosed 不接，交给调用方
@@ -619,6 +662,8 @@ async def send_loop(
             return
         if reply is PUSH_DRAINED:
             await _send_pending_pushes(conn, broker, pack)
+            # 接收协程当场发的回复可能还堵在写缓冲里：断开之后进程很快就退出，剩下的就发不出去了
+            await conn.drain()
             close_connection(conn, connection.CLOSE_GOING_AWAY)
             return
         if isinstance(reply, asyncio.Future):
@@ -642,6 +687,7 @@ async def send_loop(
         frame = pack(reply)
         STATS.replied(len(frame))
         await conn.send(frame)
+        conn.unsent_replies -= 1
 
 
 async def _send_pending_pushes(

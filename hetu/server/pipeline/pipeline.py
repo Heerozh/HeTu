@@ -8,14 +8,24 @@
 import logging
 from typing import Any, ClassVar
 
+from ...common.helper import brief
 from ...common.singleton import Singleton
 from ...i18n import _
+from ...native import core
 
 logger = logging.getLogger("HeTu.root")
 replay = logging.getLogger("HeTu.replay")
 
 JSONType = dict[str, Any] | list[Any]
 PipeContext = list[Any]
+
+
+class DecodedTooLarge(ValueError):
+    """
+    报文解压后超过了上限（`MessagePipeline.max_decoded_size`）。按非法报文断开连接。
+
+    A message grew past the size limit while being decoded.
+    """
 
 
 class MessageProcessLayerFactory:
@@ -52,6 +62,17 @@ class MessageProcessLayer:
         self._parent = parent
         self._layer_idx = layer_idx
 
+    @property
+    def output_cap(self) -> int | None:
+        """
+        decode 最多该解出多少字节，None 是不限。会让内容变大的层（解压）要传给解压器，到了就停：几百 KB 的一帧能解出
+        几百 MB，先全部解出来再量就晚了。它比上限多 1，管道据此认出超了的。
+
+        How many bytes `decode` needs to produce at most (None: unlimited).
+        """
+        limit = self._parent.max_decoded_size if self._parent is not None else None
+        return None if limit is None else limit + 1
+
     def is_handshake_required(self) -> bool:
         """
         是否需要在连接时进行握手
@@ -78,6 +99,16 @@ class MessageProcessLayer:
         """
         raise NotImplementedError()
 
+    def native_step_(self, layer_ctx: Any) -> tuple[Any, ...]:
+        """
+        C++ 内核（`core.Codec`）怎么跑这一层：第一项是种类，后面是直接调的函数，各种类要给什么见
+        native/src/pipeline.cpp 的 `Codec::parse`。
+
+        缺省是调这一层自己的 encode / decode，自定义的层不用管它。内置的 jsonb、zlib、crypto 给出底下的库函数，省掉这两
+        层 Python 调用；继承它们再改写的子类要走缺省的，否则改写的方法就被绕过去了。
+        """
+        return ("python", self.encode, self.decode, layer_ctx)
+
 
 class MessagePipeline:
     """
@@ -91,6 +122,8 @@ class MessagePipeline:
     def __init__(self) -> None:
         self._layers: list[MessageProcessLayer] = []
         self._disabled: list[bool] = []
+        # 收到的报文每解一层之后最多多少字节，None 是不限。服务端按 WEBSOCKET_MAX_SIZE 设
+        self.max_decoded_size: int | None = None
 
     def add_layer(self, layer: MessageProcessLayer):
         """
@@ -113,6 +146,7 @@ class MessagePipeline:
         """
         self._layers.clear()
         self._disabled.clear()
+        self.max_decoded_size = None
 
     @property
     def num_layers(self) -> int:
@@ -171,9 +205,10 @@ class MessagePipeline:
 
     def decode(self, pipe_ctx: PipeContext | None, message: bytes) -> JSONType:
         """
-        对消息进行逆向处理
+        对消息进行逆向处理。解某一层之后超过 max_decoded_size 就抛 DecodedTooLarge
         """
         ctx = None
+        limit = self.max_decoded_size
         decoded: JSONType | bytes = message
         for i in reversed(range(len(self._layers))):
             if self._disabled[i]:
@@ -181,10 +216,31 @@ class MessagePipeline:
             if pipe_ctx is not None:
                 ctx = pipe_ctx[i]
             decoded = self._layers[i].decode(ctx, decoded)
+            if limit is not None and type(decoded) is bytes and len(decoded) > limit:
+                raise DecodedTooLarge(
+                    f"message is larger than {limit} bytes after decoding"
+                )
         assert isinstance(decoded, (dict, list)), _(
             "最终解码结果必须是JSON类型, 但实际得到: {decoded}"
-        ).format(decoded=decoded)
+        ).format(decoded=brief(decoded))
         return decoded
+
+    def codec(self, pipe_ctx: PipeContext) -> core.Codec:
+        """
+        握完手的连接用它收发，和 `encode` / `decode` 一样，由 C++ 内核来跑。交给它之后，这条连接就不能再调
+        `encode` / `decode` 了：压缩的流、加密的计数器两边各走各的，会错开。
+
+        The native codec of one connection. Use it instead of `encode` / `decode` once
+        the handshake is done.
+        """
+        steps = [
+            layer.native_step_(ctx)
+            for layer, disabled, ctx in zip(
+                self._layers, self._disabled, pipe_ctx, strict=True
+            )
+            if not disabled
+        ]
+        return core.Codec(steps, self.max_decoded_size)
 
 
 class ServerMessagePipeline(MessagePipeline, metaclass=Singleton):

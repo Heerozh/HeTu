@@ -9,6 +9,7 @@ from .brotli import BrotliLayer
 from .crypto import CryptoLayer
 from .jsonb import JSONBinaryLayer
 from .pipeline import (
+    DecodedTooLarge,
     MessagePipeline,
     MessageProcessLayer,
     MessageProcessLayerFactory,
@@ -20,6 +21,7 @@ from .zstd import ZstdLayer
 __all__ = [
     "BrotliLayer",
     "CryptoLayer",
+    "DecodedTooLarge",
     "JSONBinaryLayer",
     "MessagePipeline",
     "MessageProcessLayer",

@@ -1,24 +1,30 @@
 """
-serve_connection 的单元测试：用内存里的假连接（FakeWsConnection），不走网络、不起 Web 框架，直接驱动
-握手、收发和拆连接（设计稿 docs/superpowers/specs/2026-11-14-aiohttp-migration-design.md §5.3）。
-
-假连接按 aiohttp 的语义实现：fail 之后、对端断开之后，新的收发立即抛 ConnectionClosed，不靠框架
-取消连接的协程；正卡在发送上的 send 要等 abort 兜底（ABORT_DELAY 秒）才醒。走真网络、跑在 aiohttp 上的
-测试在 test_websocket.py。
+serve_connection 的单元测试：用内存里的连接（fixtures/ws_memory.py，真的 core.WsConn 加替身 transport），不走网络、
+不起 Web 框架，直接驱动握手、收发和拆连接（设计稿 docs/superpowers/specs/2026-11-14-aiohttp-migration-design.md §5.3）。
+走真网络、跑在 aiohttp 上的测试在 test_websocket.py。
 """
 
 import asyncio
+import itertools
 import logging
+import random
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
 from fixtures.backends import REDIS_BACKENDS, SQLITE_BACKENDS
+from fixtures.ws_memory import ABORT_DELAY, MemoryConnection
 
+from hetu.common import Permission
 from hetu.endpoint import connection
 from hetu.endpoint.connection import Connection
+from hetu.endpoint.definer import EndpointDefines
+from hetu.endpoint.response import RejectResponse, ResponseToClient
+from hetu.native import core
+from hetu.server import receiver
 from hetu.server import websocket as websocket_server
 from hetu.server.admission import ShortConnectionLimiter
-from hetu.server.conn import ConnectionClosed, Draining, next_conn_id
+from hetu.server.conn import ProtocolError
 from hetu.server.pipeline import JSONBinaryLayer, MessagePipeline, ServerMessagePipeline
 from hetu.server.runtime import WorkerRuntime, setup_message_pipeline
 
@@ -31,119 +37,12 @@ pytestmark = pytest.mark.parametrize(
 
 # 独立 instance：别的模块在 server1、pytest_1 等 instance 上按各自的簇建过表
 INSTANCE = "ws_serve"
-# 连接关了之后，正卡在发送上的 send 过多久被 abort 叫醒（对应 aiohttp 适配层 fail 的 abort 兜底）
-ABORT_DELAY = 3.0
-_CLOSED = object()
-
-
-class FakeWsConnection:
-    """
-    内存里的 WsConnection。服务端一侧是 WsConnection 的四个方法；客户端一侧用 `client_send_raw`、
-    `client_recv_raw`、`disconnect`。
-    """
-
-    def __init__(self, client_ip: str = "10.0.0.1"):
-        self.conn_id = next_conn_id()
-        self.client_ip = client_ip
-        self.request = None
-        # 第一次 fail 的 code / reason，也就是客户端收到的 close 帧
-        self.close_code: int | None = None
-        self.close_reason: str | None = None
-        # 对端不读数据：send 一直卡在 drain 上，连接关了之后要到 abort 兜底才醒
-        self.stuck = False
-        # stuck 时有 send 进来、卡住了。要等"已经卡住"的用例等它，不要 sleep 一个固定时长
-        self.send_stuck = asyncio.Event()
-        # 每次 send 要花多久（秒），模拟慢链路：发送协程落在接收协程后面
-        self.send_delay = 0.0
-        # protocol_error() 的返回值
-        self.error: BaseException | None = None
-        self._closed = False
-        self._aborted = asyncio.Event()
-        self._inbox: asyncio.Queue[Any] = asyncio.Queue()
-        self._outbox: asyncio.Queue[Any] = asyncio.Queue()
-        # 关服排空，照 AiohttpWsConnection 的做法：stop_receiving 用取消叫醒正在等的 recv
-        self._draining = False
-        self._receiving: asyncio.Task | None = None
-        self._wakeup_pending = False
-
-    # ---- WsConnection ----
-
-    async def recv(self, timeout: float | None = None) -> str | bytes | None:
-        if self._closed:
-            raise ConnectionClosed
-        if self._draining:
-            raise Draining
-        task = asyncio.current_task()
-        self._receiving = task
-        try:
-            async with asyncio.timeout(timeout):
-                item = await self._inbox.get()
-        except TimeoutError:
-            return None
-        except asyncio.CancelledError:
-            if not self._wakeup_pending:
-                raise
-            self._wakeup_pending = False
-            if task is not None and task.uncancel() > 0:
-                raise
-            raise Draining from None
-        finally:
-            self._receiving = None
-        if item is _CLOSED:
-            raise ConnectionClosed
-        return item
-
-    def stop_receiving(self) -> None:
-        """关服排空：之后不再交出消息（排在 inbox 里的留着不读），正在等的 recv 醒来抛 Draining"""
-        if self._draining:
-            return
-        self._draining = True
-        if self._receiving is not None and not self._wakeup_pending:
-            self._wakeup_pending = True
-            self._receiving.cancel()
-
-    async def send(self, data: str | bytes) -> None:
-        if self._closed:
-            raise ConnectionClosed
-        if self.stuck:
-            self.send_stuck.set()
-            await self._aborted.wait()
-            raise ConnectionClosed
-        if self.send_delay:
-            await asyncio.sleep(self.send_delay)
-        self._outbox.put_nowait(data)
-
-    def fail(self, code: int, reason: str) -> None:
-        if not self._closed:
-            self.close_code, self.close_reason = code, reason
-        self._close()
-
-    def protocol_error(self) -> BaseException | None:
-        return self.error
-
-    # ---- 客户端一侧 ----
-
-    def _close(self) -> None:
-        if not self._closed:
-            self._closed = True
-            self._inbox.put_nowait(_CLOSED)
-            asyncio.get_running_loop().call_later(ABORT_DELAY, self._aborted.set)
-
-    def client_send_raw(self, data: str | bytes) -> None:
-        self._inbox.put_nowait(data)
-
-    async def client_recv_raw(self, timeout: float = 5) -> Any:
-        return await asyncio.wait_for(self._outbox.get(), timeout)
-
-    def disconnect(self) -> None:
-        """对端断开（没有 close 帧）"""
-        self._close()
 
 
 class FakeClient:
-    """假连接的客户端一侧：握手、按服务端的流水线（只有 jsonb）编解码"""
+    """内存里的连接的客户端一侧：握手、按服务端的流水线（只有 jsonb）编解码"""
 
-    def __init__(self, conn: FakeWsConnection):
+    def __init__(self, conn: MemoryConnection):
         self.conn = conn
         self.pipe = MessagePipeline()
         self.pipe.add_layer(JSONBinaryLayer())
@@ -191,7 +90,47 @@ async def mod_runtime(mod_test_app, mod_backend_config):
             pipe._layers[:], pipe._disabled[:] = saved_layers
 
 
-def _serve(runtime: WorkerRuntime, conn: FakeWsConnection, instance: str = INSTANCE):
+@pytest.fixture(autouse=True, params=[True, False], ids=["直通", "走Python"])
+def direct(request, monkeypatch) -> Iterator[bool]:
+    """RPC 由 C++ 内核直接做完，和都交给 Python 的 rpc() 处理，各跑一遍：客户端看到的要一样"""
+    root, replay = logging.getLogger("HeTu.root"), logging.getLogger("HeTu.replay")
+    levels = root.level, replay.level
+    root.setLevel(logging.INFO)
+    replay.setLevel(logging.ERROR)  # 开着回放日志就不直通了
+    make = receiver.direct_calls
+
+    def direct_calls(*args):
+        calls = make(*args)
+        assert calls is not None
+        return calls if request.param else None
+
+    monkeypatch.setattr(websocket_server, "direct_calls", direct_calls)
+    yield request.param
+    root.setLevel(levels[0])
+    replay.setLevel(levels[1])
+
+
+@pytest.fixture
+def add_endpoint(mod_test_app) -> Iterator[Callable[..., None]]:
+    """临时登记一个 Endpoint，默认谁都能调"""
+    defines = EndpointDefines()
+    added = []
+
+    def add(func, permission=Permission.EVERYBODY, guards=()):
+        defines.add("pytest", func, True, permission, guards=list(guards))
+        added.append(func.__name__)
+
+    yield add
+    for name in added:
+        del defines._endpoint_map["pytest"][name]
+    defines._refresh_direct()
+
+
+# 要查断线 System 次数的用例，每次换一个新用户：同一个用例会跑好几遍，计数留在库里
+_user_ids = itertools.count(298_001)
+
+
+def _serve(runtime: WorkerRuntime, conn: MemoryConnection, instance: str = INSTANCE):
     return asyncio.create_task(
         websocket_server.serve_connection(runtime, conn, instance),
         name=f"serve:{conn.conn_id}",
@@ -199,7 +138,7 @@ def _serve(runtime: WorkerRuntime, conn: FakeWsConnection, instance: str = INSTA
 
 
 async def _connect(runtime: WorkerRuntime) -> tuple[FakeClient, asyncio.Task]:
-    conn = FakeWsConnection()
+    conn = MemoryConnection()
     task = _serve(runtime, conn)
     client = FakeClient(conn)
     await client.handshake()
@@ -275,7 +214,7 @@ async def test_handshake_timeout(monkeypatch, mod_runtime):
     """客户端连上来不发握手消息：超时断开，不落 Connection 行"""
     monkeypatch.setattr(websocket_server, "HANDSHAKE_TIMEOUT", 0.05)
     before = await _connection_rows(mod_runtime)
-    conn = FakeWsConnection()
+    conn = MemoryConnection()
     await _finished(_serve(mod_runtime, conn), 5)
     assert conn.close_code == connection.CLOSE_REJECTED
     assert await _connection_rows(mod_runtime) == before
@@ -293,7 +232,7 @@ async def test_handshake_timeout(monkeypatch, mod_runtime):
 async def test_bad_handshake_rejected(mod_runtime, label, frame):
     """握手消息格式不对：以 CLOSE_REJECTED 断开，不落 Connection 行"""
     before = await _connection_rows(mod_runtime)
-    conn = FakeWsConnection()
+    conn = MemoryConnection()
     task = _serve(mod_runtime, conn)
     conn.client_send_raw(frame)
     await _finished(task, 5)
@@ -303,7 +242,7 @@ async def test_bad_handshake_rejected(mod_runtime, label, frame):
 
 async def test_unknown_instance_rejected_after_handshake(mod_runtime):
     """路径里的实例名不存在：握手消息收到之后才以 CLOSE_REJECTED 断开（不给扫描器暴露实例信息）"""
-    conn = FakeWsConnection()
+    conn = MemoryConnection()
     task = _serve(mod_runtime, conn, instance="no_such_instance")
     conn.client_send_raw(FakeClient(conn).pipe.encode(None, []))
     await _finished(task, 5)
@@ -312,7 +251,7 @@ async def test_unknown_instance_rejected_after_handshake(mod_runtime):
 
 async def test_disconnect_before_handshake(mod_runtime):
     """握手之前对端就断了：安静地结束，不抛异常"""
-    conn = FakeWsConnection()
+    conn = MemoryConnection()
     task = _serve(mod_runtime, conn)
     conn.disconnect()
     await _finished(task, 5)
@@ -566,13 +505,113 @@ async def test_cold_subscription_gets_through_a_hot_one(monkeypatch, mod_runtime
         await _close_all(hot_writer, cold_writer, reader)
 
 
+@pytest.mark.parametrize("seed", range(6))
+async def test_replies_stay_in_order(seed, add_endpoint, mod_runtime):
+    """
+    回复没有请求 id，SDK 按先后对应。当场发的、排队发的、订阅的占位、推送、写缓冲堵住随机交错，客户端收到的回复都要和请求
+    一一对上；推送在它那个订阅的回复之后，sync 在它那次调用的回复之后
+    """
+    rng = random.Random(seed)
+
+    async def fast(ctx, i):
+        return ResponseToClient(["fast", i])
+
+    async def slow(ctx, i):
+        await asyncio.sleep(rng.random() * 0.004)
+        return ResponseToClient(["slow", i])
+
+    async def guarded(ctx, i):  # 有守卫的不直通
+        return ResponseToClient(["guarded", i])
+
+    async def refuse(ctx, i):
+        return RejectResponse(f"no{i}")
+
+    for func in (fast, slow, refuse):
+        add_endpoint(func)
+    add_endpoint(guarded, guards=[lambda ctx, i: None])
+
+    owners = [881000 + 100 * seed + i for i in range(12)]
+    writer = await _connect(mod_runtime)
+    for owner in owners:
+        await writer[0].call("set_public_name", owner, "start")
+    client, task = await _connect(mod_runtime)
+    wire = client.conn.wire
+    stop = asyncio.Event()
+
+    async def push() -> None:
+        while not stop.is_set():
+            await writer[0].call(
+                "set_public_name", rng.choice(owners), str(rng.random())
+            )
+
+    async def congest() -> None:
+        while not stop.is_set():
+            wire.stuck = True
+            await asyncio.sleep(rng.random() * 0.01)
+            wire.stuck = False
+            wire.flush()
+            await asyncio.sleep(rng.random() * 0.01)
+
+    expected: list[Any] = []
+    unsubscribed = list(owners)
+
+    async def request() -> None:
+        for i in range(300):
+            name = rng.choice(["fast"] * 4 + ["slow", "guarded", "refuse", "sub"])
+            if name == "sub":
+                if unsubscribed:
+                    owner = unsubscribed.pop()
+                    client.send(["sub", "PublicNames", "get", "owner", owner])
+                    expected.append(("sub", owner))
+                continue
+            head = ["rpcs", i] if rng.random() < 0.3 else ["rpc"]
+            client.send([*head, name, i])
+            reply = ["rej", name, f"no{i}"] if name == "refuse" else ["rsp", [name, i]]
+            expected.append((head[0], i, reply))
+            if rng.random() < 0.2:
+                await asyncio.sleep(rng.random() * 0.01)
+
+    helpers = [asyncio.create_task(f()) for f in (push, congest, request)]
+    replied = 0
+    pushes = 0
+    subs: set[str] = set()
+    owed: set[int] = set()  # 回了 rsp、还没等到 sync 的
+    try:
+        while not helpers[2].done() or replied < len(expected) or owed:
+            message = await client.recv(timeout=10)
+            if message[0] == "updt":
+                assert message[1] in subs
+                pushes += 1
+                continue
+            if message[0] == "sync":
+                owed.remove(message[1])
+                continue
+            kind, key, *reply = expected[replied]
+            replied += 1
+            if kind == "sub":
+                assert message[0] == "sub" and message[2]["owner"] == key
+                subs.add(message[1])
+                continue
+            assert message == reply[0]
+            if kind == "rpcs" and message[0] == "rsp":
+                owed.add(key)
+    finally:
+        stop.set()
+        await asyncio.wait(helpers)
+    helpers[2].result()
+    assert pushes > 0
+    assert client.conn.unsent_replies == 0
+    assert not task.done()
+    await _close_all(writer, (client, task))
+
+
 async def test_kicked_closes_with_kicked(mod_runtime, caplog):
     """
     同一用户在别的连接登录：旧连接收到顶号通知后以 CLOSE_KICKED 断开、拆完（Connection 行删掉），
     新连接照常可用。旧连接的接收协程发现连接已关，安静地退出（不再记"接收协程结束"）
     """
     caplog.set_level(logging.INFO, logger="HeTu.root")
-    user_id = 299001
+    user_id = next(_user_ids)
     before = await _connection_rows(mod_runtime)
     old, old_task = await _connect(mod_runtime)
     assert await old.call("login", user_id) == ["rsp", {"id": user_id}]
@@ -580,7 +619,10 @@ async def test_kicked_closes_with_kicked(mod_runtime, caplog):
     assert await new.call("login", user_id) == ["rsp", {"id": user_id}]
     await _finished(old_task, 10)
     assert old.conn.close_code == connection.CLOSE_KICKED
-    assert old.conn.close_reason == connection.CLOSE_KICKED_REASON
+    assert old.conn.client_close_frame == (
+        connection.CLOSE_KICKED,
+        connection.CLOSE_KICKED_REASON,
+    )
     await _wait_rows(mod_runtime, before + 1)  # 只剩新连接那一行
     assert await new.call("echo_response", ["alive"]) == ["rsp", ["alive"]]
     assert _receiver_exit_logs(caplog) == []
@@ -599,7 +641,7 @@ async def _login_releases_slot(runtime: WorkerRuntime, ip: str, user_id: int) ->
     limiter = AnonymousConnectionLimiter(1)
     slot = limiter.acquire(ip)
     assert slot is not None
-    conn = FakeWsConnection(client_ip=ip)
+    conn = MemoryConnection(client_ip=ip)
     task = asyncio.create_task(
         websocket_server.serve_connection(runtime, conn, INSTANCE, anonymous_slot=slot)
     )
@@ -675,7 +717,7 @@ async def test_post_login_kick_recheck_runs_in_background(monkeypatch, mod_runti
     assert await client.call("login", 299101) == ["rsp", {"id": 299101}]
     # 回复已经到了，核查还在后台等预算
     assert waits == [1]
-    assert not client.conn._closed
+    assert not client.conn.closed
     # 订上通知之前就被顶号了：核查读到的是被顶号
     monkeypatch.setattr(connection.ConnectionAliveChecker, "kicked", always_kicked)
     release.set()
@@ -940,7 +982,7 @@ async def test_warns_when_own_row_never_shows_up(monkeypatch, caplog, mod_runtim
             "一直读不到本连接的 Connection 行" in r.getMessage() for r in caplog.records
         )
     )
-    assert not client.conn._closed
+    assert not client.conn.closed
     client.conn.disconnect()
     await _finished(task, 5)
 
@@ -974,7 +1016,7 @@ async def test_fresh_login_with_lagging_replica_is_not_kicked(monkeypatch, mod_r
     assert await client.call("login", 299105) == ["rsp", {"id": 299105}]
     for i in range(3):
         assert await client.call("echo_response", [i]) == ["rsp", [i]]
-    assert not client.conn._closed
+    assert not client.conn.closed
     client.conn.disconnect()
     await _finished(task, 5)
 
@@ -1017,17 +1059,23 @@ async def test_setup_failure_closes_with_internal_error(monkeypatch, mod_runtime
     assert len(disconnects) == 1  # initialize 走完了，连接算建立过
 
 
-async def test_send_error_closes_with_internal_error(monkeypatch, mod_runtime):
-    """发送循环出了意外的异常：以 CLOSE_INTERNAL_ERROR 断开（不留给框架按正常关闭 1000 断开）"""
+@pytest.mark.parametrize("queued", [False, True], ids=["当场发的回复", "排队发的回复"])
+async def test_send_error_closes_with_internal_error(monkeypatch, mod_runtime, queued):
+    """发回复出了意外的异常：以 CLOSE_INTERNAL_ERROR 断开（不留给框架按正常关闭 1000 断开）"""
+    make = ServerMessagePipeline.codec
 
-    def broken_encode(self, pipe_ctx, message, until=-1):
-        if pipe_ctx is not None:  # 握手的回复照常发
+    def broken_codec(self, pipe_ctx):
+        real = make(self, pipe_ctx)
+
+        def encode(_ctx, message):
             raise RuntimeError("encode boom")
-        return MessagePipeline.encode(self, pipe_ctx, message, until)
 
-    # 只换服务端的，客户端用的是 MessagePipeline
-    monkeypatch.setattr(ServerMessagePipeline, "encode", broken_encode)
+        return core.Codec([("python", encode, lambda _ctx, data: real.decode(data), 0)])
+
+    # 握手的回复不经过它，照常发
+    monkeypatch.setattr(ServerMessagePipeline, "codec", broken_codec)
     client, task = await _connect(mod_runtime)
+    client.conn.unsent_replies += queued
     client.send(["rpc", "report_ctx_timestamp"])
     await _finished(task, 5)
     assert client.conn.close_code == connection.CLOSE_INTERNAL_ERROR
@@ -1042,7 +1090,7 @@ async def test_peer_disconnect_runs_cleanup(mod_runtime, caplog):
     协程出错，不记"接收协程结束"（拆连接时会记"连接断开"）
     """
     caplog.set_level(logging.INFO, logger="HeTu.root")
-    user_id = 299002
+    user_id = next(_user_ids)
     before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
     assert await client.call("login", user_id) == ["rsp", {"id": user_id}]
@@ -1056,21 +1104,18 @@ async def test_peer_disconnect_runs_cleanup(mod_runtime, caplog):
     )
 
 
-async def test_peer_gone_while_sending_runs_cleanup(mod_runtime):
+@pytest.mark.parametrize("queued", [False, True], ids=["当场发的回复", "排队发的回复"])
+async def test_peer_gone_while_sending_runs_cleanup(mod_runtime, queued):
     """
-    发的途中发现对端已断开（send 抛 ConnectionClosed）：拆连接跑完，断线 System 以用户身份跑，
-    Connection 行删掉
+    发的途中发现对端已断开，断线的通知还没到：拆连接跑完，断线 System 以用户身份跑，Connection 行删掉
     """
-    user_id = 299004
+    user_id = next(_user_ids)
     before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
     assert await client.call("login", user_id) == ["rsp", {"id": user_id}]
     conn = client.conn
-
-    async def gone(data):
-        raise ConnectionClosed
-
-    conn.send = gone  # 只有发送这一侧发觉了，接收协程还在等下一条消息
+    conn.wire.broken = True
+    conn.unsent_replies += queued  # 前面还有没写出去的，这条就得排队，由发送循环发
     client.send(["rpc", "report_ctx_timestamp"])
     await _finished(task, 5)
     assert conn.close_code is None
@@ -1088,9 +1133,9 @@ async def test_cleanup_is_prompt_when_queue_full_and_send_stuck(
     """
     monkeypatch.setattr(websocket_server, "PUSH_QUEUE_SIZE", 2)
     client, task = await _connect(mod_runtime)
-    client.conn.stuck = True
-    # 第一条的回复被发送循环取走、卡在 send 上，后两条的回复把队列塞满
-    for _ in range(3):
+    client.conn.wire.stuck = True
+    # 第一条的回复当场写出、堵住了，第二条的被发送循环取走、卡在 send 上，后两条的把队列塞满
+    for _ in range(4):
         client.send(["rpc", "report_ctx_timestamp"])
     client.conn.client_send_raw("not binary")  # 接收协程以 CLOSE_REJECTED 结束
     await _finished(task, ABORT_DELAY / 2)
@@ -1117,7 +1162,7 @@ async def test_framework_cancel_stops_both_sides_before_unsubscribe(
         await close(self)
 
     monkeypatch.setattr(SubscriptionBroker, "close", spying_close)
-    user_id = 299003
+    user_id = next(_user_ids)
     before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
     conn_id = client.conn.conn_id
@@ -1201,7 +1246,7 @@ async def _received_until_closed(client: FakeClient, timeout: float = 5) -> list
     """收客户端这边的消息，直到连接被服务端关掉"""
     received: list[Any] = []
     async with asyncio.timeout(timeout):
-        while not (client.conn._closed and client.conn._outbox.empty()):
+        while not (client.conn.client_closed and client.conn.client_inbox.empty()):
             try:
                 received.append(await client.recv(timeout=0.05))
             except TimeoutError:
@@ -1211,7 +1256,7 @@ async def _received_until_closed(client: FakeClient, timeout: float = 5) -> list
 
 async def test_drain_idle_connection_closes_with_going_away(mod_runtime):
     """排空时空闲的连接：正在等的 recv 醒来，马上以 1001 断开，照常拆完（断线 System 以用户身份跑）"""
-    user_id = 299101
+    user_id = next(_user_ids)
     before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
     assert await client.call("login", user_id) == ["rsp", {"id": user_id}]
@@ -1222,30 +1267,27 @@ async def test_drain_idle_connection_closes_with_going_away(mod_runtime):
     assert await _disconnect_count(mod_runtime, user_id) == 1
 
 
-async def test_drain_finishes_inflight_rpc_and_skips_unread(monkeypatch, mod_runtime):
+async def test_drain_finishes_inflight_rpc_and_skips_unread(add_endpoint, mod_runtime):
     """
     排空时正在执行的 RPC 照常执行完、回复发出去，再以 1001 断开；排在后面、还没读的消息不执行（客户端
     重连后重发也不会重复执行）
     """
-    from hetu.server import receiver
-
     calls: list[Any] = []
     entered, release = asyncio.Event(), asyncio.Event()
-    rpc = receiver.rpc
 
-    async def gated_rpc(data, *args, **kwargs):
-        calls.append(data[2])
+    async def gated_echo(ctx, value):
+        calls.append(value)
         if not entered.is_set():
             entered.set()
             await release.wait()
-        return await rpc(data, *args, **kwargs)
+        return ResponseToClient(value)
 
-    monkeypatch.setattr(receiver, "rpc", gated_rpc)
+    add_endpoint(gated_echo)
     client, task = await _connect(mod_runtime)
     # 慢链路：回复还在发的时候接收协程就已经停下了，不能这时就拆连接（发送协程会被取消，回复就丢了）
-    client.conn.send_delay = 0.2
-    client.send(["rpc", "echo_response", ["first"]])
-    client.send(["rpc", "echo_response", ["second"]])
+    client.conn.wire.delay = 0.2
+    client.send(["rpc", "gated_echo", ["first"]])
+    client.send(["rpc", "gated_echo", ["second"]])
     async with asyncio.timeout(5):
         await entered.wait()
     client.conn.stop_receiving()
@@ -1256,31 +1298,31 @@ async def test_drain_finishes_inflight_rpc_and_skips_unread(monkeypatch, mod_run
     assert calls == [["first"]]
 
 
-async def test_drain_with_full_queue_keeps_all_replies(monkeypatch, mod_runtime):
+async def test_drain_with_full_queue_keeps_all_replies(
+    monkeypatch, add_endpoint, mod_runtime
+):
     """
     排空时队列是满的（链路慢）：PUSH_DRAINED 也要等着塞进去，不能丢。丢了的话接收协程带着异常退出、
     连接直接拆掉，已经执行的调用的回复就都发不出去了
     """
-    from hetu.server import receiver
-
     monkeypatch.setattr(websocket_server, "PUSH_QUEUE_SIZE", 2)
     calls: list[Any] = []
-    rpc = receiver.rpc
 
-    async def counting_rpc(data, *args, **kwargs):
-        calls.append(data[2])
-        return await rpc(data, *args, **kwargs)
+    async def counting_echo(ctx, value):
+        calls.append(value)
+        return ResponseToClient(value)
 
-    monkeypatch.setattr(receiver, "rpc", counting_rpc)
+    add_endpoint(counting_echo)
     client, task = await _connect(mod_runtime)
-    client.conn.send_delay = 0.2
+    client.conn.wire.delay = 0.2
     for i in range(6):
-        client.send(["rpc", "echo_response", [i]])
-    await _wait_for(lambda: len(calls) >= 4)  # 队列满着，接收协程卡在塞回复上
+        client.send(["rpc", "counting_echo", [i]])
+    # 第一条当场写出，第二条卡在 send 上，再两条把队列塞满，接收协程卡在塞第五条的回复上
+    await _wait_for(lambda: len(calls) >= 5)
     client.conn.stop_receiving()
     received = await _received_until_closed(client, timeout=10)
     await _finished(task, 5)
-    assert len(calls) >= 4
+    assert len(calls) >= 5
     assert received == [["rsp", c] for c in calls]
     assert client.conn.close_code == connection.CLOSE_GOING_AWAY
 
@@ -1315,7 +1357,7 @@ async def test_drain_waits_for_pending_subscription_reply(monkeypatch, mod_runti
 async def test_drain_before_handshake_ends_quietly(mod_runtime):
     """握手之前就开始排空：安静地结束，不落 Connection 行（断开由适配层收尾）"""
     before = await _connection_rows(mod_runtime)
-    conn = FakeWsConnection()
+    conn = MemoryConnection()
     conn.stop_receiving()
     await _finished(_serve(mod_runtime, conn), 2)
     assert await _connection_rows(mod_runtime) == before
@@ -1328,11 +1370,11 @@ async def test_drain_fallback_unblocks_stuck_sender(mod_runtime):
     """
     before = await _connection_rows(mod_runtime)
     client, task = await _connect(mod_runtime)
-    client.conn.stuck = True
+    client.conn.wire.stuck = True
     client.send(["rpc", "report_ctx_timestamp"])  # 回复卡在发送上
     # 等回复真的卡在 send 上再排空。以前 sleep 0.1 秒，CI 上服务端握手之后落库 Connection 行慢，
     # 还没读到这条 RPC 就排空了（排在 inbox 里没读的不执行），连接直接以 1001 拆掉
-    await asyncio.wait_for(client.conn.send_stuck.wait(), 10)
+    await asyncio.wait_for(client.conn.wire.blocked.wait(), 10)
     client.conn.stop_receiving()
     await asyncio.sleep(0.3)
     assert not task.done()
@@ -1353,14 +1395,14 @@ async def test_protocol_error_is_logged(mod_runtime, caplog):
             if r.name == "HeTu.root" and "WS协议异常" in r.getMessage()
         ]
 
-    error = ValueError("bad frame")
     client, task = await _connect(mod_runtime)
-    client.conn.error = error
-    client.conn.disconnect()
+    client.conn.wire.feed(b"\xf0\x00")  # 保留位不是 0
     await _finished(task, 5)
+    assert client.conn.client_close_frame == (1002, "")
     records = logged()
     assert len(records) == 1
-    assert records[0].exc_info is not None and records[0].exc_info[1] is error
+    assert records[0].exc_info is not None
+    assert isinstance(records[0].exc_info[1], ProtocolError)
 
     caplog.clear()
     client, task = await _connect(mod_runtime)
@@ -1402,7 +1444,7 @@ def _charges(lim: ShortConnectionLimiter, ip: str) -> int:
 
 
 async def test_short_connection_closed_by_peer_is_charged(limiter, mod_runtime):
-    conn = FakeWsConnection(client_ip="10.7.0.1")
+    conn = MemoryConnection(client_ip="10.7.0.1")
     task = _serve(mod_runtime, conn)
     await FakeClient(conn).handshake()
     conn.disconnect()
@@ -1414,7 +1456,7 @@ async def test_short_connection_closed_by_peer_is_charged(limiter, mod_runtime):
 async def test_rejected_connection_is_charged(monkeypatch, limiter, mod_runtime):
     """客户端越界被断开（握手超时，4002）：扣"""
     monkeypatch.setattr(websocket_server, "HANDSHAKE_TIMEOUT", 0.05)
-    conn = FakeWsConnection(client_ip="10.7.0.2")
+    conn = MemoryConnection(client_ip="10.7.0.2")
     await _finished(_serve(mod_runtime, conn), 5)
     assert conn.close_code == connection.CLOSE_REJECTED
     assert _charges(limiter, "10.7.0.2") == 1
@@ -1430,7 +1472,7 @@ async def test_init_failure_is_not_charged(monkeypatch, limiter, mod_runtime):
             raise RuntimeError("broker boom")
 
     monkeypatch.setattr(websocket_server, "SubscriptionBroker", BrokenBroker)
-    conn = FakeWsConnection(client_ip="10.7.0.3")
+    conn = MemoryConnection(client_ip="10.7.0.3")
     task = _serve(mod_runtime, conn)
     await FakeClient(conn).handshake()
     await _finished(task, 5)
@@ -1460,7 +1502,7 @@ async def test_client_triggered_close_during_session_is_charged(
     """
     ip = "10.7.0.7"
     for _ in range(2):
-        conn = FakeWsConnection(client_ip=ip)
+        conn = MemoryConnection(client_ip=ip)
         task = _serve(mod_runtime, conn)
         client = FakeClient(conn)
         await client.handshake()
@@ -1478,7 +1520,7 @@ async def test_unexpected_exception_is_not_charged(monkeypatch, limiter, mod_run
             raise RuntimeError("caller boom")
 
     monkeypatch.setattr(websocket_server, "SystemCaller", BrokenCaller)
-    conn = FakeWsConnection(client_ip="10.7.0.8")
+    conn = MemoryConnection(client_ip="10.7.0.8")
     task = _serve(mod_runtime, conn)
     await FakeClient(conn).handshake()
     done, _pending = await asyncio.wait({task}, timeout=5)
@@ -1489,7 +1531,7 @@ async def test_unexpected_exception_is_not_charged(monkeypatch, limiter, mod_run
 
 async def test_drain_before_handshake_is_not_charged(limiter, mod_runtime):
     """握手之前就开始排空（关服）：不扣"""
-    conn = FakeWsConnection(client_ip="10.7.0.9")
+    conn = MemoryConnection(client_ip="10.7.0.9")
     conn.stop_receiving()
     await _finished(_serve(mod_runtime, conn), 2)
     assert conn.close_code is None
@@ -1498,7 +1540,7 @@ async def test_drain_before_handshake_is_not_charged(limiter, mod_runtime):
 
 async def test_drained_connection_is_not_charged(limiter, mod_runtime):
     """关服排空断开（1001）：不扣"""
-    conn = FakeWsConnection(client_ip="10.7.0.4")
+    conn = MemoryConnection(client_ip="10.7.0.4")
     task = _serve(mod_runtime, conn)
     await FakeClient(conn).handshake()
     conn.stop_receiving()
@@ -1545,7 +1587,7 @@ async def test_each_connection_gets_its_own_limit_lists(monkeypatch, mod_runtime
 
 async def test_long_lived_connection_is_not_charged(limiter, mod_runtime):
     limiter.short_seconds = 0.1
-    conn = FakeWsConnection(client_ip="10.7.0.6")
+    conn = MemoryConnection(client_ip="10.7.0.6")
     task = _serve(mod_runtime, conn)
     await FakeClient(conn).handshake()
     await asyncio.sleep(0.2)

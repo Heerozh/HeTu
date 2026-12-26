@@ -33,6 +33,8 @@ class CryptoLayer(MessageProcessLayer, alias="crypto"):
 
     # ChaCha20-Poly1305-IETF 用 96-bit (12 bytes) nonce
     NONCE_SIZE = 12
+    # 认证标签，加在密文后面
+    TAG_SIZE = 16
     LEGACY_HELLO_SIZE = 32
     SIGNED_HELLO_MAGIC = b"H2A1"
     SIGNED_HELLO_SIZE = 92
@@ -223,15 +225,10 @@ class CryptoLayer(MessageProcessLayer, alias="crypto"):
         assert isinstance(message, bytes), "CryptoLayer只能解密bytes类型数据"
 
         # 空消息也有 16 字节认证标签；截断帧不消耗 nonce。
-        min_len = 16
-        if len(message) < min_len:
-            err_msg = _(
-                "解密失败：数据长度不足 (len={length})，可能非加密数据或截断"
-            ).format(length=len(message))
-            logger.warning(
-                _("⚠️ [📡Pipeline] [Crypto层] {err_msg}").format(err_msg=err_msg)
-            )
-            raise ValueError(err_msg)
+        if len(message) < self.TAG_SIZE:
+            e = ValueError(self._too_short(message))
+            self.decode_failed_(message, e)
+            raise e
 
         layer_ctx.recv_nonce += 1
         sign = b"\xff" if layer_ctx.server_side else b"\x00"
@@ -241,11 +238,41 @@ class CryptoLayer(MessageProcessLayer, alias="crypto"):
         try:
             return layer_ctx._cipher.decrypt(nonce, message, None)
         except InvalidTag as e:
-            # 严重安全警告：解密/验证失败意味着数据可能被篡改或密钥不匹配。
-            # InvalidTag 没有消息，原因写异常名，否则日志里的原因是空的
-            logger.error(
-                _(
-                    "❌ [📡Pipeline] [Crypto层] 解密验证失败，断开连接。原因: {err}"
-                ).format(err=type(e).__name__)
-            )
+            self.decode_failed_(message, e)
             raise
+
+    @override
+    def native_step_(self, layer_ctx: Any) -> tuple[Any, ...]:
+        if type(self) is not CryptoLayer or not layer_ctx:
+            return super().native_step_(layer_ctx)
+        return (
+            "crypto",
+            layer_ctx._cipher.encrypt,
+            layer_ctx._cipher.decrypt,
+            layer_ctx.server_side,
+            layer_ctx.send_nonce,
+            layer_ctx.recv_nonce,
+            self.decode_failed_,
+        )
+
+    @staticmethod
+    def _too_short(message: bytes) -> str:
+        return _("解密失败：数据长度不足 (len={length})，可能非加密数据或截断").format(
+            length=len(message)
+        )
+
+    def decode_failed_(self, message: bytes, e: Exception) -> None:
+        if len(message) < self.TAG_SIZE:
+            logger.warning(
+                _("⚠️ [📡Pipeline] [Crypto层] {err_msg}").format(
+                    err_msg=self._too_short(message)
+                )
+            )
+            return
+        # 严重安全警告：解密/验证失败意味着数据可能被篡改或密钥不匹配。
+        # InvalidTag 没有消息，原因写异常名，否则日志里的原因是空的
+        logger.error(
+            _("❌ [📡Pipeline] [Crypto层] 解密验证失败，断开连接。原因: {err}").format(
+                err=type(e).__name__
+            )
+        )

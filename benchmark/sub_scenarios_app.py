@@ -15,6 +15,7 @@ import ctypes
 import gc
 import os
 import time
+import weakref
 
 import numpy as np
 
@@ -84,6 +85,7 @@ async def rpcs_write(ctx: hetu.SystemContext, nonce, item_id, chat):
     推送）；chat 时再发一条聊天（kind="rpcs"、name="r{uid}:{nonce}"），客户端等的是聊天这行的推送。
     物品被写进程删了就什么也不写，回 ok=False
     """
+    _fence_watch(item_id)
     repo = ctx.repo[Item]
     row = await repo.get(id=int(item_id))
     if row is None or int(row.owner) != ctx.caller:
@@ -232,9 +234,25 @@ class _FenceWatch:
         self.merged = False
 
 
-# wait：物品 row_id（str）→ 还没凑齐三个时刻的；by_sync：(id(门面), sync_id) → 同一个，只在 rpcs 执行期间；
-# by_fid：栅栏 id → 同一个，到栅栏键入队为止；done：凑齐了的 (δ, g 实际, 漏, 合并进已排着的)
-_FS: dict = {"wait": {}, "by_sync": {}, "by_fid": {}, "done": [], "lost": 0}
+# on：装了打点；wait：物品 row_id（str）→ 还没凑齐三个时刻的；by_task：连接的接收协程 → 同一个，从 rpcs_write 开始到它
+# 回了 rsp、起栅栏为止（都在那个协程里）；by_fid：栅栏 id → 同一个，到栅栏键入队为止；done：凑齐了的
+# (δ, g 实际, 漏, 合并进已排着的)
+_FS: dict = {
+    "on": False,
+    "wait": {},
+    "by_task": weakref.WeakKeyDictionary(),
+    "by_fid": {},
+    "done": [],
+    "lost": 0,
+}
+
+
+def _fence_watch(item_id) -> None:
+    """rpcs_write 一开始就调：通知可能比它的 rsp 还早到"""
+    if _FS["on"]:
+        w = _FenceWatch(str(int(item_id)))
+        _FS["wait"][w.key] = w
+        _FS["by_task"][asyncio.current_task()] = w
 
 
 def _fence_watch_done(w: _FenceWatch) -> None:
@@ -250,31 +268,12 @@ def _fence_watch_done(w: _FenceWatch) -> None:
 def _install_fence_probe() -> None:
     import hetu.data.sub as sub_mod
     from hetu.data.backend import base
-    from hetu.server import receiver
 
-    orig_rpcs = receiver.rpcs
-
-    async def rpcs(data, executor, broker, push_queue, debug=0):
-        # ["rpcs", sync_id, "rpcs_write", nonce, item_id, chat]
-        key = None
-        if len(data) >= 5 and data[2] == "rpcs_write":
-            w = _FenceWatch(str(int(data[4])))
-            _FS["wait"][w.key] = w
-            key = (id(broker), data[1])
-            _FS["by_sync"][key] = w
-        try:
-            return await orig_rpcs(data, executor, broker, push_queue, debug)
-        finally:
-            if key is not None:
-                _FS["by_sync"].pop(key, None)
-
-    # client_handler 按模块全局名调 rpcs，换掉模块属性就行
-    receiver.rpcs = rpcs
-
+    _FS["on"] = True
     orig_sync = sub_mod.SubscriptionBroker.sync_
 
     def sync_(self, sync_id):
-        w = _FS["by_sync"].get((id(self), sync_id))
+        w = _FS["by_task"].pop(asyncio.current_task(), None)
         if w is not None:
             w.t_rsp = time.monotonic()
         orig_sync(self, sync_id)

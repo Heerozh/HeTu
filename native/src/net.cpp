@@ -21,8 +21,6 @@
 #include "net.hpp"
 
 #include <algorithm>
-#include <chrono>
-#include <limits>
 #include <vector>
 
 namespace hetu {
@@ -61,17 +59,12 @@ IoSize io_size(std::size_t n) { return static_cast<IoSize>(std::min<std::size_t>
 
 // ============ 时间 ============
 
-constexpr double kNever = std::numeric_limits<double>::infinity();
-// uvloop 的定时器按毫秒取整，会早到一点。差这么多就算到点了，免得空转
-constexpr double kTimerSlack = 0.001;
 // 超时最多每隔这么久扫一遍：排队的很多、期限一个挨一个时，不能每到一个就把全部扫一遍
 constexpr double kMinSweepInterval = 0.02;
 
-double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-
 // ============ Python 对象与异常 ============
 
-PyObject *s_add_reader, *s_remove_reader, *s_add_writer, *s_remove_writer, *s_call_later, *s_create_task;
+PyObject *s_add_reader, *s_remove_reader, *s_add_writer, *s_remove_writer, *s_create_task;
 PyObject *s_add_done_callback, *s_result, *s_cancel, *s_close, *s_args;
 
 // redis-py 的异常。第一次用到时取，之后一直留着
@@ -104,23 +97,6 @@ Ref make_error(PyObject* RedisErrors::*type, AsciiFormat format, Args... args) n
     } catch (...) {
         return caught_error();
     }
-}
-
-// 析构、收尾时要调 Python 代码，先把正在传的异常放一边
-class SavedError {
-public:
-    SavedError() : error_(PyErr_GetRaisedException()) {}
-    ~SavedError() { PyErr_SetRaisedException(error_); }
-    SavedError(const SavedError&) = delete;
-    SavedError& operator=(const SavedError&) = delete;
-
-private:
-    PyObject* error_;
-};
-
-// 收尾用的调用，出错也不管：事件循环可能已经关了
-void call_quietly(PyObject* o, PyObject* method, PyObject* arg = nullptr) noexcept {
-    if (Ref r = Ref::steal(PyObject_CallMethodObjArgs(o, method, arg, nullptr)); !r) PyErr_Clear();
 }
 
 // ============ 接收缓冲 ============
@@ -290,7 +266,7 @@ public:
         double pool_timeout, socket_timeout;  // 秒，kNever 是不限
     };
 
-    Pool(PyObject* self, Options options) : self_(self), opt_(std::move(options)) {}
+    Pool(PyObject* self, Options options) : self_(self), opt_(std::move(options)), timer_(self, &on_timer_def) {}
 
     PyObject* object() const { return self_; }
     PyObject* loop() const { return opt_.loop.get(); }
@@ -337,7 +313,8 @@ private:
     void hand_out() noexcept;
     void spawn_connect();
     void connect_failed(Ref error, double since) noexcept;
-    void wake_at(double when, double t) noexcept;
+    // 让 on_timer 最晚在 when 时跑一次。t 是现在
+    void wake_at(double when, double t) noexcept { timer_.wake_at(loop(), when, t); }
     void report_wait(double seconds, bool timeout) noexcept;
 
     PyObject* self_;  // 包着它的 PoolObject
@@ -347,8 +324,7 @@ private:
     std::vector<Connecting> connecting_;
     // 排队的，先来先得。前 connecting_.size() 个各有一条正在建的连接等着给，不算在等名额，不受 pool_timeout 限制
     std::list<Waiter> waiters_;
-    Ref timer_;  // 整个池只有一个，定在最早到期的那个时刻
-    double timer_at_ = kNever;
+    Timer timer_;  // 整个池只有一个，定在最早到期的那个时刻
     bool closed_ = false;
     bool dispatching_ = false;
 };
@@ -762,30 +738,8 @@ void Pool::connect_failed(Ref error, double since) noexcept {
     if (w != waiters_.end()) pop_waiter(w).op->fail(std::move(error));
 }
 
-// 让 on_timer 最晚在 when 时跑一次。t 是现在
-void Pool::wake_at(double when, double t) noexcept {
-    if (closed_ || when >= timer_at_) return;
-    timer_at_ = when;
-    if (Ref old = std::move(timer_)) call_quietly(old.get(), s_cancel);
-    try {
-        Ref delay = Ref::checked(PyFloat_FromDouble(std::max(when - t, 0.0)));
-        // 定时器不拿着池，免得没人用的池要等它到点才能回收
-        Ref self = Ref::checked(PyWeakref_NewRef(self_, nullptr));
-        Ref callback = Ref::checked(PyCFunction_New(&on_timer_def, self.get()));
-        Ref timer = Ref::checked(PyObject_CallMethodObjArgs(loop(), s_call_later, delay.get(), callback.get(), nullptr));
-        // 期间关掉了池，或者定了更早的：这个就不要了
-        if (closed_ || timer_at_ != when) call_quietly(timer.get(), s_cancel);
-        else timer_ = std::move(timer);
-    } catch (...) {
-        translate_exception();
-        PyErr_WriteUnraisable(self_);
-        if (timer_at_ == when) timer_at_ = kNever;
-    }
-}
-
 void Pool::on_timer() noexcept {
-    timer_.reset();
-    timer_at_ = kNever;
+    timer_.fired();
     const double t = now();
     const double overdue = t + kTimerSlack;
 
@@ -831,8 +785,7 @@ void Pool::close(bool notify) noexcept {
     if (closed_) return;
     SavedError saved;
     closed_ = true;
-    if (timer_) call_quietly(timer_.get(), s_cancel);
-    timer_.reset();
+    timer_.stop();
     for (const Connecting& c : std::exchange(connecting_, {})) call_quietly(c.task.get(), s_cancel);
     // 拷一份：关连接会改 conns_
     for (const Ref& r : std::vector<Ref>(conns_)) {
@@ -857,7 +810,8 @@ Ref Pool::counts() const {
 }
 
 int Pool::traverse(visitproc visit, void* arg) const {
-    for (const Ref* r : {&opt_.loop, &opt_.connect, &opt_.address, &opt_.on_wait, &timer_}) {
+    if (int v = timer_.traverse(visit, arg)) return v;
+    for (const Ref* r : {&opt_.loop, &opt_.connect, &opt_.address, &opt_.on_wait}) {
         if (int v = visit_ref(*r, visit, arg)) return v;
     }
     for (const Ref& r : conns_) {
@@ -1113,7 +1067,6 @@ void init_net(PyObject* module) {
     s_remove_reader = intern("remove_reader");
     s_add_writer = intern("add_writer");
     s_remove_writer = intern("remove_writer");
-    s_call_later = intern("call_later");
     s_create_task = intern("create_task");
     s_add_done_callback = intern("add_done_callback");
     s_result = intern("result");

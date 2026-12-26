@@ -27,7 +27,7 @@ namespace {
 
 // Python 侧（hetu/native.py 的 API_VERSION）和这里对不上就报错：多半是源码更新了、扩展没重新编译。
 // 改了两边之间的接口就一起加一
-constexpr int kApiVersion = 1;
+constexpr int kApiVersion = 2;
 
 int import_numpy() {
     import_array1(-1);
@@ -43,6 +43,8 @@ int exec_module(PyObject* m) {
         init_net(m);
         init_session(m);
         init_repo(m);
+        init_pipeline(m);
+        init_ws(m);
         return 0;
     });
 }

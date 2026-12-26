@@ -7,6 +7,7 @@
 不需要 Docker。
 """
 
+import random
 import sys
 
 import pytest
@@ -47,6 +48,29 @@ def test_never_holds_more_than_n():
     b.take([[10, 1]], 0, 0.0)
     # 安静很久也最多攒 10 个
     assert burst(b, [[10, 1]], 1000.0) == 10
+
+
+def test_try_take_takes_all_or_nothing():
+    """够就扣，返回真；有一档不够就一个都不扣，返回假。其余同 take：用一串随机的时刻、个数和它比"""
+    limits = [[3, 1], [5, 10]]
+    a, b = TokenBuckets(), TokenBuckets()
+    rng = random.Random(0)
+    now = 0.0
+    refused = 0
+    for _ in range(2000):
+        now += rng.choice((0, 0.05, 0.3, 2.0))
+        count = rng.choice((1, 1, 2))
+        if a.wait(limits, count, now) == 0:
+            assert a.try_take(limits, count, now) is True
+            assert b.take(limits, count, now) is None
+        else:
+            before = a.available(limits, now)
+            assert a.try_take(limits, count, now) is False
+            assert a.available(limits, now) == before
+            refused += 1
+        assert a.available(limits, now) == b.available(limits, now)
+    assert 200 < refused < 1800
+    assert a.try_take([], 100, now)  # 没有档就是不限
 
 
 def test_overdraft_is_kept():

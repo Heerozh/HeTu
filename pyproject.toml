@@ -112,7 +112,7 @@ archs = "auto64"
 # 装上 wheel 跑内核自己的测试：各平台走的代码不完全一样，比如 arm64 上 char 没有符号，macOS 的标准库没有浮点的
 # from_chars。用例要 import 别的包，得加进 test-requires。
 # DOCKER_HOST：没有 Docker 时要用 Redis 的用例会跳过；Windows 的 runner 上有个只能跑 Windows 镜像的，别连它
-test-requires = ["pytest", "pytest-asyncio", "docker"]
+test-requires = ["pytest", "pytest-asyncio", "pytest-timeout", "docker", "websockets"]
 test-environment = { DOCKER_HOST = "tcp://127.0.0.1:1" }
 test-command = 'pytest -o "python_files=test_native_*.py" {project}/tests'
 

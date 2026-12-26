@@ -333,6 +333,9 @@ class ConnectionAliveChecker:
         # 已经确认过被顶号（某次核查读到过）：之后的核查都按被顶号处理、不再读。经代理的下一次读可能落到
         # 更旧的副本，又读到 owner 是自己
         self.kicked_seen = False
+        # 在这个时刻（time.time()）之前、又没收到通知，`is_illegal` 什么都不用做：不用查顶号，也不用写心跳。C++ 内核
+        # 据此决定一次调用能不能直通（native/src/rpc.cpp），规则都在这里，它只比大小
+        self.quiet_until = 0.0
         # 读到过本连接的行（任何一次核查）。登录后的后台核查一直读不到时告警：副本落后太多，或者主从切换丢了
         # 这次插入，之后判不出它是否被顶号
         self.row_seen = False
@@ -346,8 +349,19 @@ class ConnectionAliveChecker:
 
         def on_change() -> None:
             self._dirty = True
+            self.quiet_until = 0.0
 
         return on_change
+
+    def _rest(self) -> None:
+        """刚查过、写过心跳：算出到什么时候为止都不用再管（`quiet_until`）"""
+        if not self._notify_mode or self._dirty or self.kicked_seen:
+            self.quiet_until = 0.0
+            return
+        self.quiet_until = min(
+            self._last_check + CONNECTION_ALIVE_RECHECK_INTERVAL,
+            self.last_active_cache + ENDPOINT_CALL_IDLE_TIMEOUT / 5,
+        )
 
     def _need_check(self, now: float) -> bool:
         if not self._notify_mode:
@@ -378,6 +392,7 @@ class ConnectionAliveChecker:
         self.row_seen = True
         if conn.owner != ctx.caller:
             self.kicked_seen = True
+            self.quiet_until = 0.0
             return True
         return False
 
@@ -408,6 +423,8 @@ class ConnectionAliveChecker:
         if caller and now - self.last_active_cache > (ENDPOINT_CALL_IDLE_TIMEOUT / 5):
             await conn_tbl.direct_set(conn_id, last_active=str(now))
             self.last_active_cache = now
+        if caller:
+            self._rest()
         return False
 
 
@@ -435,6 +452,16 @@ class ConnectionFloodChecker:
 
     def received(self, count=1):
         self._received += count
+
+    def admit(self, ctx: Context) -> bool:
+        """
+        没超过上限就记下收到的这一条，返回真；会超的什么也不记、返回假，由调用方照 `received`、`recv_limit_reached`
+        去记、去告警。C++ 内核直通时用
+
+        Count one received message if that stays within the limits.
+        """
+        limits = ctx.client_limits
+        return not limits or self._recv.try_take(limits, 1, self._clock())
 
     def recv_limit_reached(self, ctx: Context, info: str) -> bool:
         count, self._received = self._received, 0

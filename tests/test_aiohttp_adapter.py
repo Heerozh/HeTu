@@ -11,6 +11,7 @@ pytest_asyncio_loop_factories。pytest-timeout 的默认做法（SIGALRM）打�
 import asyncio
 import base64
 import contextlib
+import inspect
 import os
 import struct
 import time
@@ -19,19 +20,19 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from aiohttp import WebSocketError, web
+from aiohttp import web
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 from websockets.legacy.client import connect
 
+from hetu.native import core
 from hetu.server.adapters import aiohttp_app
 from hetu.server.adapters.aiohttp_app import (
-    CLOSE_TIMEOUT,
     AiohttpServer,
     AiohttpWsConnection,
-    ws_response_options,
+    ws_options,
 )
 from hetu.server.config import HeTuConfig
-from hetu.server.conn import ConnectionClosed, Draining
+from hetu.server.conn import ConnectionClosed, Draining, ProtocolError
 
 pytestmark = pytest.mark.timeout(60, method="thread")
 
@@ -77,8 +78,10 @@ async def _hetu_app(
         raise failures[0]
 
 
-async def _raw_upgrade(url: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    """只做 HTTP upgrade 的客户端：不回 ping，读不读数据由调用方决定"""
+async def _raw_upgrade(
+    url: str, tail: bytes = b""
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """只做 HTTP upgrade 的客户端：不回 ping，读不读数据由调用方决定。tail 跟升级请求一起发出去"""
     host_port, path = url.removeprefix("ws://").split("/", 1)
     host, port = host_port.split(":")
     reader, writer = await asyncio.open_connection(host, int(port))
@@ -89,6 +92,7 @@ async def _raw_upgrade(url: str) -> tuple[asyncio.StreamReader, asyncio.StreamWr
             f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
             "Sec-WebSocket-Version: 13\r\n\r\n"
         ).encode()
+        + tail
     )
     response = await reader.readuntil(b"\r\n\r\n")
     assert b" 101 " in response.split(b"\r\n", 1)[0]
@@ -133,25 +137,62 @@ async def _wait_for(predicate: Callable[[], bool], timeout: float) -> bool:
 # ==== ws 参数 ====
 
 
-async def test_ws_response_options_follow_config():
-    """ws 参数按配置算：不压缩；消息上限 +1（aiohttp 判超限用 >=）；心跳间隔；关闭握手的超时"""
-    options = ws_response_options(
+async def test_ws_options_follow_config():
+    """建连接的参数按配置算：消息上限、心跳间隔"""
+    options = ws_options(
         HeTuConfig({"WEBSOCKET_MAX_SIZE": 100, "WEBSOCKET_PING_INTERVAL": 7})
     )
-    assert options == {
-        "compress": False,
-        "max_msg_size": 101,
-        "heartbeat": 7.0,
-        "autoping": True,
-        "timeout": CLOSE_TIMEOUT,
-    }
-    # None 不限；0 和原来 Sanic 一样只收空消息；心跳没配就不发
-    unlimited = ws_response_options(
+    assert options == {"max_size": 100, "ping_interval": 7.0}
+    # None 不限；0 只收空消息；心跳没配就不发
+    unlimited = ws_options(
         HeTuConfig({"WEBSOCKET_MAX_SIZE": None, "WEBSOCKET_PING_INTERVAL": 0})
     )
-    assert (unlimited["max_msg_size"], unlimited["heartbeat"]) == (0, None)
-    zero = ws_response_options(HeTuConfig({"WEBSOCKET_MAX_SIZE": 0}))
-    assert zero["max_msg_size"] == 1
+    assert unlimited == {"max_size": None, "ping_interval": None}
+    assert ws_options(HeTuConfig({"WEBSOCKET_MAX_SIZE": 0}))["max_size"] == 0
+
+
+async def test_aiohttp_parser_hook_contract(monkeypatch):
+    """
+    连接接进 aiohttp 靠的几条约定，见 HeTuWebSocketResponse。升级 aiohttp 之后这条红了，先看它的 web_ws.py、
+    web_protocol.py 改了什么，别只改用例
+    """
+    hook = inspect.signature(web.WebSocketResponse._post_start)
+    assert list(hook.parameters) == ["self", "request", "protocol", "writer"]
+
+    calls: list[tuple[str, Any]] = []
+
+    def feed_data(self, data):
+        calls.append(("data", bytes(data)))
+        return core.WsConn.feed_data(self, data)
+
+    def feed_eof(self):
+        calls.append(("eof", self.request.transport))
+        core.WsConn.feed_eof(self)
+
+    monkeypatch.setattr(AiohttpWsConnection, "feed_data", feed_data, raising=False)
+    monkeypatch.setattr(AiohttpWsConnection, "feed_eof", feed_eof, raising=False)
+    seen: list[Any] = []
+
+    async def body(conn):
+        assert conn.request.protocol.writing_paused is False
+        seen.append(await conn.recv(3))
+        seen.append(await conn.recv(3))
+        with pytest.raises(ConnectionClosed):
+            await conn.recv(3)
+        seen.append("closed")
+
+    first, second = _client_frame(0x2, b"first"), _client_frame(0x2, b"second")
+    async with _hetu_app(monkeypatch, body) as (url, _server):
+        # 首帧跟升级请求挤在同一个 TCP 包里，也要交过来
+        _reader, writer = await _raw_upgrade(url, tail=first)
+        assert await _wait_for(lambda: len(seen) == 1, 3)
+        writer.write(second)
+        assert await _wait_for(lambda: len(seen) == 2, 3)
+        writer.transport.abort()
+        assert await _wait_for(lambda: len(seen) == 3, 3)
+    assert seen == [b"first", b"second", "closed"]
+    # 断线的通知只来一次，这时 transport 已经没了
+    assert calls == [("data", first), ("data", second), ("eof", None)]
 
 
 async def test_deflate_is_not_negotiated(monkeypatch):
@@ -190,7 +231,7 @@ async def test_message_size_limit_boundary(monkeypatch):
         with pytest.raises(ConnectionClosedError) as exc_info:
             await ws.recv()
     assert seen[0] == b"x" * 100
-    assert isinstance(seen[1], WebSocketError)
+    assert isinstance(seen[1], ProtocolError) and seen[1].code == 1009
     rcvd = exc_info.value.rcvd
     assert rcvd is not None and rcvd.code == 1009
 
@@ -640,16 +681,15 @@ async def test_drain_during_handshake_closes_with_going_away(monkeypatch):
 
 async def test_wait_closed_when_send_finds_heartbeat_timed_out(monkeypatch):
     """
-    没人在 recv（关服排空时接收那一边已经停了）、对端不回 pong：aiohttp 心跳超时自己把 ws 标成关了，
-    send 发现之后也算关了
+    没人在 recv（关服排空时接收那一边已经停了）、对端不回 pong：心跳超时就算关了，之后的 send 抛 ConnectionClosed
     """
     done: list[str] = []
 
     async def body(conn):
-        assert await _wait_for(lambda: conn._ws.closed, 5)
+        await asyncio.wait_for(conn.wait_closed(), 5)
         with pytest.raises(ConnectionClosed):
             await conn.send(b"x")
-        await asyncio.wait_for(conn.wait_closed(), 1)
+        assert conn.close_code is None
         done.append("ok")
 
     async with _hetu_app(monkeypatch, body, WEBSOCKET_PING_INTERVAL=0.2) as (

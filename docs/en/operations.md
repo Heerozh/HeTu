@@ -62,8 +62,8 @@ python -O -m hetu start --config=./config.yml
 
 ### C++ core
 
-Transaction reads, writes, commits and Redis I/O live in a C++ extension that
-is installed along with `hetudb`. The official image includes it. With `pip` /
+Transaction reads, writes and commits, and both Redis and WebSocket I/O, live in
+a C++ extension that is installed along with `hetudb`. The official image includes it. With `pip` /
 `uv`, prebuilt packages cover Linux (x86-64 and arm64, Alpine included),
 Windows (x86-64) and macOS (Apple silicon). Other platforms install from
 source, which needs a C++20 compiler: `g++` on Linux, the Xcode command line
@@ -75,6 +75,13 @@ redis-py, with the same results at a higher CPU cost: native Redis Cluster
 (`raw_clustering`); `rediss://` and `unix://` URLs; URLs with an option it does
 not know, such as `?retry_on_timeout=true`. The first time a worker reads or
 writes a Redis address it logs which of the two that address uses and why.
+
+Most RPCs run entirely in C++, from receiving the message to sending the reply.
+With verbose logging on, Python handles and logs each one instead, which adds
+about 0.1 ms of CPU per RPC, more than most Systems use themselves. Turn it off
+in production: in `LOGGING`, set `HeTu.root` to `INFO` and `HeTu.replay` to
+`ERROR`, and set `DEBUG` to `0`. The config template keeps both loggers at
+`DEBUG` for development.
 
 ## Redis topology
 

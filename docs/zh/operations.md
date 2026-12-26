@@ -52,9 +52,11 @@ python -O -m hetu start --config=./config.yml
 
 ### C++ 内核
 
-事务的读写、提交和 Redis 收发都在一个 C++ 扩展里，装 `hetudb` 时一起装好。官方镜像自带；用 `pip` / `uv` 安装时，Linux（x86-64、arm64，含 Alpine）、Windows（x86-64）、macOS（Apple 芯片）有编译好的包。其他平台从源码安装，需要支持 C++20 的编译器：Linux 上的 `g++`、macOS 的 Xcode 命令行工具、Windows 的 Visual Studio 生成工具。
+事务的读写、提交，Redis 和 WebSocket 的收发，都在一个 C++ 扩展里，装 `hetudb` 时一起装好。官方镜像自带；用 `pip` / `uv` 安装时，Linux（x86-64、arm64，含 Alpine）、Windows（x86-64）、macOS（Apple 芯片）有编译好的包。其他平台从源码安装，需要支持 C++20 的编译器：Linux 上的 `g++`、macOS 的 Xcode 命令行工具、Windows 的 Visual Studio 生成工具。
 
 System 的写法和它无关，所有后端都用它。和 Redis 之间的收发，下面这些情况它连不了，改走 redis-py，结果一样，只是多用些 CPU：原生集群（`raw_clustering`）；`rediss://`、`unix://` 地址；地址里带了它不认识的选项（比如 `?retry_on_timeout=true`）。worker 启动后第一次读写某个 Redis 时会打一行日志，说明这个地址的收发走哪边、为什么。
+
+大部分 RPC 从收到到回复都在 C++ 里做完。开着详细日志时改由 Python 处理、每次都记，每次 RPC 因此多花约 0.1 毫秒 CPU，比大多数 System 本身还多。生产环境要关掉：`LOGGING` 里 `HeTu.root` 设成 `INFO`、`HeTu.replay` 设成 `ERROR`，`DEBUG` 设成 `0`。配置模板为了方便开发，这两个日志默认开在 `DEBUG`。
 
 ## Redis 拓扑
 
