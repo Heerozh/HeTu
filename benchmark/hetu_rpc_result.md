@@ -24,42 +24,41 @@ Average CPS (Calls Per Second) per Function:
 
 |                           |       CPS |
 |:--------------------------|----------:|
-| benchmark_exchange        |   9440.17 |
-| benchmark_get             |  39617.8  |
-| benchmark_get_then_update |  14104.2  |
-| benchmark_hello_world     | 177244    |
-| benchmark_range50_update2 |   4305.82 |
+| benchmark_exchange        |   9683.97 |
+| benchmark_get             |  47450.7  |
+| benchmark_get_then_update |  16450.2  |
+| benchmark_hello_world     | 217990    |
+| benchmark_range50_update2 |   4176.86 |
 
 Function Execution Time Statistics:
 
 |                           |   Mean |    k50 |    k90 |     k99 |     Count |   Min |     Max |   Median |
 |:--------------------------|-------:|-------:|-------:|--------:|----------:|------:|--------:|---------:|
-| benchmark_exchange        | 120.13 | 116.08 | 137.37 |  348.99 |   288,070 |  3.54 | 1005.8  |   116.08 |
-| benchmark_get             |  29.18 |  28.45 |  40.53 |   56.53 | 1,184,577 |  0.96 |  530.75 |    28.45 |
-| benchmark_get_then_update |  79.56 |  77.56 |  96.69 |  205.6  |   434,756 |  1.79 |  656.32 |    77.56 |
-| benchmark_hello_world     |   6.24 |   1.72 |   3.71 |  145.52 | 5,539,074 |  0.07 | 2194.59 |     1.72 |
-| benchmark_range50_update2 | 262.72 | 153.26 | 559.33 | 1143.24 |   132,068 |  2.1  | 3035.25 |   153.26 |
+| benchmark_exchange        | 117.74 | 113.21 | 134.74 |  341.71 |   293,865 |  3.51 |  841.99 |   113.21 |
+| benchmark_get             |  24.39 |  24.12 |  33.09 |   43.47 | 1,417,280 |  0.8  |  123.08 |    24.12 |
+| benchmark_get_then_update |  69.56 |  67.3  |  81.66 |  191.18 |   497,263 |  2.05 |  598.43 |    67.3  |
+| benchmark_hello_world     |   5.05 |   0.97 |   1.98 |  157.84 | 6,846,847 |  0.07 | 2277.58 |     0.97 |
+| benchmark_range50_update2 | 272.01 | 160.59 | 579.95 | 1147.36 |   127,604 |  2.13 | 2912.8  |   160.59 |
 
 Return Value Distribution Statistics:
 
 |    | benchmark                 | return_value   |   count |   percentage |
 |---:|:--------------------------|:---------------|--------:|-------------:|
-|  0 | benchmark_exchange        | 0              |  281645 |        97.77 |
-|  1 | benchmark_exchange        | 1              |    6257 |         2.17 |
-|  2 | benchmark_exchange        | 2              |     160 |         0.06 |
-|  3 | benchmark_exchange        | 3              |       8 |         0    |
-|  4 | benchmark_get             | 0              | 1184577 |       100    |
-|  5 | benchmark_get_then_update | 0              |  428999 |        98.68 |
-|  6 | benchmark_get_then_update | 1              |    5663 |         1.3  |
-|  7 | benchmark_get_then_update | 2              |      91 |         0.02 |
-|  8 | benchmark_get_then_update | 3              |       3 |         0    |
-|  9 | benchmark_hello_world     | 世界收到       | 5539074 |       100    |
-| 10 | benchmark_range50_update2 | 0              |   88155 |        66.75 |
-| 11 | benchmark_range50_update2 | 1              |   27620 |        20.91 |
-| 15 | benchmark_range50_update2 | 2              |   10117 |         7.66 |
-| 16 | benchmark_range50_update2 | 3              |    3738 |         2.83 |
-| 17 | benchmark_range50_update2 | 4              |    1478 |         1.12 |
-
+|  0 | benchmark_exchange        | 0              |  287308 |        97.77 |
+|  1 | benchmark_exchange        | 1              |    6381 |         2.17 |
+|  2 | benchmark_exchange        | 2              |     174 |         0.06 |
+|  3 | benchmark_exchange        | 3              |       2 |         0    |
+|  4 | benchmark_get             | 0              | 1417280 |       100    |
+|  5 | benchmark_get_then_update | 0              |  490493 |        98.64 |
+|  6 | benchmark_get_then_update | 1              |    6665 |         1.34 |
+|  7 | benchmark_get_then_update | 2              |     104 |         0.02 |
+|  8 | benchmark_get_then_update | 3              |       1 |         0    |
+|  9 | benchmark_hello_world     | 世界收到       | 6846847 |       100    |
+| 10 | benchmark_range50_update2 | 0              |   85225 |        66.79 |
+| 11 | benchmark_range50_update2 | 1              |   26837 |        21.03 |
+| 15 | benchmark_range50_update2 | 2              |    9830 |         7.7  |
+| 16 | benchmark_range50_update2 | 3              |    3586 |         2.81 |
+| 17 | benchmark_range50_update2 | 4              |    1348 |         1.06 |
 ================================================================================
 
 ## debian13 ecs.c9ae.16xlarge 64核 + 本地 Redis-8.4.0 默认设置

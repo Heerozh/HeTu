@@ -17,8 +17,9 @@ designed.
 
 - High productivity: a transparent 2-tier model. Write your logic directly, without
   worrying about the database, transactions or thread conflicts.
-- Python: use the whole AI and data-science ecosystem, and be ready for what comes next.
-- High performance: a highly concurrent async architecture with a Redis backend.
+- Python: easy to write logic, use the whole AI and data-science ecosystem, and be ready 
+  for what comes next.
+- High performance: C++ core architecture + Redis backend,
   Database operations are roughly 10x faster than Supabase and similar platforms.
 - Stateful: other platforms in this space focus only on data. HeTu focuses on stateful
   computation over long-lived connections.
@@ -153,11 +154,11 @@ Run with `-n 1 -p 1`: single-threaded, synchronous and blocking, so it mainly me
 
 ### About Python performance
 
-Python's speed is not a problem. With an async, distributed architecture, throughput
-and RTT depend on the Redis backend, not on the language.
+The core architecture is C++, and Python is mainly used for game logic and takes up very little space. The final throughput and RTT are limited by the backend Redis architecture.
 
-In the AI era, Python's strengths count for even more: fast iteration, data analysis
-and a native AI ecosystem.
+HeTu itself is distributed and scalable. And is extremely good at Redis read-write separation architecture and keeping data consistent.
+
+If Master Redis performance reaches a bottleneck, it also supports Redis Cluster to allow you to support a large amount of game logic.
 
 ### Native computation
 
