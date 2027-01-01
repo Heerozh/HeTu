@@ -134,6 +134,44 @@ async def cancel_future(ctx, future_id):
         ctx.repo[_FCQueue].delete(row.id)
 ```
 
+### 换一个钟：测试服快进时间
+
+未来调用默认按墙钟到期。想在测试服里快进（“点一下过 2 小时”），游戏自己的时间要走一个能拨的钟，未来调用也要跟着它。在 app 文件里调用 `set_future_clock`，每个工作器加载时都会执行到：
+
+```python
+from hetu.system.future import set_future_clock
+
+# my_clock.now() = 墙钟 + 偏移；偏移存在各进程都读得到、重启也不会丢的地方
+set_future_clock(my_clock.now, paused=my_clock.held)
+```
+
+- **跟着它走的**：相对的 `at`（负数或零）、到期判断、重试窗口、目标 `System` 里的 `ctx.timestamp`、周期统计的 `due`。call lock 与行上的 `created` 仍是墙钟。
+- **这个钟要满足**：各工作器读到的一致；只往前走；重启之后接得上。退回去的话，排好的调用都成了“将来”，循环调用会停住。
+- **`paused`** 返回 `True` 时，本进程的后台任务不取新的调用，已经取出来的照常跑完。
+
+快进的那一段逻辑（通常是一个只有管理员能调的 `Endpoint`）按这个次序来：
+
+```python
+from hetu.system.future import drain_future_calls, next_one_shot_call
+
+
+@hetu.define_endpoint(namespace="MyGame", permission=hetu.Permission.ADMIN)
+async def fast_forward(ctx: hetu.EndpointContext, seconds: float):
+    my_clock.hold()  # ① 各工作器先停手，由这里来跑
+    try:
+        end = my_clock.now() + seconds
+        while (now := my_clock.now()) < end:
+            # ② 走到下一条一次性调用的时刻；循环调用隔几秒就到期一次，不必为它们停
+            due = await next_one_shot_call(ctx.systems, end)
+            my_clock.move_to(max(now, due or end))
+            # ③ 到期的都跑完，才能再拨钟
+            await drain_future_calls(ctx.systems)
+    finally:
+        my_clock.release()
+```
+
+第 ③ 步跑完之前不要再拨钟：取出一条调用时写下的重试时刻是“现在 + `timeout`”，钟一跳它就像是超时了，会被再取一遍。
+
 ## `call_lock` 与幂等 `System` 执行
 
 `call_lock=True` 使 `System` 参与 HeTu 的 UUID 键控去重。这是未来调用在至少一次传输语义上实现恰好一次执行的方式，你也可以直接使用它，当一个 `System` 必须在每个逻辑操作中最多执行一次时。

@@ -12,6 +12,7 @@ import logging
 import random
 import time
 import warnings
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -29,10 +30,54 @@ from .lock import SystemLock, clean_expired_call_locks
 
 if TYPE_CHECKING:
     from ..data.backend.table import Table
+    from ..manager import ComponentTableManager
 
 SYSTEM_CLUSTERS = SystemClusters()
 logger = logging.getLogger("HeTu.root")
 replay = logging.getLogger("HeTu.replay")
+
+# 本进程未来调用用的钟与暂停判定（set_future_clock）。None = 墙钟 / 不暂停
+_clock: Callable[[], float] | None = None
+_paused: Callable[[], bool] | None = None
+
+
+def set_future_clock(
+    now: Callable[[], float] | None = None,
+    paused: Callable[[], bool] | None = None,
+) -> None:
+    """
+    换掉本进程未来调用用的钟，给能快进时间的测试服用。在app文件加载时调用一次（每个Worker
+    都会加载），都不传则恢复成墙钟。
+
+    用它的：相对时间（at<=0）、到期判断、取出时写的租约、目标System里的ctx.timestamp、周期统计。
+    行的created与call lock仍用墙钟。
+
+    Replace the clock used by future calls in this process, for test servers that can
+    fast-forward time. Call it once while the app file loads (every worker loads it).
+    Relative `at`, due checks, leases, `ctx.timestamp` of the target System and the
+    periodic stats all follow it; row `created` and call locks stay on the wall clock.
+
+    Parameters
+    ----------
+    now: Callable[[], float]
+        返回现在的POSIX秒。各Worker读到的必须一致，只能往前走，重启后也要接得上：退回去的话，
+        排好的调用都在将来，循环调用会停住。None为墙钟。
+    paused: Callable[[], bool]
+        返回True时，本进程的后台任务不取新的调用，已经取出的照常执行完。快进的一方先暂停所有
+        Worker，自己用 `drain_future_calls` 把到期的执行完，再把钟往前拨。None为从不暂停。
+
+    Examples
+    --------
+    >>> from hetu.system.future import set_future_clock
+    >>> set_future_clock(game_clock.now, paused=game_clock.held)  # doctest: +SKIP
+    """
+    global _clock, _paused
+    _clock, _paused = now, paused
+
+
+def future_now() -> float:
+    """未来调用此刻的时间（POSIX秒）：set_future_clock 换掉的钟，没换就是墙钟。"""
+    return time.time() if _clock is None else _clock()
 
 
 @define_component(namespace="HeTu", permission=Permission.ADMIN)
@@ -101,7 +146,7 @@ def _build_future_row(
     """
     # 参数检查
     timeout = max(timeout, 5) if timeout != 0 else 0
-    at = time.time() + abs(at) if at <= 0 else at
+    at = future_now() + abs(at) if at <= 0 else at
 
     args_str = repr(args)
     if len(args_str) > 1024:
@@ -164,6 +209,7 @@ def _build_future_row(
     row.system = system
     row.args = args_str
     row.recurring = recurring
+    # 留墙钟：按 key 的调用拿它认是不是同一条（_call_lock_uuid），快进时钟会停在同一个时刻
     row.created = time.time()
     row.last_run = 0
     row.scheduled = at
@@ -360,6 +406,8 @@ MAX_IDLE_SLEEP = 1.0
 DRAIN_PER_TABLE = 64
 # 看到有到期的却一条没取到（被别的 worker 抢先、副本还没同步）时，隔这么久再扫，免得空转
 CONTENDED_RETRY_DELAY = 0.05
+# 暂停着（set_future_clock 的 paused）时，隔这么久再问一次放开没有
+PAUSED_POLL = 0.1
 # 每隔多久清一次过期的 call lock（保留期见 lock.CALL_LOCK_RETENTION）
 CALL_LOCK_CLEAN_INTERVAL = 60.0
 # 目标 System 事务冲突时最多原地重试这么多秒，之后放弃这一轮。循环是逐条执行的，重试时这个
@@ -402,7 +450,7 @@ async def pop_upcoming_call(tbl: Table) -> np.record | None:
     """
     comp_cls = tbl.comp_cls
     for _attempt in range(POP_ATTEMPTS):
-        now = time.time()
+        now = future_now()
         # 候选只读索引拿 id，不进事务：区间里不断有新的到期调用插进来，读进事务会反复判竞态。
         # 只取已到期的，不往后多看：别的调用到期叫醒时会把还没到点的一起提前执行，目标 System
         # 自己校验到点没有的话（如读条结束）会当成没到点跳过，一次性调用执行完就删，再没人收尾
@@ -483,7 +531,7 @@ async def _retry_call_soon(call: np.record, tbl: Table) -> None:
     放弃这一轮的调用不用等满 timeout：把取出时写的租约提前到 RETRY_COOLDOWN 秒后。租约本来就
     更短时不写库。改不成也没事（撞竞态说明这条刚被别人改了），租约到期照样重投。
     """
-    retry_at = time.time() + RETRY_COOLDOWN
+    retry_at = future_now() + RETRY_COOLDOWN
     if retry_at >= call.scheduled:
         return
     try:
@@ -519,7 +567,7 @@ async def exec_future_call(call: np.record, caller: SystemCaller, tbl: Table):
     ok = False
     res = None
     # 未来调用不走Endpoint，请求时间戳要自己打，否则System读到的ctx.timestamp恒为0
-    caller.context.timestamp = time.time()
+    caller.context.timestamp = future_now()
     # 各实例的执行器共用一个 ctx：按这条调用所在的实例设 ctx.systems（同 on_start），目标 System 里才能用它
     # （ctx.systems.call 嵌套调用，hetu.poke 按它找本实例的表）。以前一直是 None
     caller.context.systems = caller
@@ -560,18 +608,26 @@ async def exec_future_call(call: np.record, caller: SystemCaller, tbl: Table):
     return True
 
 
-async def run_due_calls(tables: list[Table], callers: dict[str, SystemCaller]) -> float:
+async def run_due_calls(
+    tables: list[Table],
+    callers: dict[str, SystemCaller],
+    paused: Callable[[], bool] | None = None,
+) -> float:
     """
     扫一遍所有未来调用表，取出并执行已到期的调用，返回距下次该扫的秒数：执行过调用就是 0（马上
     再扫，可能还有），否则睡到最早的下一条，最多 MAX_IDLE_SLEEP 秒。
 
     到期的表连续取出执行，不能每处理一条就换表、碰上空表就睡：表一多（主表 + 各个副本），吞吐
     就塌成 worker 数 / (表数-1) 条每秒。表按随机顺序扫，各 worker 不总从同一张表开始抢。
+
+    paused 为真时不取新的（每取一条之前问一次），返回 PAUSED_POLL。
     """
+    if paused is not None and paused():
+        return PAUSED_POLL
     executed = 0
-    wake = time.time() + MAX_IDLE_SLEEP
+    wake = future_now() + MAX_IDLE_SLEEP
     for tbl in random.sample(tables, len(tables)):
-        now = time.time()
+        now = future_now()
         due = await next_due(tbl, now + MAX_IDLE_SLEEP)
         if due is None:
             continue
@@ -580,31 +636,109 @@ async def run_due_calls(tables: list[Table], callers: dict[str, SystemCaller]) -
             continue
         popped = 0
         for _i in range(DRAIN_PER_TABLE):
+            if paused is not None and paused():
+                return PAUSED_POLL
             if not (call := await pop_upcoming_call(tbl)):
                 break
             popped += 1
             await exec_future_call(call, callers[tbl.instance_name], tbl)
         if not popped:
             # 看到到期的却一条没取到：被别的 worker 抢先了，或副本上的索引还没跟上
-            wake = min(wake, time.time() + CONTENDED_RETRY_DELAY)
+            wake = min(wake, future_now() + CONTENDED_RETRY_DELAY)
         executed += popped
-    return 0.0 if executed else max(0.0, wake - time.time())
+    return 0.0 if executed else min(MAX_IDLE_SLEEP, max(0.0, wake - future_now()))
+
+
+def _future_call_tables(tbl_mgr: ComponentTableManager) -> list[Table]:
+    """一个实例的未来调用表：主表与各副本表（没有 System 用到的不建表，跳过）"""
+    comps = [FutureCalls, *FutureCalls.get_duplicates(tbl_mgr.namespace).values()]
+    return [tbl for comp in comps if (tbl := tbl_mgr.get_table(comp)) is not None]
 
 
 def all_future_call_tables(runtime) -> list[Table]:
-    """runtime 各实例的未来调用表：主表与各副本表（没有 System 用到的不建表，跳过）"""
-    tables: list[Table] = []
-    for tbl_mgr in runtime.table_managers.values():
-        main_table = tbl_mgr.get_table(FutureCalls)
-        if main_table is not None:  # 可能主组件没人使用
-            tables.append(main_table)
-        duplicates = FutureCalls.get_duplicates(tbl_mgr.namespace).values()
-        tables += [
-            tbl_mgr.get_table(comp)
-            for comp in duplicates
-            if tbl_mgr.get_table(comp) is not None
-        ]
-    return tables
+    """runtime 各实例的未来调用表"""
+    return [
+        tbl
+        for tbl_mgr in runtime.table_managers.values()
+        for tbl in _future_call_tables(tbl_mgr)
+    ]
+
+
+def _service_context() -> SystemContext:
+    """未来调用执行时的 Context：内部服务身份，没有用户、没有连接"""
+    return SystemContext(
+        caller=0,
+        connection_id=0,
+        address="localhost",
+        group="guest",
+        user_data={},
+        timestamp=0,
+        request=None,  # type: ignore
+        systems=None,  # type: ignore
+    )
+
+
+async def drain_future_calls(systems: SystemCaller) -> int:
+    """
+    把本实例此刻已到期的未来调用都执行完（执行过程中新建的、已经到期的也算），返回执行了几条。
+
+    快进时间的一方用：先让各Worker的后台任务暂停（`set_future_clock` 的paused），把钟往前拨，
+    再调用它。它自己不看paused。全部执行完才能再拨钟：取出时写的租约是现在+timeout，没执行完
+    就拨钟会像是租约过期，被再取一遍。
+
+    Run every future call of this instance that is due now, including calls created by
+    those runs that are already due. Returns how many were executed. Ignores `paused`.
+
+    Parameters
+    ----------
+    systems: SystemCaller
+        Endpoint / System 里的 `ctx.systems`。
+    """
+    tables = _future_call_tables(systems.tbl_mgr)
+    # 另建一个执行器：exec_future_call 会改 context 的时间戳与 systems，不能动调用方的
+    caller = SystemCaller(systems.namespace, systems.tbl_mgr, _service_context())
+    total = 0
+    while True:
+        executed = 0
+        for tbl in tables:
+            while (call := await pop_upcoming_call(tbl)) is not None:
+                await exec_future_call(call, caller, tbl)
+                executed += 1
+        if not executed:
+            return total
+        total += executed
+
+
+# next_one_shot_call 每张表至多看最早到期的这么多条：循环调用夹在里面，一般只有几十条
+ONE_SHOT_SCAN = 256
+
+
+async def next_one_shot_call(systems: SystemCaller, horizon: float) -> float | None:
+    """
+    horizon之前最早到期的一条一次性未来调用的时间，没有则返回None。循环调用不算：它们隔几秒就
+    到期一次，快进时不必为它们停。
+
+    Scheduled time of the earliest one-shot (non-recurring) future call due before
+    ``horizon``, or None.
+
+    Parameters
+    ----------
+    systems: SystemCaller
+        Endpoint / System 里的 `ctx.systems`。
+    horizon: float
+        只看到这个时间为止（POSIX秒，`set_future_clock` 换掉的钟）。
+    """
+    best: float | None = None
+    for tbl in _future_call_tables(systems.tbl_mgr):
+        async with tbl.session() as session:
+            rows = await session.using(tbl.comp_cls).range(
+                scheduled=(0, horizon), limit=ONE_SHOT_SCAN, phantom_check=False
+            )
+        # 按 scheduled 升序，第一条一次性的就是这张表最早的
+        due = next((float(r.scheduled) for r in rows if not r.recurring), None)
+        if due is not None and (best is None or due < best):
+            best = due
+    return best
 
 
 async def future_call_task(runtime):
@@ -632,16 +766,7 @@ async def future_call_task(runtime):
     await asyncio.sleep(random.random())
 
     # 初始化Context
-    context = SystemContext(
-        caller=0,
-        connection_id=0,
-        address="localhost",
-        group="guest",
-        user_data={},
-        timestamp=0,
-        request=None,  # type: ignore
-        systems=None,  # type: ignore
-    )
+    context = _service_context()
 
     # 初始化task的执行器
     callers = {
@@ -668,7 +793,9 @@ async def future_call_task(runtime):
                     await clean_expired_call_locks(
                         tbl_mgr, lock.CALL_LOCK_RETENTION, skip_on_start=True
                     )
-            await asyncio.sleep(await run_due_calls(future_call_tables, callers))
+            await asyncio.sleep(
+                await run_due_calls(future_call_tables, callers, _paused)
+            )
         except asyncio.CancelledError:
             break
         except Exception as e:

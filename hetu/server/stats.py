@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from ..common.stats import STATS
 from ..data.backend import RowFormat
 from ..i18n import _
-from ..system.future import all_future_call_tables
+from ..system.future import all_future_call_tables, future_now
 
 if TYPE_CHECKING:
     from .runtime import WorkerRuntime
@@ -94,7 +94,7 @@ async def stats_task(runtime: WorkerRuntime, interval: float) -> None:
             continue
         try:
             # 先读积压：读出错时这个窗口的累计量还留着，并进下一行（dt 也跟着算两个窗口）
-            due = await count_due(runtime, time.time())
+            due = await count_due(runtime, future_now())
             cpu = time.process_time()
             lease = runtime.snowflake_lease
             line: dict[str, Any] = {

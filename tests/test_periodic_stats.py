@@ -118,6 +118,32 @@ async def test_stats_task_logs_one_line_per_interval(monkeypatch, caplog):
     assert STATS.sys == {}  # 取走了
 
 
+async def test_stats_due_follows_the_future_clock(monkeypatch):
+    """`due` 按未来调用的钟数：换了钟（测试服快进）还按墙钟数的话，积压就对不上"""
+    from hetu.system.future import set_future_clock
+
+    seen: list[float] = []
+
+    async def fake_count_due(_runtime, now: float) -> int:
+        seen.append(now)
+        return 0
+
+    monkeypatch.setattr(stats_server, "LAG_PERIOD", 0.01)
+    monkeypatch.setattr(stats_server, "count_due", fake_count_due)
+    runtime = SimpleNamespace(snowflake_lease=None, live_connections=(), backends={})
+    set_future_clock(lambda: 3_000_000_000.0)
+    try:
+        task = asyncio.create_task(stats_server.stats_task(cast(Any, runtime), 0.02))
+        async with asyncio.timeout(3):
+            while not seen:
+                await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    finally:
+        set_future_clock()
+    assert seen[0] == 3_000_000_000.0
+
+
 async def test_runtime_starts_stats_task_only_when_configured(monkeypatch):
     started: list[float] = []
 

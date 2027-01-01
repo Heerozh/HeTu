@@ -242,6 +242,57 @@ async def cancel_future(ctx, future_id):
         ctx.repo[_FCQueue].delete(row.id)
 ```
 
+### Swapping the clock: fast-forwarding time on a test server
+
+Future calls come due on the wall clock by default. To fast-forward a test
+server ("skip two hours"), your game reads time from a clock you can move,
+and future calls have to follow the same one. Call `set_future_clock` in
+your app file; every `worker` runs it while loading:
+
+```python
+from hetu.system.future import set_future_clock
+
+# my_clock.now() = wall clock + offset. Keep the offset somewhere every
+# process can read and a restart won't lose.
+set_future_clock(my_clock.now, paused=my_clock.held)
+```
+
+- **What follows it**: relative `at` (negative or zero), due checks, the
+  retry window, `ctx.timestamp` inside the target `System`, and `due` in the
+  periodic stats. Call locks and the row's `created` stay on the wall clock.
+- **What the clock must guarantee**: all `workers` read the same time, it
+  only moves forward, and it carries on across restarts. If it goes back,
+  everything scheduled is suddenly "in the future" and recurring calls stop.
+- **`paused`**: while it returns `True`, this process's background task
+  picks up no new calls. Calls already picked up run to completion.
+
+The code that does the skipping (usually an admin-only `Endpoint`) goes in
+this order:
+
+```python
+from hetu.system.future import drain_future_calls, next_one_shot_call
+
+
+@hetu.define_endpoint(namespace="MyGame", permission=hetu.Permission.ADMIN)
+async def fast_forward(ctx: hetu.EndpointContext, seconds: float):
+    my_clock.hold()  # 1. workers stop picking up calls; this endpoint runs them
+    try:
+        end = my_clock.now() + seconds
+        while (now := my_clock.now()) < end:
+            # 2. Move to the next one-shot call. Recurring calls come due every
+            #    few seconds, so there is no need to stop for them.
+            due = await next_one_shot_call(ctx.systems, end)
+            my_clock.move_to(max(now, due or end))
+            # 3. Run everything that is due before moving the clock again
+            await drain_future_calls(ctx.systems)
+    finally:
+        my_clock.release()
+```
+
+Don't move the clock again until step 3 is done. Picking up a call sets its
+retry time to "now + `timeout`"; if the clock jumps past that, the call looks
+timed out and is picked up a second time.
+
 ## `call_lock` and idempotent `System` execution
 
 `call_lock=True` makes a `System` participate in UUID-keyed deduplication.
